@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: Comma-separated package list or 'all' (qbootctl,diag-router,tqftpserv,swclock-offset,badwolf,wvkbd,mihomo,sing-box,zashboard)
+        description: Comma-separated package list or 'all' (qbootctl,diag-router,tqftpserv,swclock-offset,badwolf,wvkbd,gtklock-virtkb-module,mihomo,sing-box,zashboard)
         required: true
         type: string
         default: all

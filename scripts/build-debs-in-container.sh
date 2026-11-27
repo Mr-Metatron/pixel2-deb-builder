@@ -16,6 +16,7 @@ ALL_PACKAGES=(
   swclock-offset
   badwolf
   wvkbd
+  gtklock-virtkb-module
   mihomo
   sing-box
   zashboard
@@ -185,7 +186,7 @@ build_badwolf() {
 
 build_wvkbd() {
   local tag="v0.21"
-  local ver="0.21-1"
+  local ver="0.21-2"
   local url="https://github.com/jjsullivan5196/wvkbd/archive/refs/tags/${tag}.tar.gz"
   local dir="$WORK/wvkbd"
   local pkg="$WORK/pkg-wvkbd"
@@ -193,13 +194,54 @@ build_wvkbd() {
   mkdir -p "$dir"
   curl -fsSL "$url" -o "$WORK/wvkbd.tar.gz"
   tar -xzf "$WORK/wvkbd.tar.gz" -C "$dir" --strip-components=1
+  install -m 0644 "$SRC"/wvkbd/{config,layout}.pixel2.h "$dir/"
+  # The desktop Latin keymap uses standard US shifted punctuation.
+  cp "$dir/keymap.deskintl.h" "$dir/keymap.pixel2.h"
+  patch -d "$dir" -p1 < "$SRC/patches/wvkbd-pixel2.patch"
   make -C "$dir" -j"$(nproc)" LAYOUT=mobintl PREFIX=/usr
   make -C "$dir" LAYOUT=mobintl PREFIX=/usr DESTDIR="$pkg" install
+  make -C "$dir" LAYOUT=pixel2 build-pixel2/config.h
+  make -C "$dir" -j"$(nproc)" LAYOUT=pixel2 PREFIX=/usr DESTDIR="$pkg" install
+
+  local pixel2="$pkg/usr/bin/wvkbd-pixel2"
+  test "$("$pixel2" -l full,special --layers full,special \
+    --landscape-layers full,special -H 250 -L 150 --hidden --no-popup \
+    --bg 000000 --fg 222222 --fg-sp 333333 --press 444444 --press-sp 555555 \
+    --text ffffff --text-sp eeeeee --list-layers)" = $'full\nspecial'
+  install -Dm 0644 "$dir/COPYING" "$pkg/usr/share/doc/wvkbd/copyright"
+  install -m 0644 "$dir/LICENSE" "$dir/COPYING_WESTON" "$pkg/usr/share/doc/wvkbd/"
   pack_deb "wvkbd" "$ver" "arm64" "$pkg" \
     "libc6, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libwayland-client0, libxkbcommon0" \
     $'Provides: wvkbd\nReplaces: wvkbd' \
-    "Wayland on-screen virtual keyboard (mobintl layout)" \
-    "$url"
+    "Wayland on-screen keyboard with mobintl and Pixel 2 terminal layouts" \
+    "$url+pixel2-layout+wvkbd-pixel2.patch"
+}
+
+build_gtklock_virtkb_module() {
+  local commit="fafbef742c582be361306ccf2d0b45cc1a09136d"
+  local ver="4.0.0+git20251029.${commit:0:7}-1"
+  local repo="https://github.com/progandy/gtklock-virtkb-module"
+  local dir="$WORK/gtklock-virtkb-module"
+  local pkg="$WORK/pkg-gtklock-virtkb-module"
+  local libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+  clone_pinned "$repo.git" "$commit" "$dir"
+  make -C "$dir" -j"$(nproc)" LDFLAGS="-Wl,-z,defs" \
+    LDLIBS="$(pkg-config --libs gtk+-3.0 gmodule-export-2.0) -lm"
+  make -C "$dir" PREFIX=/usr LIBDIR="$libdir" DESTDIR="$pkg" install
+  install -Dm 0644 "$dir/COPYING" "$pkg/usr/share/doc/gtklock-virtkb-module/copyright"
+  install -m 0644 "$dir/LICENSE" "$pkg/usr/share/doc/gtklock-virtkb-module/"
+
+  apt-get install -y --no-install-recommends gtklock gtklock-userinfo-module xvfb xauth
+  test "$(gtklock --version)" = 'gtklock v4.0.0'
+  test -f "$libdir/gtklock/userinfo-module.so"
+  install -m 0644 "$pkg$libdir/gtklock/virtkb-module.so" "$libdir/gtklock/"
+  xvfb-run -a env G_DEBUG=fatal-warnings GDK_BACKEND=x11 \
+    gtklock --modules virtkb-module.so --help >/dev/null
+
+  pack_deb "gtklock-virtkb-module" "$ver" "arm64" "$pkg" \
+    "gtklock (>= 4.0.0), gtklock (<< 4.1~), libc6, libglib2.0-0t64, libgtk-3-0t64" "" \
+    "On-screen password keyboard module for gtklock 4.0" \
+    "$repo@${commit}"
 }
 
 build_mihomo() {
@@ -261,6 +303,7 @@ for pkg_name in "${SELECTED[@]}"; do
     swclock-offset) build_swclock_offset ;;
     badwolf)        build_badwolf ;;
     wvkbd)          build_wvkbd ;;
+    gtklock-virtkb-module) build_gtklock_virtkb_module ;;
     mihomo)         build_mihomo ;;
     sing-box)       build_sing_box ;;
     zashboard)      build_zashboard ;;

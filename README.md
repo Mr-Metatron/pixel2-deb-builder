@@ -17,7 +17,8 @@ Native ARM64 (`ubuntu-24.04-arm`) GitHub Actions builder for open-source Debian 
    - `tqftpserv`: Qualcomm TFTP firmware helper with read-only `/readonly/mbn/mcfg/configs/` mapping patch
    - `swclock-offset`: RTC software offset boot/shutdown service for read-only PMIC RTCs
    - `badwolf`: Minimalist WebKitGTK browser (`1.4.0`)
-   - `wvkbd`: Wayland on-screen virtual keyboard (`v0.21`, `mobintl` layout)
+   - `wvkbd`: Wayland on-screen virtual keyboard (`0.21-2`), with `wvkbd-mobintl` and `wvkbd-pixel2`. The Pixel 2 layout defaults to `full,special` in both orientations. Use `--no-popup` to hide magnified key previews.
+   - `gtklock-virtkb-module`: In-process password keyboard for Debian 13's `gtklock` 4.0. Load it with `gtklock --modules virtkb-module.so`.
    - `mihomo`: Native ARM64 `mihomo` binary packaged without auto-enabled systemd unit
    - `sing-box`: Native ARM64 `sing-box` glibc binary packaged without auto-enabled systemd unit
    - `zashboard`: Static WebUI assets installed under `/usr/share/pixel2-proxy/zashboard`

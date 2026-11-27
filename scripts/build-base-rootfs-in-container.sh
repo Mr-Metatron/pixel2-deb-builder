@@ -24,7 +24,7 @@ mmdebstrap \
   --components="$components" \
   --include="$include_pkgs" \
   --dpkgopt='force-unsafe-io' \
-  --customize-hook='chroot "$1" dpkg-query -W -f="${Package}\t${Version}\t${Architecture}\n" | LC_ALL=C sort > /out/dpkg-query.tsv' \
+  --customize-hook='chroot "$1" dpkg-query -W -f='\''${Package}\t${Version}\t${Architecture}\n'\'' | LC_ALL=C sort > /out/dpkg-query.tsv' \
   --customize-hook='rm -rf "$1/var/cache/apt/archives/"*.deb "$1/var/lib/apt/lists/"*' \
   --customize-hook='truncate -s 0 "$1/etc/machine-id"' \
   "$suite" \
