@@ -1,0 +1,5 @@
+/out/
+/.ccache/
+*.deb
+*.tar.zst
+__pycache__/

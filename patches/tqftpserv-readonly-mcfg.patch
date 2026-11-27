@@ -1,0 +1,32 @@
+--- a/translate.c
++++ b/translate.c
+@@ -27,6 +27,8 @@
+ #define READONLY_MODEM_PATH	READONLY_FW_BASE "modem_pr"
+ #define READONLY_VENDOR_PATH		"/readonly/vendor/firmware/"
+ #define READONLY_VENDOR_MNT_PATH	"/readonly/vendor/firmware_mnt/image/"
++#define READONLY_MCFG_PATH	"/readonly/mbn/mcfg/configs/"
++#define WALLEYE_MCFG_DIR	"/usr/share/pixel2/modem-mcfg/"
+ 
+ #ifndef ANDROID
+ #define FIRMWARE_BASE	"/lib/firmware/"
+@@ -260,6 +262,20 @@
+ 		return -1;
+ 	}
+ 
++	if (!strncmp(path, READONLY_MCFG_PATH, sizeof(READONLY_MCFG_PATH) - 1)) {
++		const char *name = path + sizeof(READONLY_MCFG_PATH) - 1;
++		char file[PATH_MAX];
++
++		if (flags != O_RDONLY) {
++			errno = EACCES;
++			return -1;
++		}
++		if (snprintf(file, sizeof(file), WALLEYE_MCFG_DIR "%s", name) >= PATH_MAX) {
++			errno = ENAMETOOLONG;
++			return -1;
++		}
++		return open(file, O_RDONLY);
++	}
+ 	if (!strncmp(path, READONLY_PATH, strlen(READONLY_PATH)))
+ 		return translate_readonly(path + strlen(READONLY_PATH));
+ 	else if (!strncmp(path, READONLY_MODEM_PATH, strlen(READONLY_MODEM_PATH)))

@@ -1,0 +1,101 @@
+name: Build ARM64 DEBs
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Comma-separated package list or 'all' (qbootctl,diag-router,tqftpserv,swclock-offset,badwolf,wvkbd,mihomo,sing-box,zashboard)
+        required: true
+        type: string
+        default: all
+      debian_image:
+        description: Container image for native ARM64 builds
+        required: true
+        type: string
+        default: debian:trixie
+      source_date_epoch:
+        description: Optional Unix timestamp (defaults to checkout commit time)
+        type: string
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      BUILD_PACKAGES: ${{ inputs.packages }}
+      REQUESTED_IMAGE: ${{ inputs.debian_image }}
+      REQUESTED_EPOCH: ${{ inputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs
+        id: inputs
+        run: |
+          [[ "$(uname -m)" == aarch64 ]]
+          [[ "$BUILD_PACKAGES" =~ ^(all|[a-z0-9-]+(,[a-z0-9-]+)*)$ ]]
+          case "$REQUESTED_IMAGE" in
+            debian:trixie|debian:trixie-slim) ;;
+            *) echo "Unsupported Debian image: $REQUESTED_IMAGE" >&2; exit 1 ;;
+          esac
+          epoch="${REQUESTED_EPOCH:-$(git show -s --format=%ct HEAD)}"
+          [[ "$epoch" =~ ^(0|[1-9][0-9]*)$ ]]
+          printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch" >> "$GITHUB_ENV"
+          printf 'cache_group=%s\n' "${BUILD_PACKAGES//,/_}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: deb-ccache-${{ runner.arch }}-${{ steps.inputs.outputs.cache_group }}-${{ github.sha }}
+          restore-keys: |
+            deb-ccache-${{ runner.arch }}-${{ steps.inputs.outputs.cache_group }}-
+            deb-ccache-${{ runner.arch }}-
+
+      - name: Build DEBs on native ARM64
+        id: build
+        run: |
+          start=$(date +%s)
+          mkdir -p out .ccache
+          docker pull --platform linux/arm64 "$REQUESTED_IMAGE"
+          image_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$REQUESTED_IMAGE")
+          docker run --rm --platform linux/arm64 \
+            -e BUILD_PACKAGES -e SOURCE_DATE_EPOCH -e BUILD_COMMIT="$GITHUB_SHA" \
+            -e BUILD_IMAGE="$image_digest" -e BUILD_UID="$(id -u)" \
+            -v "$PWD:/src:ro" -v "$PWD/out:/out" -v "$PWD/.ccache:/ccache" \
+            "$image_digest" /bin/bash /src/scripts/build-debs-in-container.sh 2>&1 | tee out/build.log
+          printf 'duration=%s\n' "$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+
+      - name: Upload ARM64 DEBs
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm64-debs
+          path: |
+            out/*.deb
+            out/Packages
+            out/Packages.gz
+            out/SHA256SUMS.txt
+            out/build-manifest.json
+            out/build.log
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write build summary
+        env:
+          BUILD_DURATION: ${{ steps.build.outputs.duration }}
+        run: |
+          {
+            printf '## Native ARM64 Debian 13 (.deb) Build\n\n'
+            printf 'Packages `%s` · %s seconds\n\n' "$BUILD_PACKAGES" "$BUILD_DURATION"
+            printf '| File | SHA-256 |\n| --- | --- |\n'
+            while read -r digest file; do
+              printf '| `%s` | `%s` |\n' "$file" "$digest"
+            done < out/SHA256SUMS.txt
+          } >> "$GITHUB_STEP_SUMMARY"
