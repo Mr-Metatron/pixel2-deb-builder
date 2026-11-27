@@ -1,0 +1,865 @@
+From: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+Subject: [PATCH] net: ipa: prepare and recover final v3.1 consumer stop
+
+The walleye removal trials leave AP LAN RX in STOP_IN_PROC.  Prepare the
+final AP LAN RX/command pair while both channels still run: close active
+aggregation directly, issue full-clear force-close plus the existing
+pipeline tag sequence, and require command and RX tag completion.
+Then enable HOLB dropping, suspend the consumer, close active aggregation,
+and quiesce the replenish publisher through its existing gate/ACTIVE bits.
+
+After that preparation, native STOP-only retries still report
+OUT_OF_BUFFERS without stopping RX.  Use the fixed vendor recovery order:
+one checked STOP, one flush-only DMA_TASK after EAGAIN, then the next STOP.
+Each flush must really complete within its bounded wait.  Keep the native
+retry budget/interval, share the existing retry constant, and never submit
+a flush when no subsequent STOP attempt remains.  Only the prepared final
+IPA3.1 AP LAN RX uses this outer sequence; other callers keep their paths.
+
+GSI releases its command mutex before a flush can be submitted.  Failed
+STOPs retain completion IRQ/NAPI and resources; only actual STOPPED disables
+them.  The 16-byte DMA_TASK uses opcode0x111, with both storage and iteration
+kept16-bit, and reuses the existing zero buffer.  Constrain coherent DMA
+addresses to32 bits on IPA3.1 before allocation; streaming stays64-bit.
+A timeout releases only the caller reference, not pending hardware DMA.
+
+Drain SSR/QMI producers before final modem stop, retain the route/setup
+identity through preparation, serialize modem stop with RTNL and preserve
+ordinary failed-stop ownership.  A remove callback cannot refuse later
+unbind/module unload: panic before reset/cancel/free if final preparation
+or stop fails, including aggregation-reset failure exits.  No new trace,
+callback framework, buffer, retry budget or timeout relaxation is added.
+
+This remains an untested candidate for final AP_LAN_RX/AP_COMMAND_TX
+removal, not activeSIM data-channel or runtime/system suspend acceptance.
+Each new wait is bounded, not the complete remove callback.  Acceptance
+requires final STOPPED and clean unload without globalbuffer/badstate/NAPI
+errors; intermediate native timeout logs are preserved.
+
+Signed-off-by: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+---
+diff --git a/drivers/net/ipa/gsi.c b/drivers/net/ipa/gsi.c
+--- a/drivers/net/ipa/gsi.c
++++ b/drivers/net/ipa/gsi.c
+@@ -90,7 +90,6 @@
+ 
+ #define GSI_CMD_TIMEOUT			50	/* milliseconds */
+ 
+-#define GSI_CHANNEL_STOP_RETRIES	10
+ #define GSI_CHANNEL_MODEM_HALT_RETRIES	10
+ #define GSI_CHANNEL_MODEM_FLOW_RETRIES	5	/* disable flow control only */
+ 
+@@ -1016,6 +1015,47 @@
+ 	mutex_unlock(&gsi->mutex);
+ 
+ 	return ret;
++}
++
++/* Bounded transaction wait; never release a failed channel's DMA. */
++static int gsi_channel_stop_checked_common(struct gsi *gsi, u32 channel_id,
++					 bool retry)
++{
++	struct gsi_channel *channel = &gsi->channel[channel_id];
++	struct gsi_trans *trans;
++	int ret;
++
++	trans = gsi_channel_trans_last(channel);
++	if (trans) {
++		ret = wait_for_completion_timeout(&trans->completion,
++					 msecs_to_jiffies(1000)) ? 0 : -ETIMEDOUT;
++		gsi_trans_free(trans);
++		if (ret)
++			return ret;
++	}
++
++	mutex_lock(&gsi->mutex);
++	ret = retry ? gsi_channel_stop_retry(channel) :
++		      gsi_channel_stop_command(channel);
++	mutex_unlock(&gsi->mutex);
++	if (ret)
++		return ret;
++
++	gsi_irq_ieob_disable_one(gsi, channel->evt_ring_id);
++	napi_disable(&channel->napi);
++	return 0;
++}
++
++/* Existing checked callers keep the native STOP retry behavior. */
++int gsi_channel_stop_checked(struct gsi *gsi, u32 channel_id)
++{
++	return gsi_channel_stop_checked_common(gsi, channel_id, true);
++}
++
++/* The IPA consumer recovery sequence supplies the bounded outer budget. */
++int gsi_channel_stop_once(struct gsi *gsi, u32 channel_id)
++{
++	return gsi_channel_stop_checked_common(gsi, channel_id, false);
+ }
+ 
+ /* Stop a started channel */
+diff --git a/drivers/net/ipa/gsi.h b/drivers/net/ipa/gsi.h
+--- a/drivers/net/ipa/gsi.h
++++ b/drivers/net/ipa/gsi.h
+@@ -16,6 +16,9 @@
+ /* Maximum number of channels and event rings supported by the driver */
+ #define GSI_CHANNEL_COUNT_MAX	28
+ #define GSI_EVT_RING_COUNT_MAX	28
++
++/* Retry budget after the first STOP, shared with IPA consumer recovery. */
++#define GSI_CHANNEL_STOP_RETRIES	10
+ 
+ /* Maximum TLV FIFO size for a channel; 64 here is arbitrary (and high) */
+ #define GSI_TLV_MAX		64
+@@ -198,6 +201,12 @@
+  */
+ int gsi_channel_stop(struct gsi *gsi, u32 channel_id);
+ 
++/* Checked STOP: bounded transaction wait, existing EAGAIN handling. */
++int gsi_channel_stop_checked(struct gsi *gsi, u32 channel_id);
++
++/* One checked STOP; returns with the command mutex released. */
++int gsi_channel_stop_once(struct gsi *gsi, u32 channel_id);
++
+ /**
+  * gsi_modem_channel_flow_control() - Set channel flow control state (IPA v4.2+)
+  * @gsi:	GSI pointer returned by gsi_setup()
+diff --git a/drivers/net/ipa/gsi_trans.c b/drivers/net/ipa/gsi_trans.c
+--- a/drivers/net/ipa/gsi_trans.c
++++ b/drivers/net/ipa/gsi_trans.c
+@@ -535,6 +535,7 @@
+  * __gsi_trans_commit() - Common GSI transaction commit code
+  * @trans:	Transaction to commit
+  * @ring_db:	Whether to tell the hardware about these queued transfers
++ * @force_event_irq: Request an event IRQ for this synchronous transaction
+  *
+  * Formats channel ring TRE entries based on the content of the scatterlist.
+  * Maps a transaction pointer to the last ring entry used for the transaction,
+@@ -542,16 +543,17 @@
+  * pending state.  Finally, updates the channel ring pointer and optionally
+  * rings the doorbell.
+  */
+-static void __gsi_trans_commit(struct gsi_trans *trans, bool ring_db)
++static void __gsi_trans_commit(struct gsi_trans *trans, bool ring_db,
++			       bool force_event_irq)
+ {
+ 	struct gsi_channel *channel = &trans->gsi->channel[trans->channel_id];
+ 	struct gsi_ring *tre_ring = &channel->tre_ring;
+ 	enum ipa_cmd_opcode opcode = IPA_CMD_NONE;
+-	bool bei = channel->toward_ipa;
++	bool bei = channel->toward_ipa && !force_event_irq;
+ 	struct gsi_tre *dest_tre;
+ 	struct scatterlist *sg;
+ 	u32 byte_count = 0;
+-	u8 *cmd_opcode;
++	u16 *cmd_opcode;
+ 	u32 avail;
+ 	u32 i;
+ 
+@@ -604,7 +606,7 @@
+ void gsi_trans_commit(struct gsi_trans *trans, bool ring_db)
+ {
+ 	if (trans->used_count)
+-		__gsi_trans_commit(trans, ring_db);
++		__gsi_trans_commit(trans, ring_db, false);
+ 	else
+ 		gsi_trans_free(trans);
+ }
+@@ -617,12 +619,33 @@
+ 
+ 	refcount_inc(&trans->refcount);
+ 
+-	__gsi_trans_commit(trans, true);
++	__gsi_trans_commit(trans, true, false);
+ 
+ 	wait_for_completion(&trans->completion);
+ 
+ out_trans_free:
+ 	gsi_trans_free(trans);
++}
++
++/* Bounded command wait; a timed-out transaction still belongs to hardware. */
++int gsi_trans_commit_wait_timeout(struct gsi_trans *trans, unsigned long timeout)
++{
++	int ret = 0;
++
++	if (!trans->used_count)
++		goto out_trans_free;
++
++	refcount_inc(&trans->refcount);
++	/* A synchronous drain must request its own completion event IRQ. */
++	__gsi_trans_commit(trans, true, true);
++	if (!wait_for_completion_timeout(&trans->completion, timeout)) {
++		ret = -ETIMEDOUT;
++	}
++
++out_trans_free:
++	/* Completion owns the other reference, even after this wait times out. */
++	gsi_trans_free(trans);
++	return ret;
+ }
+ 
+ /* Process the completion of a transaction; called while polling */
+diff --git a/drivers/net/ipa/gsi_trans.h b/drivers/net/ipa/gsi_trans.h
+--- a/drivers/net/ipa/gsi_trans.h
++++ b/drivers/net/ipa/gsi_trans.h
+@@ -59,7 +59,7 @@
+ 
+ 	union {
+ 		void *data;
+-		u8 cmd_opcode[IPA_COMMAND_TRANS_TRE_MAX];
++		u16 cmd_opcode[IPA_COMMAND_TRANS_TRE_MAX];
+ 	};
+ 	struct scatterlist *sgl;
+ 	enum dma_data_direction direction;
+@@ -205,6 +205,9 @@
+  */
+ void gsi_trans_commit_wait(struct gsi_trans *trans);
+ 
++/* A timeout drops only the caller reference; DMA ownership is retained. */
++int gsi_trans_commit_wait_timeout(struct gsi_trans *trans, unsigned long timeout);
++
+ /**
+  * gsi_trans_read_byte() - Issue a single byte read TRE on a channel
+  * @gsi:	GSI pointer
+diff --git a/drivers/net/ipa/ipa_cmd.c b/drivers/net/ipa/ipa_cmd.c
+--- a/drivers/net/ipa/ipa_cmd.c
++++ b/drivers/net/ipa/ipa_cmd.c
+@@ -8,6 +8,7 @@
+ #include <linux/bits.h>
+ #include <linux/device.h>
+ #include <linux/dma-direction.h>
++#include <linux/jiffies.h>
+ #include <linux/types.h>
+ 
+ #include "gsi.h"
+@@ -102,6 +103,15 @@
+ /* Field mask for ipa_cmd_ip_packet_init dest_endpoint field (unused v5.0+) */
+ #define IPA_PACKET_INIT_DEST_ENDPOINT_FMASK		GENMASK(4, 0)
+ 
++/* IPA_CMD_DMA_TASK_32B_ADDR, one buffer; fixed wahoo v3.1 format. */
++struct ipa_cmd_dma_task {
++	__le16 flags;
++	__le16 size;
++	__le32 addr;
++	__le16 packet_size;
++	__le16 reserved[3];
++};
++
+ /* IPA_CMD_DMA_SHARED_MEM */
+ 
+ /* For IPA v4.0+, this opcode gets modified with pipeline clear options */
+@@ -140,6 +150,7 @@
+ 	struct ipa_cmd_hw_hdr_init_local hdr_init_local;
+ 	struct ipa_cmd_register_write register_write;
+ 	struct ipa_cmd_ip_packet_init ip_packet_init;
++	struct ipa_cmd_dma_task dma_task;
+ 	struct ipa_cmd_hw_dma_mem_mem dma_shared_mem;
+ 	struct ipa_cmd_ip_packet_tag_status ip_packet_tag_status;
+ };
+@@ -355,6 +366,39 @@
+ 	trans_info = &ipa->gsi.channel[endpoint->channel_id].trans_info;
+ 
+ 	return gsi_trans_pool_alloc_dma(&trans_info->cmd_pool, addr);
++}
++
++/* Flush through the pipeline without delivering a packet to any client. */
++int ipa_cmd_dma_task_flush(struct ipa *ipa)
++{
++	struct ipa_cmd_dma_task *payload;
++	union ipa_cmd_payload *cmd_payload;
++	struct gsi_trans *trans;
++	dma_addr_t payload_addr;
++
++	BUILD_BUG_ON(sizeof(*payload) != 16);
++	if (ipa->version != IPA_VERSION_3_1)
++		return -EOPNOTSUPP;
++	if (!ipa->zero_virt || !ipa->zero_size)
++		return -EINVAL;
++	if (upper_32_bits(ipa->zero_addr))
++		return -EOVERFLOW;
++	trans = ipa_cmd_trans_alloc(ipa, 1);
++	if (!trans)
++		return -EBUSY;
++
++	cmd_payload = ipa_cmd_payload_alloc(ipa, &payload_addr);
++	payload = &cmd_payload->dma_task;
++	memset(payload, 0, sizeof(*payload));
++	payload->flags = cpu_to_le16(BIT(13)); /* FLUSH: discard after pipeline */
++	payload->size = cpu_to_le16(1);
++	payload->addr = cpu_to_le32(lower_32_bits(ipa->zero_addr));
++	payload->packet_size = cpu_to_le16(1);
++	gsi_trans_cmd_add(trans, payload, sizeof(*payload), payload_addr,
++			 IPA_CMD_DMA_TASK_32B_ADDR | BIT(8)); /* one buffer */
++
++	/* zero_addr and the command pool outlive a timeout; never free here. */
++	return gsi_trans_commit_wait_timeout(trans, msecs_to_jiffies(1000));
+ }
+ 
+ /* If hash_size is 0, hash_offset and hash_addr ignored. */
+diff --git a/drivers/net/ipa/ipa_cmd.h b/drivers/net/ipa/ipa_cmd.h
+--- a/drivers/net/ipa/ipa_cmd.h
++++ b/drivers/net/ipa/ipa_cmd.h
+@@ -23,6 +23,7 @@
+  * @IPA_CMD_HDR_INIT_LOCAL:	Initialize IPA-local header memory
+  * @IPA_CMD_REGISTER_WRITE:	Register write performed by IPA
+  * @IPA_CMD_IP_PACKET_INIT:	Set up next packet's destination endpoint
++ * @IPA_CMD_DMA_TASK_32B_ADDR:	Flush-only DMA task for v3.1 teardown
+  * @IPA_CMD_DMA_SHARED_MEM:	DMA command performed by IPA
+  * @IPA_CMD_IP_PACKET_TAG_STATUS: Have next packet generate tag * status
+  * @IPA_CMD_NONE:		Special (invalid) "not a command" value
+@@ -38,9 +39,13 @@
+ 	IPA_CMD_HDR_INIT_LOCAL		= 0x9,
+ 	IPA_CMD_REGISTER_WRITE		= 0xc,
+ 	IPA_CMD_IP_PACKET_INIT		= 0x10,
++	IPA_CMD_DMA_TASK_32B_ADDR		= 0x11,
+ 	IPA_CMD_DMA_SHARED_MEM		= 0x13,
+ 	IPA_CMD_IP_PACKET_TAG_STATUS	= 0x14,
+ };
++
++/* One flush-only byte, used only for IPA v3.1 teardown recovery. */
++int ipa_cmd_dma_task_flush(struct ipa *ipa);
+ 
+ /**
+  * ipa_cmd_table_init_valid() - Validate a memory region holding a table
+diff --git a/drivers/net/ipa/ipa_endpoint.c b/drivers/net/ipa/ipa_endpoint.c
+--- a/drivers/net/ipa/ipa_endpoint.c
++++ b/drivers/net/ipa/ipa_endpoint.c
+@@ -9,7 +9,10 @@
+ #include <linux/device.h>
+ #include <linux/dma-direction.h>
+ #include <linux/if_rmnet.h>
++#include <linux/jiffies.h>
++#include <linux/panic.h>
+ #include <linux/types.h>
++#include <linux/wait_bit.h>
+ 
+ #include "gsi.h"
+ #include "gsi_trans.h"
+@@ -1346,6 +1349,10 @@
+ 	if (test_and_set_bit(IPA_REPLENISH_ACTIVE, endpoint->replenish_flags))
+ 		return;
+ 
++	/* Pair with the teardown gate: a late entrant must not publish RX. */
++	if (!test_bit(IPA_REPLENISH_ENABLED, endpoint->replenish_flags))
++		goto out_idle;
++
+ 	while ((trans = ipa_endpoint_trans_alloc(endpoint, 1))) {
+ 		bool doorbell;
+ 
+@@ -1358,13 +1365,14 @@
+ 		gsi_trans_commit(trans, doorbell);
+ 	}
+ 
+-	clear_bit(IPA_REPLENISH_ACTIVE, endpoint->replenish_flags);
++out_idle:
++	clear_and_wake_up_bit(IPA_REPLENISH_ACTIVE, endpoint->replenish_flags);
+ 
+ 	return;
+ 
+ try_again_later:
+ 	gsi_trans_free(trans);
+-	clear_bit(IPA_REPLENISH_ACTIVE, endpoint->replenish_flags);
++	clear_and_wake_up_bit(IPA_REPLENISH_ACTIVE, endpoint->replenish_flags);
+ 
+ 	/* Whenever a receive buffer transaction completes we'll try to
+ 	 * replenish again.  It's unlikely, but if we fail to supply even
+@@ -1372,7 +1380,8 @@
+ 	 * If the hardware has no receive buffers queued, schedule work to
+ 	 * try replenishing again.
+ 	 */
+-	if (gsi_channel_trans_idle(&endpoint->ipa->gsi, endpoint->channel_id))
++	if (test_bit(IPA_REPLENISH_ENABLED, endpoint->replenish_flags) &&
++	    gsi_channel_trans_idle(&endpoint->ipa->gsi, endpoint->channel_id))
+ 		schedule_delayed_work(&endpoint->replenish_work,
+ 				      msecs_to_jiffies(1));
+ }
+@@ -1728,7 +1737,7 @@
+ 
+ 	ret = gsi_channel_stop(gsi, endpoint->channel_id);
+ 	if (ret)
+-		goto out_suspend_again;
++		panic("IPA RX reset cannot stop DMA (%d); reboot required", ret);
+ 
+ 	/* Finally, reset and reconfigure the channel again (re-enabling
+ 	 * the doorbell engine if appropriate).  Sleep for 1 millisecond to
+@@ -1742,7 +1751,12 @@
+ 	goto out_suspend_again;
+ 
+ err_endpoint_stop:
+-	(void)gsi_channel_stop(gsi, endpoint->channel_id);
++	{
++		int stop_ret = gsi_channel_stop(gsi, endpoint->channel_id);
++
++		if (stop_ret)
++			panic("IPA RX reset cleanup cannot stop DMA (%d)", stop_ret);
++	}
+ out_suspend_again:
+ 	if (suspended)
+ 		(void)ipa_endpoint_program_suspend(endpoint, true);
+@@ -1818,6 +1832,10 @@
+ 	struct gsi *gsi = &ipa->gsi;
+ 	int ret;
+ 
++	/* A failed ordinary stop may still own an enabled NAPI instance. */
++	if (test_bit(endpoint_id, ipa->enabled))
++		return -EBUSY;
++
+ 	ret = gsi_channel_start(gsi, endpoint->channel_id);
+ 	if (ret) {
+ 		dev_err(ipa->dev,
+@@ -1837,28 +1855,164 @@
+ 	return 0;
+ }
+ 
+-void ipa_endpoint_disable_one(struct ipa_endpoint *endpoint)
++/* v3.1 final teardown, while CMD/RX and their completion paths still run. */
++int ipa_endpoint_teardown_prepare(struct ipa *ipa)
++{
++	struct ipa_endpoint *rx = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
++	struct ipa_endpoint *cmd = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
++	unsigned long timeout = msecs_to_jiffies(1000);
++	struct gsi_trans *trans;
++	const struct reg *reg;
++	u32 count;
++	u32 mask;
++	int ret;
++
++	if (ipa->version != IPA_VERSION_3_1)
++		return -EOPNOTSUPP;
++	if (!test_bit(rx->endpoint_id, ipa->enabled) ||
++	    !test_bit(cmd->endpoint_id, ipa->enabled))
++		return -EINVAL;
++
++	/* This driver's suspend IRQ only acknowledges status; it cannot
++	 * unsuspend an already runtime-active pipe for our tag packet.
++	 */
++	(void)ipa_endpoint_program_suspend(rx, false);
++	count = ipa_cmd_pipeline_clear_count() + !!rx->config.aggregation;
++	trans = ipa_cmd_trans_alloc(ipa, count);
++	if (!trans)
++		return -EBUSY;
++	if (rx->config.aggregation) {
++		/* Close an open frame directly before an immediate command
++		 * that waits for a full pipeline clear, as the vendor's
++		 * active-aggregation path does before its tagged drain.
++		 */
++		if (ipa_endpoint_aggr_active(rx))
++			ipa_endpoint_force_close(rx);
++		reg = ipa_reg(ipa, AGGR_FORCE_CLOSE);
++		mask = BIT(rx->endpoint_id % 32);
++		ipa_cmd_register_write_add(trans,
++			reg_n_offset(reg, rx->endpoint_id / 32), mask, mask, true);
++	}
++	ipa_cmd_pipeline_clear_add(trans);
++	ret = gsi_trans_commit_wait_timeout(trans, timeout);
++	if (ret) {
++		dev_err(ipa->dev, "pre-stop command completion failed: %d\n", ret);
++		return ret;
++	}
++	if (!wait_for_completion_timeout(&ipa->completion, timeout)) {
++		dev_err(ipa->dev, "pre-stop RX pipeline tag timed out\n");
++		return -ETIMEDOUT;
++	}
++
++	/* Tag reception is complete.  Prevent destination backpressure,
++	 * suspend the consumer, and close any remaining active aggregation.
++	 * program_suspend() performs the active-frame force-close.
++	 */
++	ipa_endpoint_init_hol_block_disable(rx);
++	ipa_endpoint_init_hol_block_enable(rx, 0);
++	(void)ipa_endpoint_program_suspend(rx, true);
++
++	/* Close the software producer gate before observing ACTIVE.  Both
++	 * flags share one atomic word; replenish rechecks ENABLED after
++	 * acquiring ACTIVE.  The standard bit wait pairs with release+wake.
++	 */
++	ipa_endpoint_replenish_disable(rx);
++	smp_mb__after_atomic();
++	if (wait_on_bit_timeout(rx->replenish_flags, IPA_REPLENISH_ACTIVE,
++			       TASK_UNINTERRUPTIBLE, timeout)) {
++		dev_err(ipa->dev, "pre-stop RX replenish did not quiesce\n");
++		return -ETIMEDOUT;
++	}
++	/* After ACTIVE clears, the callback has no hardware wait or further
++	 * DMA publishing.  Final teardown's cancel_sync remains after NAPI
++	 * is disabled, to catch any late no-op scheduling from that tail.
++	 */
++	cancel_delayed_work_sync(&rx->replenish_work);
++	/* checked-disable closes suspend notification once, just before STOP. */
++	return 0;
++}
++
++/* Only the prepared final AP LAN consumer may use this recovery sequence. */
++static int ipa_endpoint_stop_prepared_rx(struct ipa_endpoint *endpoint)
++{
++	struct ipa *ipa = endpoint->ipa;
++	u32 attempt;
++	int ret;
++
++	for (attempt = 0; attempt <= GSI_CHANNEL_STOP_RETRIES; attempt++) {
++		/* One STOP only: never nest the native GSI retry loop here. */
++		ret = gsi_channel_stop_once(&ipa->gsi, endpoint->channel_id);
++		if (ret != -EAGAIN || attempt == GSI_CHANNEL_STOP_RETRIES)
++			return ret;
++
++		/* gsi->mutex is released; CMD/NAPI and all DMA remain owned.
++		 * A flush is useful only when another STOP attempt remains.
++		 */
++		ret = ipa_cmd_dma_task_flush(ipa);
++		if (ret) {
++			dev_err(ipa->dev, "prepared RX stop flush failed: %d\n", ret);
++			return ret;
++		}
++		/* Keep the existing STOP retry interval, not a new delay. */
++		usleep_range(3 * USEC_PER_MSEC, 5 * USEC_PER_MSEC);
++	}
++
++	return -EAGAIN;
++}
++
++static int ipa_endpoint_disable(struct ipa_endpoint *endpoint, bool teardown,
++				bool prepared)
+ {
+ 	u32 endpoint_id = endpoint->endpoint_id;
+ 	struct ipa *ipa = endpoint->ipa;
+ 	struct gsi *gsi = &ipa->gsi;
++	bool checked = teardown && ipa->version == IPA_VERSION_3_1;
+ 	int ret;
+ 
+ 	if (!test_bit(endpoint_id, ipa->enabled))
+-		return;
+-
+-	__clear_bit(endpoint_id, endpoint->ipa->enabled);
++		return 0;
+ 
+ 	if (!endpoint->toward_ipa) {
+ 		ipa_endpoint_replenish_disable(endpoint);
+ 		ipa_interrupt_suspend_disable(ipa->interrupt, endpoint_id);
+ 	}
+ 
+-	/* Note that if stop fails, the channel's state is not well-defined */
+-	ret = gsi_channel_stop(gsi, endpoint->channel_id);
+-	if (ret)
++	if (prepared)
++		ret = ipa_endpoint_stop_prepared_rx(endpoint);
++	else if (checked)
++		ret = gsi_channel_stop_checked(gsi, endpoint->channel_id);
++	else
++		ret = gsi_channel_stop(gsi, endpoint->channel_id);
++	if (ret) {
+ 		dev_err(ipa->dev, "error %d attempting to stop endpoint %u\n",
+ 			ret, endpoint_id);
++		return ret;
++	}
++
++	__clear_bit(endpoint_id, ipa->enabled);
++	return 0;
++}
++
++int ipa_endpoint_disable_one(struct ipa_endpoint *endpoint)
++{
++	return ipa_endpoint_disable(endpoint, false, false);
++}
++
++int ipa_endpoint_disable_checked(struct ipa_endpoint *endpoint)
++{
++	return ipa_endpoint_disable(endpoint, true, false);
++}
++
++/* Called by final teardown only after ipa_endpoint_teardown_prepare(). */
++int ipa_endpoint_disable_prepared(struct ipa_endpoint *endpoint)
++{
++	struct ipa *ipa = endpoint->ipa;
++
++	if (ipa->version != IPA_VERSION_3_1 ||
++	    endpoint != ipa->name_map[IPA_ENDPOINT_AP_LAN_RX])
++		return -EINVAL;
++
++	return ipa_endpoint_disable(endpoint, true, true);
+ }
+ 
+ void ipa_endpoint_suspend_one(struct ipa_endpoint *endpoint)
+@@ -1971,6 +2125,10 @@
+ void ipa_endpoint_teardown(struct ipa *ipa)
+ {
+ 	u32 endpoint_id;
++
++	/* Also covers a failed stop while unwinding setup or a data endpoint. */
++	if (!bitmap_empty(ipa->enabled, ipa->endpoint_count))
++		panic("IPA teardown with active DMA endpoints; reboot required");
+ 
+ 	for_each_set_bit(endpoint_id, ipa->set_up, ipa->endpoint_count)
+ 		ipa_endpoint_teardown_one(&ipa->endpoint[endpoint_id]);
+diff --git a/drivers/net/ipa/ipa_endpoint.h b/drivers/net/ipa/ipa_endpoint.h
+--- a/drivers/net/ipa/ipa_endpoint.h
++++ b/drivers/net/ipa/ipa_endpoint.h
+@@ -178,7 +178,14 @@
+ int ipa_endpoint_skb_tx(struct ipa_endpoint *endpoint, struct sk_buff *skb);
+ 
+ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint);
+-void ipa_endpoint_disable_one(struct ipa_endpoint *endpoint);
++int ipa_endpoint_disable_one(struct ipa_endpoint *endpoint);
++int ipa_endpoint_disable_checked(struct ipa_endpoint *endpoint);
++
++/* Final AP LAN RX only, after successful v3.1 teardown preparation. */
++int ipa_endpoint_disable_prepared(struct ipa_endpoint *endpoint);
++
++/* Drain v3.1 final teardown before disabling either completion endpoint. */
++int ipa_endpoint_teardown_prepare(struct ipa *ipa);
+ 
+ void ipa_endpoint_suspend_one(struct ipa_endpoint *endpoint);
+ void ipa_endpoint_resume_one(struct ipa_endpoint *endpoint);
+diff --git a/drivers/net/ipa/ipa_main.c b/drivers/net/ipa/ipa_main.c
+--- a/drivers/net/ipa/ipa_main.c
++++ b/drivers/net/ipa/ipa_main.c
+@@ -12,6 +12,7 @@
+ #include <linux/of_reserved_mem.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/panic.h>
+ #include <linux/types.h>
+ 
+ #include <linux/firmware/qcom/qcom_scm.h>
+@@ -178,18 +179,46 @@
+ {
+ 	struct ipa_endpoint *exception_endpoint;
+ 	struct ipa_endpoint *command_endpoint;
++	int ret;
++
++	/* Software producers were drained by remove.  Keep the route and
++	 * setup identity intact until the RX pipeline tag has completed.
++	 */
++	if (ipa->version == IPA_VERSION_3_1) {
++		ret = ipa_endpoint_teardown_prepare(ipa);
++		if (ret)
++			goto unsafe;
++	}
+ 
+ 	/* We're going to tear everything down, as if setup never completed */
+ 	ipa->setup_complete = false;
+ 
+-	ipa_qmi_teardown(ipa);
+ 	ipa_endpoint_default_route_clear(ipa);
+ 	exception_endpoint = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
+-	ipa_endpoint_disable_one(exception_endpoint);
++	if (ipa->version == IPA_VERSION_3_1)
++		ret = ipa_endpoint_disable_prepared(exception_endpoint);
++	else
++		ret = ipa_endpoint_disable_checked(exception_endpoint);
++	if (ret)
++		goto unsafe;
+ 	command_endpoint = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
+-	ipa_endpoint_disable_one(command_endpoint);
++	ret = ipa_endpoint_disable_checked(command_endpoint);
++	if (ret)
++		goto unsafe;
++	if (!bitmap_empty(ipa->enabled, ipa->endpoint_count)) {
++		ret = -EBUSY;
++		goto unsafe;
++	}
+ 	ipa_endpoint_teardown(ipa);
+ 	gsi_teardown(&ipa->gsi);
++	return;
++
++unsafe:
++	/* A remove callback cannot refuse unbind/module unload.  STOP still
++	 * owns DMA memory: do not reset/cancel/free it or return to the core.
++	 * Stop has released gsi->mutex.  Use the existing panic/watchdog path.
++	 */
++	panic("IPA teardown cannot quiesce DMA (%d); reboot required", ret);
+ }
+ 
+ static void
+@@ -954,26 +983,26 @@
+ 	ipa_smp2p_irq_disable_setup(ipa);
+ 
+ 	ret = pm_runtime_get_sync(dev);
+-	if (WARN_ON(ret < 0))
++	if (WARN_ON(ret < 0)) {
++		if (ipa->setup_complete)
++			panic("IPA removal cannot resume DMA clocks (%d)", ret);
+ 		goto out_power_put;
++	}
+ 
+ 	if (ipa->setup_complete) {
++		/* Drain producers before the final stop; neither can recreate the
++		 * modem netdev or enqueue commands after teardown has started.
++		 */
++		ipa_modem_deconfig(ipa);
++		ipa_qmi_teardown(ipa);
+ 		ret = ipa_modem_stop(ipa);
+ 		/* If starting or stopping is in progress, try once more */
+ 		if (ret == -EBUSY) {
+ 			usleep_range(USEC_PER_MSEC, 2 * USEC_PER_MSEC);
+ 			ret = ipa_modem_stop(ipa);
+ 		}
+-		if (ret) {
+-			/*
+-			 * Continuing teardown after failing to stop the modem
+-			 * could crash, so leave the remaining resources allocated.
+-			 */
+-			dev_err(dev, "Failed to stop modem (%pe), leaking resources\n",
+-				ERR_PTR(ret));
+-			pm_runtime_put_noidle(dev);
+-			return;
+-		}
++		if (ret)
++			panic("IPA removal cannot stop modem (%d); reboot required", ret);
+ 
+ 		ipa_teardown(ipa);
+ 	}
+diff --git a/drivers/net/ipa/ipa_mem.c b/drivers/net/ipa/ipa_mem.c
+--- a/drivers/net/ipa/ipa_mem.c
++++ b/drivers/net/ipa/ipa_mem.c
+@@ -7,6 +7,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/io.h>
+ #include <linux/iommu.h>
++#include <linux/kernel.h>
+ #include <linux/platform_device.h>
+ #include <linux/types.h>
+ 
+@@ -356,6 +357,13 @@
+ 	virt = dma_alloc_coherent(dev, IPA_MEM_MAX, &addr, GFP_KERNEL);
+ 	if (!virt)
+ 		return -ENOMEM;
++	/* The v3.1 stop drain uses this buffer in DMA_TASK_32B_ADDR. */
++	if (ipa->version == IPA_VERSION_3_1 && upper_32_bits(addr)) {
++		dev_err(dev, "zero buffer DMA address exceeds 32 bits: %pad\n",
++			&addr);
++		dma_free_coherent(dev, IPA_MEM_MAX, virt, addr);
++		return -EOVERFLOW;
++	}
+ 	ipa->zero_addr = addr;
+ 	ipa->zero_virt = virt;
+ 	ipa->zero_size = IPA_MEM_MAX;
+@@ -635,6 +643,11 @@
+ 		return -EINVAL;
+ 
+ 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
++	/* v3.1's stop-drain command has a 32-bit buffer address.  Keep
++	 * streaming mappings wide, but allocate coherent buffers below 4G.
++	 */
++	if (!ret && ipa->version == IPA_VERSION_3_1)
++		ret = dma_set_coherent_mask(dev, DMA_BIT_MASK(32));
+ 	if (ret) {
+ 		dev_err(dev, "error %d setting DMA mask\n", ret);
+ 		return ret;
+diff --git a/drivers/net/ipa/ipa_modem.c b/drivers/net/ipa/ipa_modem.c
+--- a/drivers/net/ipa/ipa_modem.c
++++ b/drivers/net/ipa/ipa_modem.c
+@@ -10,6 +10,7 @@
+ #include <linux/if_rmnet.h>
+ #include <linux/netdevice.h>
+ #include <linux/pm_runtime.h>
++#include <linux/rtnetlink.h>
+ #include <linux/skbuff.h>
+ #include <net/pkt_sched.h>
+ 
+@@ -99,13 +100,19 @@
+ 
+ 	netif_stop_queue(netdev);
+ 
+-	ipa_endpoint_disable_one(priv->rx);
+-	ipa_endpoint_disable_one(priv->tx);
++	ret = ipa_endpoint_disable_one(priv->rx);
++	if (!ret)
++		ret = ipa_endpoint_disable_one(priv->tx);
+ out_power_put:
+-	pm_runtime_mark_last_busy(dev);
+-	(void)pm_runtime_put_autosuspend(dev);
+-
+-	return 0;
++	if (ret < 0) {
++		/* Do not initiate autosuspend while a failed STOP still owns DMA. */
++		pm_runtime_put_noidle(dev);
++	} else {
++		pm_runtime_mark_last_busy(dev);
++		(void)pm_runtime_put_autosuspend(dev);
++	}
++
++	return ret;
+ }
+ 
+ /** ipa_start_xmit() - Transmit an skb
+@@ -371,6 +378,7 @@
+ {
+ 	struct net_device *netdev = ipa->modem_netdev;
+ 	enum ipa_modem_state state;
++	int ret;
+ 
+ 	/* Only attempt to stop the modem if it's running */
+ 	state = atomic_cmpxchg(&ipa->modem_state, IPA_MODEM_STATE_RUNNING,
+@@ -384,15 +392,27 @@
+ 	if (state != IPA_MODEM_STATE_RUNNING)
+ 		return -EBUSY;
+ 
++	/* Serialize with normal ndo_stop so NAPI is never disabled twice. */
++	rtnl_lock();
+ 	/* Clean up the netdev and endpoints if it was started */
+ 	if (netdev) {
+ 		struct ipa_priv *priv = netdev_priv(netdev);
+ 
+ 		cancel_work_sync(&priv->work);
+-		/* If it was opened, stop it first */
+-		if (netdev->flags & IFF_UP)
+-			(void)ipa_stop(netdev);
+-		unregister_netdev(netdev);
++		/* If it was opened, stop it first.  Keep the netdev on failure. */
++		if ((netdev->flags & IFF_UP) ||
++		    test_bit(priv->rx->endpoint_id, ipa->enabled) ||
++		    test_bit(priv->tx->endpoint_id, ipa->enabled)) {
++			ret = ipa_stop(netdev);
++			if (ret)
++				goto err_running;
++		}
++		if (test_bit(priv->rx->endpoint_id, ipa->enabled) ||
++		    test_bit(priv->tx->endpoint_id, ipa->enabled)) {
++			ret = -EBUSY;
++			goto err_running;
++		}
++		unregister_netdevice(netdev);
+ 
+ 		ipa->modem_netdev = NULL;
+ 		priv->rx->netdev = NULL;
+@@ -400,11 +420,18 @@
+ 
+ 		free_netdev(netdev);
+ 	}
++	rtnl_unlock();
+ 
+ 	atomic_set(&ipa->modem_state, IPA_MODEM_STATE_STOPPED);
+ 	smp_mb__after_atomic();
+ 
+ 	return 0;
++
++err_running:
++	rtnl_unlock();
++	atomic_set(&ipa->modem_state, IPA_MODEM_STATE_RUNNING);
++	smp_mb__after_atomic();
++	return ret;
+ }
+ 
+ /* Treat a "clean" modem stop the same as a crash */
+@@ -509,6 +536,9 @@
+ 	struct device *dev = ipa->dev;
+ 	int ret;
+ 
++	if (!ipa->notifier)
++		return;
++
+ 	ret = qcom_unregister_ssr_notifier(ipa->notifier, &ipa->nb);
+ 	if (ret)
+ 		dev_err(dev, "error %d unregistering notifier", ret);
+diff --git a/drivers/net/ipa/ipa_qmi.c b/drivers/net/ipa/ipa_qmi.c
+--- a/drivers/net/ipa/ipa_qmi.c
++++ b/drivers/net/ipa/ipa_qmi.c
+@@ -523,7 +523,7 @@
+ /* Tear down IPA QMI handles */
+ void ipa_qmi_teardown(struct ipa *ipa)
+ {
+-	cancel_work_sync(&ipa->qmi.init_driver_work);
++	disable_work_sync(&ipa->qmi.init_driver_work);
+ 
+ 	qmi_handle_release(&ipa->qmi.client_handle);
+ 	memset(&ipa->qmi.client_handle, 0, sizeof(ipa->qmi.client_handle));

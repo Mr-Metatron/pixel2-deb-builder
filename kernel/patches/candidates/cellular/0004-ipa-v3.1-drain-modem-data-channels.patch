@@ -1,0 +1,247 @@
+Subject: [PATCH] net: ipa: drain the active v3.1 modem RX pipe before STOP
+
+A QMAP session opens the modem endpoints in addition to the command and
+LAN RX pair. On v3.1 suspend modem RX with HOLB drop, close aggregation,
+and wait for the pipeline tag on the still-running LAN RX. Synchronize
+the refill publisher before the existing bounded STOP/flush sequence.
+Restore reception on reopen. Use checked STOP for the modem TX channel.
+Keep a module reference from modem TX start through successful stop, so
+a failed ndo_stop cannot be followed by removal of live DMA resources.
+Serialize SSR command submission with the new ndo_stop command producer.
+
+--- a/drivers/net/ipa/ipa_endpoint.c
++++ b/drivers/net/ipa/ipa_endpoint.c
+@@ -10,6 +10,7 @@
+ #include <linux/dma-direction.h>
+ #include <linux/if_rmnet.h>
+ #include <linux/jiffies.h>
++#include <linux/module.h>
+ #include <linux/panic.h>
+ #include <linux/types.h>
+ #include <linux/wait_bit.h>
+@@ -1825,6 +1826,25 @@
+ 	ipa_endpoint_status(endpoint);
+ }
+ 
++/* Modem TX starts first and stops last. Hold the driver until both data
++ * channels have stopped: the networking core discards ndo_stop errors.
++ */
++static bool ipa_endpoint_modem_tx_v3_1(struct ipa_endpoint *endpoint)
++{
++	struct ipa *ipa = endpoint->ipa;
++
++	return ipa->version == IPA_VERSION_3_1 &&
++	       endpoint == ipa->name_map[IPA_ENDPOINT_AP_MODEM_TX];
++}
++
++static bool ipa_endpoint_modem_rx_v3_1(struct ipa_endpoint *endpoint)
++{
++	struct ipa *ipa = endpoint->ipa;
++
++	return ipa->version == IPA_VERSION_3_1 &&
++	       endpoint == ipa->name_map[IPA_ENDPOINT_AP_MODEM_RX];
++}
++
+ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
+ {
+ 	u32 endpoint_id = endpoint->endpoint_id;
+@@ -1836,8 +1856,13 @@
+ 	if (test_bit(endpoint_id, ipa->enabled))
+ 		return -EBUSY;
+ 
++	if (ipa_endpoint_modem_tx_v3_1(endpoint) && !try_module_get(THIS_MODULE))
++		return -ENODEV;
++
+ 	ret = gsi_channel_start(gsi, endpoint->channel_id);
+ 	if (ret) {
++		if (ipa_endpoint_modem_tx_v3_1(endpoint))
++			module_put(THIS_MODULE);
+ 		dev_err(ipa->dev,
+ 			"error %d starting %cX channel %u for endpoint %u\n",
+ 			ret, endpoint->toward_ipa ? 'T' : 'R',
+@@ -1848,6 +1873,10 @@
+ 	if (!endpoint->toward_ipa) {
+ 		ipa_interrupt_suspend_enable(ipa->interrupt, endpoint_id);
+ 		ipa_endpoint_replenish_enable(endpoint);
++		if (ipa_endpoint_modem_rx_v3_1(endpoint)) {
++			ipa_endpoint_init_hol_block_disable(endpoint);
++			(void)ipa_endpoint_program_suspend(endpoint, false);
++		}
+ 	}
+ 
+ 	__set_bit(endpoint_id, ipa->enabled);
+@@ -1855,10 +1884,18 @@
+ 	return 0;
+ }
+ 
+-/* v3.1 final teardown, while CMD/RX and their completion paths still run. */
+-int ipa_endpoint_teardown_prepare(struct ipa *ipa)
++static void ipa_endpoint_block_rx(struct ipa_endpoint *rx)
++{
++	ipa_endpoint_init_hol_block_disable(rx);
++	ipa_endpoint_init_hol_block_enable(rx, 0);
++	(void)ipa_endpoint_program_suspend(rx, true);
++}
++
++/* The tag always returns on LAN RX, including when draining modem RX. */
++static int ipa_endpoint_prepare_rx_stop(struct ipa_endpoint *rx)
+ {
+-	struct ipa_endpoint *rx = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
++	struct ipa *ipa = rx->ipa;
++	struct ipa_endpoint *lan_rx = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
+ 	struct ipa_endpoint *cmd = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
+ 	unsigned long timeout = msecs_to_jiffies(1000);
+ 	struct gsi_trans *trans;
+@@ -1869,14 +1906,16 @@
+ 
+ 	if (ipa->version != IPA_VERSION_3_1)
+ 		return -EOPNOTSUPP;
+-	if (!test_bit(rx->endpoint_id, ipa->enabled) ||
++	if (!test_bit(lan_rx->endpoint_id, ipa->enabled) ||
+ 	    !test_bit(cmd->endpoint_id, ipa->enabled))
+ 		return -EINVAL;
+ 
+ 	/* This driver's suspend IRQ only acknowledges status; it cannot
+ 	 * unsuspend an already runtime-active pipe for our tag packet.
+ 	 */
+-	(void)ipa_endpoint_program_suspend(rx, false);
++	(void)ipa_endpoint_program_suspend(lan_rx, false);
++	if (rx != lan_rx)
++		ipa_endpoint_block_rx(rx);
+ 	count = ipa_cmd_pipeline_clear_count() + !!rx->config.aggregation;
+ 	trans = ipa_cmd_trans_alloc(ipa, count);
+ 	if (!trans)
+@@ -1908,9 +1947,8 @@
+ 	 * suspend the consumer, and close any remaining active aggregation.
+ 	 * program_suspend() performs the active-frame force-close.
+ 	 */
+-	ipa_endpoint_init_hol_block_disable(rx);
+-	ipa_endpoint_init_hol_block_enable(rx, 0);
+-	(void)ipa_endpoint_program_suspend(rx, true);
++	if (rx == lan_rx)
++		ipa_endpoint_block_rx(rx);
+ 
+ 	/* Close the software producer gate before observing ACTIVE.  Both
+ 	 * flags share one atomic word; replenish rechecks ENABLED after
+@@ -1932,7 +1970,12 @@
+ 	return 0;
+ }
+ 
+-/* Only the prepared final AP LAN consumer may use this recovery sequence. */
++int ipa_endpoint_teardown_prepare(struct ipa *ipa)
++{
++	return ipa_endpoint_prepare_rx_stop(ipa->name_map[IPA_ENDPOINT_AP_LAN_RX]);
++}
++
++/* STOP may need a command-pipe flush before the consumer can finish. */
+ static int ipa_endpoint_stop_prepared_rx(struct ipa_endpoint *endpoint)
+ {
+ 	struct ipa *ipa = endpoint->ipa;
+@@ -1990,11 +2033,28 @@
+ 	}
+ 
+ 	__clear_bit(endpoint_id, ipa->enabled);
++	if (ipa_endpoint_modem_tx_v3_1(endpoint))
++		module_put(THIS_MODULE);
++
+ 	return 0;
+ }
+ 
+ int ipa_endpoint_disable_one(struct ipa_endpoint *endpoint)
+ {
++	struct ipa *ipa = endpoint->ipa;
++	int ret;
++
++	if (ipa_endpoint_modem_rx_v3_1(endpoint) &&
++	    test_bit(endpoint->endpoint_id, ipa->enabled)) {
++		ret = ipa_endpoint_prepare_rx_stop(endpoint);
++		if (ret)
++			return ret;
++
++		return ipa_endpoint_disable(endpoint, true, true);
++	}
++	if (ipa_endpoint_modem_tx_v3_1(endpoint))
++		return ipa_endpoint_disable_checked(endpoint);
++
+ 	return ipa_endpoint_disable(endpoint, false, false);
+ }
+ 
+--- a/drivers/net/ipa/ipa_modem.c
++++ b/drivers/net/ipa/ipa_modem.c
+@@ -374,7 +374,7 @@
+ 	return ret;
+ }
+ 
+-int ipa_modem_stop(struct ipa *ipa)
++static int ipa_modem_stop_locked(struct ipa *ipa)
+ {
+ 	struct net_device *netdev = ipa->modem_netdev;
+ 	enum ipa_modem_state state;
+@@ -392,8 +392,7 @@
+ 	if (state != IPA_MODEM_STATE_RUNNING)
+ 		return -EBUSY;
+ 
+-	/* Serialize with normal ndo_stop so NAPI is never disabled twice. */
+-	rtnl_lock();
++	ASSERT_RTNL();
+ 	/* Clean up the netdev and endpoints if it was started */
+ 	if (netdev) {
+ 		struct ipa_priv *priv = netdev_priv(netdev);
+@@ -420,7 +419,6 @@
+ 
+ 		free_netdev(netdev);
+ 	}
+-	rtnl_unlock();
+ 
+ 	atomic_set(&ipa->modem_state, IPA_MODEM_STATE_STOPPED);
+ 	smp_mb__after_atomic();
+@@ -428,12 +426,22 @@
+ 	return 0;
+ 
+ err_running:
+-	rtnl_unlock();
+ 	atomic_set(&ipa->modem_state, IPA_MODEM_STATE_RUNNING);
+ 	smp_mb__after_atomic();
+ 	return ret;
+ }
+ 
++int ipa_modem_stop(struct ipa *ipa)
++{
++	int ret;
++
++	rtnl_lock();
++	ret = ipa_modem_stop_locked(ipa);
++	rtnl_unlock();
++
++	return ret;
++}
++
+ /* Treat a "clean" modem stop the same as a crash */
+ static void ipa_modem_crashed(struct ipa *ipa)
+ {
+@@ -449,6 +457,8 @@
+ 		goto out_power_put;
+ 	}
+ 
++	/* ndo_stop now shares the command ring and pipeline tag with SSR. */
++	rtnl_lock();
+ 	ipa_endpoint_modem_pause_all(ipa, true);
+ 
+ 	ipa_endpoint_modem_hol_block_clear_all(ipa);
+@@ -465,7 +475,7 @@
+ 
+ 	ipa_endpoint_modem_pause_all(ipa, false);
+ 
+-	ret = ipa_modem_stop(ipa);
++	ret = ipa_modem_stop_locked(ipa);
+ 	if (ret)
+ 		dev_err(dev, "error %d stopping modem\n", ret);
+ 
+@@ -473,6 +483,7 @@
+ 	ret = ipa_mem_zero_modem(ipa);
+ 	if (ret)
+ 		dev_err(dev, "error %d zeroing modem memory regions\n", ret);
++	rtnl_unlock();
+ 
+ out_power_put:
+ 	pm_runtime_mark_last_busy(dev);

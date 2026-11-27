@@ -1,0 +1,82 @@
+Subject: [PATCH] regulator: qcom-smd: preserve walleye L28's raw 3.3 V vote
+
+The stock walleye touch board declares LDOA28 boot-on and always-on at
+3300000 uV, and its driver passes that number to RPM without local voltage
+quantization. The mainline PM8998 PLDO selector table lacks 3300000 uV, so
+an exact board constraint is otherwise rejected before any RPM request.
+
+For this exact board, provider/table/resource and OF node, with unchanged
+fixed 3.3 V boot/always-on constraints and no offset, select the existing
+raw-uV operations on the per-instance descriptor. Preserve the global
+PLDO table, supply name, RPM send functions, ACTIVE-only semantics and
+error handling. No physical voltage or unknown upstream rail is inferred.
+
+Reference: LineageOS/android_kernel_google_wahoo at
+  ddfd598aee105d29144920e44b30bf7464edd07d
+  arch/arm64/boot/dts/htc/msm8998-touch-mw-common.dtsi
+  drivers/regulator/rpm-smd-regulator.c
+
+---
+--- a/drivers/regulator/qcom_smd-regulator.c
++++ b/drivers/regulator/qcom_smd-regulator.c
+@@ -1377,6 +1377,52 @@
+ };
+ MODULE_DEVICE_TABLE(of, rpm_of_match);
+ 
++/*
++ * Walleye's stock touch board votes LDOA28 at exactly 3300000 uV.  RPM
++ * accepts a raw microvolt request; that value is not a selector in the
++ * generic PM8998 PLDO table.  Keep the exception local to this instance,
++ * its exact OF node and the original fixed, always-on board constraint.
++ * This is a software vote, not a claim about the physical output voltage.
++ */
++static void rpm_regulator_walleye_l28(struct qcom_rpm_reg *vreg,
++				     struct device_node *node,
++				     const struct rpm_regulator_data *pmic_rpm_data,
++				     const struct rpm_regulator_data *rpm_data)
++{
++	struct device_node *expected;
++	u32 min_uV, max_uV;
++	bool matches;
++
++	if (!of_machine_is_compatible("google,walleye") ||
++	    pmic_rpm_data != rpm_pm8998_regulators ||
++	    rpm_data->type != QCOM_SMD_RPM_LDOA || rpm_data->id != 28 ||
++	    rpm_data->desc != &pm8998_pldo || !of_node_name_eq(node, "l28"))
++		return;
++
++	expected = of_find_node_by_path(
++		"/remoteproc/glink-edge/rpm-requests/pm8998-regulators/l28");
++	matches = expected && expected == node;
++	of_node_put(expected);
++	if (!matches)
++		return;
++
++	if (of_property_count_u32_elems(node, "regulator-min-microvolt") != 1 ||
++	    of_property_count_u32_elems(node, "regulator-max-microvolt") != 1 ||
++	    of_property_read_u32(node, "regulator-min-microvolt", &min_uV) ||
++	    of_property_read_u32(node, "regulator-max-microvolt", &max_uV) ||
++	    min_uV != 3300000 || max_uV != 3300000 ||
++	    !of_property_read_bool(node, "regulator-boot-on") ||
++	    !of_property_read_bool(node, "regulator-always-on") ||
++	    of_property_read_bool(node, "regulator-microvolt-offset"))
++		return;
++
++	/* Reuse the existing raw-uV ops; do not invent a voltage selector. */
++	vreg->desc.ops = &rpm_smps_ldo_ops_fixed;
++	vreg->desc.linear_ranges = NULL;
++	vreg->desc.n_linear_ranges = 0;
++	vreg->desc.n_voltages = 0;
++}
++
+ /**
+  * rpm_regulator_init_vreg() - initialize all attributes of a qcom_smd-regulator
+  * @vreg:		Pointer to the individual qcom_smd-regulator resource
+@@ -1411,6 +1457,7 @@
+ 	vreg->id	= rpm_data->id;
+ 
+ 	memcpy(&vreg->desc, rpm_data->desc, sizeof(vreg->desc));
++	rpm_regulator_walleye_l28(vreg, node, pmic_rpm_data, rpm_data);
+ 	vreg->desc.name = rpm_data->name;
+ 	vreg->desc.supply_name = rpm_data->supply;
+ 	vreg->desc.owner = THIS_MODULE;

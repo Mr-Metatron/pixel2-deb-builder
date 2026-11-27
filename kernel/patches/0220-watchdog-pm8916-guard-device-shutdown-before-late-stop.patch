@@ -1,0 +1,96 @@
+Subject: [PATCH] watchdog: pm8916: protect guarded boots through device shutdown
+
+With arm_on_probe, keep the PMIC running through device_shutdown(). Stop
+accepting pings when reboot/power-off starts, then disable the watchdog in
+the sleepable late prepare callback, before the reset handler halts SPMI.
+
+The old stop_on_reboot callback disabled the hardware before DRM shutdown.
+On walleye an early display fault killed the snapshot worker while holding
+modeset locks, leaving reboot blocked without its hardware safety net.
+Other (non-guarded) users retain the existing stop-on-reboot policy.
+
+--- a/drivers/watchdog/pm8916_wdt.c
++++ b/drivers/watchdog/pm8916_wdt.c
+@@ -7,6 +7,7 @@
+ #include <linux/property.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
++#include <linux/reboot.h>
+ #include <linux/watchdog.h>
+ 
+ #define PON_POFF_REASON1_GEN2	0xc5
+@@ -49,6 +50,8 @@
+ struct pm8916_wdt {
+ 	struct regmap *regmap;
+ 	struct watchdog_device wdev;
++	struct notifier_block reboot_nb;
++	bool quiescing;
+ 	u32 baseaddr;
+ };
+ 
+@@ -74,8 +77,39 @@
+ {
+ 	struct pm8916_wdt *wdt = watchdog_get_drvdata(wdev);
+ 
++	/* Userspace may still run while a device shutdown callback stalls. */
++	if (READ_ONCE(wdt->quiescing))
++		return 0;
++
+ 	return regmap_write(wdt->regmap, wdt->baseaddr + PON_PMIC_WD_RESET_PET,
+ 			    WATCHDOG_PET_BIT);
++}
++
++static int pm8916_wdt_reboot_notify(struct notifier_block *nb,
++				   unsigned long action, void *data)
++{
++	struct pm8916_wdt *wdt = container_of(nb, struct pm8916_wdt, reboot_nb);
++
++	if (action == SYS_RESTART || action == SYS_POWER_OFF) {
++		WRITE_ONCE(wdt->quiescing, true);
++		dev_notice(wdt->wdev.parent,
++			   "PMIC watchdog protecting device shutdown\n");
++	} else if (action == SYS_HALT) {
++		WRITE_ONCE(wdt->quiescing, true);
++		pm8916_wdt_stop(&wdt->wdev);
++	}
++	return NOTIFY_DONE;
++}
++
++static int pm8916_wdt_late_stop(struct sys_off_data *data)
++{
++	struct pm8916_wdt *wdt = data->cb_data;
++	int ret;
++
++	ret = pm8916_wdt_stop(&wdt->wdev);
++	if (ret)
++		dev_warn(wdt->wdev.parent, "late watchdog stop failed: %d\n", ret);
++	return NOTIFY_DONE;
+ }
+ 
+ static int pm8916_wdt_configure_timers(struct watchdog_device *wdev)
+@@ -266,8 +300,23 @@
+ 			 wdt->wdev.timeout);
+ 	}
+ 
+-	/* Stop before the reset handler halts the SPMI arbiter. */
+-	watchdog_stop_on_reboot(&wdt->wdev);
++	if (arm_on_probe) {
++		wdt->reboot_nb.notifier_call = pm8916_wdt_reboot_notify;
++		err = devm_register_reboot_notifier(dev, &wdt->reboot_nb);
++		if (err)
++			return err;
++		/* Device shutdown has completed when these sleepable callbacks run. */
++		err = devm_register_sys_off_handler(dev, SYS_OFF_MODE_RESTART_PREPARE,
++			SYS_OFF_PRIO_DEFAULT, pm8916_wdt_late_stop, wdt);
++		if (err)
++			return err;
++		err = devm_register_sys_off_handler(dev, SYS_OFF_MODE_POWER_OFF_PREPARE,
++			SYS_OFF_PRIO_DEFAULT, pm8916_wdt_late_stop, wdt);
++		if (err)
++			return err;
++	} else {
++		watchdog_stop_on_reboot(&wdt->wdev);
++	}
+ 	return devm_watchdog_register_device(dev, &wdt->wdev);
+ }
+ 

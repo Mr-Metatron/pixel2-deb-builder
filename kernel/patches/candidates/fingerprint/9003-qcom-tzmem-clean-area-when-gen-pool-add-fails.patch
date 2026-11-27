@@ -1,0 +1,24 @@
+From: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+Subject: [PATCH] firmware: qcom: tzmem: clean area if adding to pool fails
+
+Fixed target: upstream Linux 6.18.59, drivers/firmware/qcom/qcom_tzmem.c.
+After qcom_tzmem_init_area() succeeds, gen_pool_add_virt() can still fail.
+The area already owns its SHM bridge/handle, even though it has not yet
+joined pool->areas. Use the existing area cleanup before freeing its DMA
+memory, matching the normal pool destruction order. Generic mode cleanup
+is a no-op; SHM bridge mode consumes only the initialized area->priv.
+
+This local candidate changes only that error branch. Normal successful
+pool creation and the returned failure code are unchanged. Selected only
+by the fingerprint trial series; the production r26 patch lock is unchanged.
+
+--- a/drivers/firmware/qcom/qcom_tzmem.c
++++ b/drivers/firmware/qcom/qcom_tzmem.c
+@@ -219,6 +219,7 @@
+ 	ret = gen_pool_add_virt(pool->genpool, (unsigned long)area->vaddr,
+ 				(phys_addr_t)area->paddr, size, -1);
+ 	if (ret) {
++		qcom_tzmem_cleanup_area(area);
+ 		dma_free_coherent(qcom_tzmem_dev, area->size,
+ 				  area->vaddr, area->paddr);
+ 		return ret;

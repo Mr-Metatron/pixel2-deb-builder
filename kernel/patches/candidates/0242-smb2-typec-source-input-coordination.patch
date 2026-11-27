@@ -1,0 +1,267 @@
+Subject: [PATCH] usb: typec: smb2: coordinate sink input with VBUS ownership
+
+Require the managed charger interface before Type-C setup. Use the port
+mutex to serialize sink allowances with source enable/disable, suspend
+input before enabling VBUS, and retain the guard on unconfirmed shutdown.
+Honor the TCPM sink argument: a current budget alone cannot resume input.
+The source must be confirmed off at probe and after rollback.
+
+--- a/src/qcom_pmic_typec_smb2_main.c
++++ b/src/qcom_pmic_typec_smb2_main.c
+@@ -137,7 +137,6 @@
+ 					u32 mv)
+ {
+ 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
+-	union power_supply_propval value;
+ 	int ret;
+ 
+ 	/* TCPM clears the limit with (0, 0) during disconnect. */
+@@ -152,9 +151,7 @@
+ 		return -ERANGE;
+ 	}
+ 
+-	value.intval = max_ma * 1000;
+-	ret = power_supply_set_property(tcpm->charger,
+-						POWER_SUPPLY_PROP_CURRENT_MAX, &value);
++	ret = qcom_pmic_typec_port_set_input_current(tcpm, max_ma * 1000);
+ 	if (ret) {
+ 		dev_err(tcpm->dev, "failed to set charger limit to %umA: %d\n",
+ 			max_ma, ret);
+@@ -176,6 +173,7 @@
+ 	const struct qcom_spmi_pmic *pmic;
+ 	struct device *dev = &pdev->dev;
+ 	struct device_link *charger_link;
++	union power_supply_propval input_limit;
+ 	struct pmic_typec *tcpm;
+ 	struct tcpm_port *tcpm_port;
+ 	struct regmap *regmap;
+@@ -250,6 +248,18 @@
+ 				  res->charger_compatible)) {
+ 		ret = dev_err_probe(dev, -EINVAL,
+ 				    "charger-power-supply is not the matching qcom_smbx device\n");
++		goto put_fwnode;
++	}
++	/* Refuse an older/unmanaged charger before touching Type-C hardware. */
++	if (!device_property_read_bool(tcpm->charger->dev.parent,
++				       "qcom,typec-managed")) {
++		ret = -EOPNOTSUPP;
++		goto put_fwnode;
++	}
++	ret = power_supply_get_property(tcpm->charger,
++					POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &input_limit);
++	if (ret) {
++		dev_err(dev, "charger lacks coordinated input limits: %d\n", ret);
+ 		goto put_fwnode;
+ 	}
+ 
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -15,6 +15,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/power_supply.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+@@ -132,6 +133,10 @@
+ 	struct tcpm_port *tcpm_port;
+ 	struct regmap *regmap;
+ 	struct regulator *vbus;
++	struct power_supply *charger;
++	u32 sink_current_ua;
++	bool source_guard;
++	bool sink_enabled;
+ 	struct mutex lock;
+ 	struct delayed_work cc_debounce_work;
+ 	struct work_struct cc2_detach_work;
+@@ -157,6 +162,46 @@
+ 	bool cc2_detach_active;
+ };
+ 
++static int smb2_apply_input_limit_locked(struct pmic_typec_port *port)
++{
++	union power_supply_propval value = {
++		.intval = port->source_guard || !port->sink_enabled ? 0 : port->sink_current_ua,
++	};
++
++	return power_supply_set_property(port->charger,
++					 POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &value);
++}
++
++int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua)
++{
++	struct pmic_typec_port *port = tcpm->pmic_typec_port;
++	int ret;
++
++	mutex_lock(&port->lock);
++	port->sink_current_ua = ua;
++	ret = smb2_apply_input_limit_locked(port);
++	mutex_unlock(&port->lock);
++	return ret;
++}
++
++/* Release only after hardware confirms our source is off. Input still needs
++ * TCPM's explicit sink permission as well as its negotiated current budget.
++ */
++static int smb2_release_source_guard_locked(struct pmic_typec_port *port)
++{
++	int ret;
++
++	if (!port->source_guard)
++		return 0;
++	ret = regulator_is_enabled(port->vbus);
++	if (ret)
++		return ret < 0 ? ret : -EBUSY;
++	ret = smb2_apply_input_limit_locked(port);
++	if (!ret)
++		port->source_guard = false;
++	return ret;
++}
++
+ static const char * const typec_cc_status_name[] = {
+ 	[TYPEC_CC_OPEN] = "Open",
+ 	[TYPEC_CC_RA] = "Ra",
+@@ -667,7 +712,7 @@
+ 	int ret;
+ 
+ 	if (!port->vbus_enabled)
+-		return 0;
++		return smb2_release_source_guard_locked(port);
+ 
+ 	ret = regulator_disable(port->vbus);
+ 	if (ret) {
+@@ -702,7 +747,7 @@
+ 			status4 & SMB2_TYPEC_VBUS_ERROR_STATUS_BIT;
+ 
+ 	/* Our source is off even if an external rail legitimately remains. */
+-	return 0;
++	return smb2_release_source_guard_locked(port);
+ }
+ 
+ static int smb2_typec_get_vbus(struct tcpc_dev *tcpc)
+@@ -737,8 +782,10 @@
+ 	int sensed;
+ 	int ret = 0;
+ 
+-	(void)sink;
+-	mutex_lock(&port->lock);
++	if (on && sink)
++		return -EINVAL;
++	mutex_lock(&port->lock);
++	port->sink_enabled = false;
+ 	if (port->vbus_enabled == on) {
+ 		if (on) {
+ 			ret = smb2_vbus_wait_locked(port, true, &changed);
+@@ -757,6 +804,7 @@
+ 				port->vbus_error_active =
+ 					status4 & SMB2_TYPEC_VBUS_ERROR_STATUS_BIT;
+ 			}
++			ret = smb2_release_source_guard_locked(port);
+ 		}
+ 		goto unlock;
+ 	}
+@@ -786,9 +834,14 @@
+ 			goto unlock;
+ 		}
+ 
++		port->source_guard = true;
++		port->sink_current_ua = 0;
++		ret = smb2_apply_input_limit_locked(port);
++		if (ret)
++			goto release_input_guard;
+ 		ret = regulator_enable(port->vbus);
+ 		if (ret)
+-			goto unlock;
++			goto release_input_guard;
+ 		port->vbus_enabled = true;
+ 
+ 		ret = smb2_vbus_wait_locked(port, true, &changed);
+@@ -808,13 +861,29 @@
+ 					dev_warn(port->dev,
+ 						 "VBUS rollback did not settle low: %d\n",
+ 						 settle_ret);
++				rollback_ret = smb2_release_source_guard_locked(port);
++				if (rollback_ret)
++					dev_err(port->dev, "input remains suspended after rollback: %d\n",
++						rollback_ret);
+ 			}
+ 			goto unlock;
+ 		}
+ 	} else {
+ 		ret = smb2_vbus_disable_locked(port, &notify);
+ 	}
++	goto unlock;
++release_input_guard:
++	rollback_ret = smb2_release_source_guard_locked(port);
++	if (rollback_ret)
++		dev_err(port->dev, "input remains suspended after source failure: %d\n",
++			rollback_ret);
+ unlock:
++	if (!ret && !on) {
++		port->sink_enabled = sink;
++		if (!sink)
++			port->sink_current_ua = 0;
++		ret = smb2_apply_input_limit_locked(port);
++	}
+ 	tcpm_port = port->tcpm_port;
+ 	mutex_unlock(&port->lock);
+ 	if (notify && tcpm_port)
+@@ -1299,6 +1368,11 @@
+ 	port->vconn_oc_active = false;
+ 	port->vconn_attempts = 0;
+ 	port->vbus_error_active = false;
++	port->sink_enabled = false;
++	port->sink_current_ua = 0;
++	ret = smb2_apply_input_limit_locked(port);
++	if (ret)
++		dev_err(port->dev, "failed to suspend input during removal: %d\n", ret);
+ 	if (port->vbus_enabled) {
+ 		ret = regulator_disable(port->vbus);
+ 		if (ret)
+@@ -1307,6 +1381,11 @@
+ 		else
+ 			port->vbus_enabled = false;
+ 	}
++	if (!port->vbus_enabled) {
++		ret = smb2_release_source_guard_locked(port);
++		if (ret)
++			dev_err(port->dev, "input guard retained during removal: %d\n", ret);
++	}
+ 	port->tcpm_port = NULL;
+ 	mutex_unlock(&port->lock);
+ }
+@@ -1332,6 +1411,7 @@
+ 		return -ENOMEM;
+ 
+ 	port->dev = dev;
++	port->charger = tcpm->charger;
+ 	port->regmap = regmap;
+ 	port->base = base;
+ 	port->cc = TYPEC_CC_OPEN;
+@@ -1354,6 +1434,14 @@
+ 	if (IS_ERR(port->vbus))
+ 		return dev_err_probe(dev, PTR_ERR(port->vbus),
+ 				     "missing connector vbus-supply\n");
++
++	ret = smb2_apply_input_limit_locked(port);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot suspend input before Type-C setup\n");
++	ret = regulator_is_enabled(port->vbus);
++	if (ret)
++		return dev_err_probe(dev, ret < 0 ? ret : -EBUSY,
++				     "VBUS source is not confirmed off at probe\n");
+ 
+ 	port->irq = platform_get_irq_byname(pdev, res->irq_name);
+ 	if (port->irq < 0)
+--- a/src/qcom_pmic_typec_smb2_port.h
++++ b/src/qcom_pmic_typec_smb2_port.h
+@@ -17,6 +17,8 @@
+ 
+ extern const struct pmic_typec_port_resources smb2_port_res;
+ 
++int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua);
++
+ int qcom_pmic_typec_port_probe(struct platform_device *pdev,
+ 			       struct pmic_typec *tcpm,
+ 			       const struct pmic_typec_port_resources *res,

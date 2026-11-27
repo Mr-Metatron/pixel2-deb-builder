@@ -1,0 +1,22 @@
+Subject: [PATCH] regulator: qcom-spmi: propagate FTSMPS selector read errors
+
+The GPU trial uses the PM8005 selector read to accept or reject a
+voltage transition. Do not decode the buffer after an SPMI read failure.
+
+diff --git a/drivers/regulator/qcom_spmi-regulator.c b/drivers/regulator/qcom_spmi-regulator.c
+--- a/drivers/regulator/qcom_spmi-regulator.c
++++ b/drivers/regulator/qcom_spmi-regulator.c
+@@ -937,9 +937,11 @@ static int spmi_regulator_ftsmps426_get_voltage(struct regulator_dev *rdev)
+ 	struct spmi_regulator *vreg = rdev_get_drvdata(rdev);
+ 	const struct spmi_voltage_range *range;
+ 	u8 buf[2];
+-	int uV;
++	int ret, uV;
+ 
+-	spmi_vreg_read(vreg, SPMI_FTSMPS426_REG_VOLTAGE_LSB, buf, 2);
++	ret = spmi_vreg_read(vreg, SPMI_FTSMPS426_REG_VOLTAGE_LSB, buf, 2);
++	if (ret)
++		return ret;
+ 
+ 	uV = (((unsigned int)buf[1] << 8) | (unsigned int)buf[0]) * 1000;
+ 	range = vreg->set_points->range;

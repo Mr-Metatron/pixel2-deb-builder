@@ -1,0 +1,41 @@
+Subject: [PATCH] usb: typec: smb2: arm the PMI8998 Type-C wake interrupt
+
+Walleye's stock charger driver arms both USBIN plug and Type-C changes.
+The mainline charger already arms USBIN. On the companion controller,
+an unarmed Type-C edge can be masked during suspend and cleared by the
+PMIC interrupt controller on resume before TCPM has seen the attachment.
+
+Use the existing PMI8998 Type-C interrupt as the platform device's wake
+IRQ. The PM core arms it using the SPMI interrupt controller's parent
+wake callback and devres clears the wake IRQ before disabling wakeup on
+probe failure or unbind. Leave the PM660 device policy alone.
+
+Reference: https://android.googlesource.com/kernel/msm/+/2e5334f3aeb624f5958e01de9010e013ebf6484d/drivers/power/supply/qcom/qpnp-smb2.c
+
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -15,6 +15,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeirq.h>
+ #include <linux/power/qcom_smbx.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
+@@ -1461,6 +1462,16 @@
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "failed to request Type-C IRQ\n");
+ 
++	if (of_device_is_compatible(dev->of_node, "qcom,pmi8998-typec")) {
++		ret = devm_device_init_wakeup(dev);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to enable Type-C wakeup\n");
++
++		ret = devm_pm_set_wake_irq(dev, port->irq);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to set Type-C wake IRQ\n");
++	}
++
+ 	tcpm->pmic_typec_port = port;
+ 	tcpm->tcpc.get_vbus = smb2_typec_get_vbus;
+ 	tcpm->tcpc.set_vbus = smb2_typec_set_vbus;

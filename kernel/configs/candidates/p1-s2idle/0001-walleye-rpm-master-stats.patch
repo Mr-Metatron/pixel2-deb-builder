@@ -1,0 +1,45 @@
+From: Pixel 2 Linux project
+Subject: [PATCH] arm64: dts: walleye: describe five stock RPM master records
+
+Map the five v2 records covered by the stock 0x5000-byte resource.
+Use the existing RPM message RAM for address translation.
+
+diff --git a/configs/msm8998-google-walleye-server.dts b/configs/msm8998-google-walleye-server.dts
+--- a/configs/msm8998-google-walleye-server.dts
++++ b/configs/msm8998-google-walleye-server.dts
+@@ -339,3 +339,35 @@
+ 	status = "okay";
+ 	monitored-battery = <&walleye_battery>;
+ };
++
++// Walleye stock v2 record: base 0x778150, stride 0x1000, 80 bytes.
++&rpm_msg_ram {
++	#address-cells = <1>;
++	#size-cells = <1>;
++	ranges = <0 0x778000 0x7000>;
++
++	apss_stats: sram-section@150 {
++		reg = <0x150 0x50>;
++	};
++	mpss_stats: sram-section@1150 {
++		reg = <0x1150 0x50>;
++	};
++	adsp_stats: sram-section@2150 {
++		reg = <0x2150 0x50>;
++	};
++	slpi_stats: sram-section@3150 {
++		reg = <0x3150 0x50>;
++	};
++	tz_stats: sram-section@4150 {
++		reg = <0x4150 0x50>;
++	};
++};
++
++/ {
++	rpm-master-stats {
++		compatible = "qcom,rpm-master-stats";
++		qcom,rpm-msg-ram = <&apss_stats>, <&mpss_stats>, <&adsp_stats>,
++				   <&slpi_stats>, <&tz_stats>;
++		qcom,master-names = "APSS", "MPSS", "ADSP", "SLPI", "TZ";
++	};
++};

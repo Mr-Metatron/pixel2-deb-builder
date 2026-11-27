@@ -1,0 +1,21 @@
+Subject: [PATCH] drm/msm/dpu: reassign resources on color management changes
+
+Take the resource-assignment condition from Linux 7.4-rc4, tree
+b6a9fa34ce4187cb69d3c588a4bbffc31ce5db8f, dpu_crtc_atomic_check().
+On 6.18.64 a color-only commit can install a CTM without reserving the
+DSPP required to program PCC. Run the existing allocator during atomic
+check so the commit can fail if the hardware is unavailable. No forced
+modeset or unconditional DSPP reservation is required.
+
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1529,7 +1529,8 @@
+ 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
+ 
+ 	/* don't reallocate resources if only ACTIVE has beeen changed */
+-	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
++	if (crtc_state->mode_changed || crtc_state->connectors_changed ||
++	    crtc_state->color_mgmt_changed) {
+ 		rc = dpu_crtc_assign_resources(crtc, crtc_state);
+ 		if (rc < 0)
+ 			return rc;

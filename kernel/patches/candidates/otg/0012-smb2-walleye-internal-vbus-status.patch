@@ -1,0 +1,442 @@
+Subject: [PATCH] usb: typec: verify Walleye source readiness at its internal boost converter
+
+The Walleye boot image reports local sourcing separately from input
+presence. STATUS_4[6] alone is an extra gate before USB host attach.
+Use the owned internal converter soft-start and fault status for source
+readiness and retain port sensing when off. Refuse an already powered
+input, report faults before rollback and capture the named OTG rising
+edges even while the worker holds the port lock during startup.
+
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -7,6 +7,7 @@
+  * Copyright (c) 2026, Sam Day
+  */
+ 
++#include <linux/atomic.h>
+ #include <linux/delay.h>
+ #include <linux/err.h>
+ #include <linux/interrupt.h>
+@@ -103,6 +104,13 @@
+ #define SMB2_TM_IO_DTEST4_SEL_REG		0x16e9
+ #define SMB2_PBS_ENABLED_VALUE			0xa5
+ 
++#define PMI8998_OTG_STATUS			0x1109
++#define PMI8998_BOOST_SOFTSTART_DONE		BIT(3)
++#define PMI8998_OTG_INT_RT_STS			0x1110
++#define PMI8998_OTG_FAIL_OR_OVERCURRENT		GENMASK(1, 0)
++#define SMB2_USBIN_INT_RT_STS			0x10
++#define SMB2_USBIN_PLUGIN			BIT(4)
++
+ #define SMB2_CC_DEBOUNCE_MS			2
+ #define SMB2_CC2_MAX_ATTEMPTS			100
+ #define SMB2_CC2_SAVED_REGS			5
+@@ -131,6 +139,8 @@
+ 	unsigned int value;
+ };
+ 
++static const char * const smb2_otg_fault_names[] = { "otg-fail", "otg-overcurrent" };
++
+ struct pmic_typec_port {
+ 	struct device *dev;
+ 	struct tcpm_port *tcpm_port;
+@@ -148,6 +158,8 @@
+ 	struct smb2_saved_reg cc2_saved[SMB2_CC2_SAVED_REGS];
+ 	u32 base;
+ 	int irq;
++	int otg_fault_irqs[ARRAY_SIZE(smb2_otg_fault_names)];
++	atomic_t otg_faults;
+ 	unsigned int cc2_saved_count;
+ 	unsigned int cc2_attempts;
+ 	unsigned int vconn_attempts;
+@@ -163,6 +175,7 @@
+ 	bool cc_debounce_notify;
+ 	bool pbs_wa;
+ 	bool walleye;
++	bool internal_vbus;
+ 	bool cc2_detach_wa;
+ 	bool cc2_detach_active;
+ };
+@@ -597,39 +610,95 @@
+ static int smb2_vbus_disable_locked(struct pmic_typec_port *port,
+ 				    bool *notify);
+ 
++struct smb2_vbus_sample {
++	unsigned int typec;
++	unsigned int otg;
++	unsigned int otg_rt;
++	unsigned int irq_faults;
++	bool high;
++	bool fault;
++};
++
++static int smb2_read_vbus_locked(struct pmic_typec_port *port,
++				 struct smb2_vbus_sample *sample)
++{
++	int ret;
++
++	ret = regmap_read(port->regmap, port->base + SMB2_TYPE_C_STATUS_4_REG,
++			  &sample->typec);
++	if (ret)
++		return ret;
++	sample->high = !!(sample->typec & SMB2_TYPEC_VBUS_STATUS_BIT);
++	sample->fault = !!(sample->typec & SMB2_TYPEC_VBUS_ERROR_STATUS_BIT);
++	if (!port->internal_vbus || !port->vbus_enabled)
++		return 0;
++
++	/*
++	 * While we own the output, check the converter itself. STATUS_4
++	 * senses the port and has no boost soft-start indication.
++	 */
++	ret = regmap_read(port->regmap, PMI8998_OTG_STATUS, &sample->otg);
++	if (ret)
++		return ret;
++	ret = regmap_read(port->regmap, PMI8998_OTG_INT_RT_STS, &sample->otg_rt);
++	if (ret)
++		return ret;
++	sample->irq_faults = atomic_read(&port->otg_faults);
++	sample->fault |= sample->irq_faults ||
++			 (sample->otg_rt & PMI8998_OTG_FAIL_OR_OVERCURRENT);
++	sample->high = !sample->fault && (sample->otg & PMI8998_BOOST_SOFTSTART_DONE);
++	return 0;
++}
++
++/* Signed decimal distinguishes a read error from every valid register byte. */
++static int smb2_read_diagnostic(struct pmic_typec_port *port, unsigned int reg)
++{
++	unsigned int value;
++	int ret = regmap_read(port->regmap, reg, &value);
++
++	return ret ? ret : (int)value;
++}
++
++static void smb2_warn_source_locked(struct pmic_typec_port *port, const char *reason,
++				    int error, const struct smb2_vbus_sample *sample)
++{
++	dev_warn_ratelimited(port->dev,
++		"%s (%d) 130e=%#04x 1109=%#04x 1110=%#04x irq=%#x, decimal 1140=%d 1152=%d 1153=%d 11c0=%d 14c1=%d 16a1=%d 16e9=%d\n",
++		reason, error, sample->typec, sample->otg, sample->otg_rt, sample->irq_faults,
++		smb2_read_diagnostic(port, 0x1140), smb2_read_diagnostic(port, 0x1152),
++		smb2_read_diagnostic(port, 0x1153), smb2_read_diagnostic(port, 0x11c0),
++		smb2_read_diagnostic(port, 0x14c1), smb2_read_diagnostic(port, 0x16a1),
++		smb2_read_diagnostic(port, SMB2_TM_IO_DTEST4_SEL_REG));
++}
++
+ static irqreturn_t smb2_typec_port_isr(int irq, void *data)
+ {
+ 	struct pmic_typec_port *port = data;
+ 	struct tcpm_port *tcpm_port;
+-	unsigned int status4;
++	struct smb2_vbus_sample sample;
+ 	bool cancel_cc2 = false;
+ 	bool start_cc2 = false;
+ 	bool start_vconn_oc = false;
+ 	bool vbus_error_recovery = false;
+ 	bool vbus_change = false;
+ 	bool cc_change = false;
+-	bool vbus_high;
+ 	int fault_ret;
+ 	int ret;
+ 
+ 	mutex_lock(&port->lock);
+-	ret = regmap_read(port->regmap,
+-			  port->base + SMB2_TYPE_C_STATUS_4_REG, &status4);
++	ret = smb2_read_vbus_locked(port, &sample);
+ 	if (ret)
+ 		goto unlock;
+ 
+-	vbus_high = !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT);
+-	if (port->vbus_high != vbus_high) {
+-		bool was_high = port->vbus_high;
+-
+-		port->vbus_high = vbus_high;
++	if (port->vbus_high != sample.high) {
++		port->vbus_high = sample.high;
+ 		vbus_change = true;
+ 
+-		if (!was_high && vbus_high && port->cc2_detach_active) {
++		if (sample.high && port->cc2_detach_active) {
+ 			port->cc2_detach_active = false;
+ 			cancel_cc2 = true;
+-		} else if (was_high && !vbus_high) {
+-			ret = smb2_cc2_enter_locked(port, status4);
++		} else if (!sample.high) {
++			ret = smb2_cc2_enter_locked(port, sample.typec);
+ 			if (ret < 0)
+ 				dev_err(port->dev,
+ 					"failed to enter CC2-detach workaround: %d\n",
+@@ -639,10 +708,14 @@
+ 		}
+ 	}
+ 
+-	if (status4 & SMB2_TYPEC_VBUS_ERROR_STATUS_BIT) {
++	if (sample.fault) {
+ 		if (!port->vbus_error_active) {
+ 			port->vbus_error_active = true;
+ 			vbus_error_recovery = true;
++			if (port->internal_vbus && port->vbus_enabled)
++				smb2_warn_source_locked(port, "VBUS source fault", -EIO, &sample);
++			else
++				dev_err(port->dev, "Type-C VBUS error detected\n");
+ 			fault_ret = smb2_vbus_disable_locked(port,
+ 							    &vbus_change);
+ 			if (fault_ret)
+@@ -654,7 +727,7 @@
+ 		port->vbus_error_active = false;
+ 	}
+ 
+-	if ((status4 & SMB2_TYPEC_VCONN_OVERCURR_STATUS_BIT) &&
++	if ((sample.typec & SMB2_TYPEC_VCONN_OVERCURR_STATUS_BIT) &&
+ 	    port->vconn_enabled && !port->vconn_oc_active) {
+ 		port->vconn_oc_active = true;
+ 		start_vconn_oc = true;
+@@ -684,10 +757,8 @@
+ 		tcpm_vbus_change(tcpm_port);
+ 	if (cc_change && tcpm_port)
+ 		tcpm_cc_change(tcpm_port);
+-	if (vbus_error_recovery && tcpm_port) {
+-		dev_err(port->dev, "Type-C VBUS error detected\n");
++	if (vbus_error_recovery && tcpm_port)
+ 		tcpm_port_error_recovery(tcpm_port);
+-	}
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -695,45 +766,50 @@
+ static int smb2_vbus_detect_locked(struct pmic_typec_port *port, bool *changed,
+ 				    unsigned int *status4_out)
+ {
+-	unsigned int status4;
++	struct smb2_vbus_sample sample;
+ 	bool was_high = port->vbus_high;
+ 	int ret;
+ 
+-	ret = regmap_read(port->regmap,
+-			  port->base + SMB2_TYPE_C_STATUS_4_REG, &status4);
++	ret = smb2_read_vbus_locked(port, &sample);
+ 	if (ret)
+ 		return ret;
+ 
+-	port->vbus_high = !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT);
++	port->vbus_high = sample.high;
+ 	if (changed)
+ 		*changed = was_high != port->vbus_high;
+ 	if (status4_out)
+-		*status4_out = status4;
++		*status4_out = sample.typec;
+ 	return port->vbus_high;
+ }
+ 
+ static int smb2_vbus_wait_locked(struct pmic_typec_port *port, bool high,
+ 				  bool *changed)
+ {
+-	unsigned int status4;
++	struct smb2_vbus_sample sample;
++	bool internal_source = high && port->internal_vbus && port->vbus_enabled;
+ 	bool was_high = port->vbus_high;
+ 	int read_ret;
+ 	int ret;
+ 
+-	ret = read_poll_timeout(regmap_read, read_ret,
+-				read_ret || !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT) == high,
++	ret = read_poll_timeout(smb2_read_vbus_locked, read_ret,
++				read_ret || sample.high == high ||
++				(internal_source && sample.fault),
+ 				SMB2_VBUS_POLL_US, SMB2_VBUS_SETTLE_TIMEOUT_US, false,
+-				port->regmap, port->base + SMB2_TYPE_C_STATUS_4_REG,
+-				&status4);
+-	if (!read_ret)
+-		port->vbus_high = !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT);
++				port, &sample);
++	if (!read_ret) {
++		port->vbus_high = sample.high;
++		if (internal_source && sample.fault)
++			ret = -EIO;
++	}
+ 	if (high && read_ret)
+ 		dev_warn_ratelimited(port->dev,
+ 				     "failed to read VBUS source status: %d\n", read_ret);
++	else if (internal_source && ret)
++		smb2_warn_source_locked(port, "VBUS source did not settle high", ret, &sample);
+ 	else if (high && ret)
+ 		dev_warn_ratelimited(port->dev,
+ 				     "VBUS source did not settle high (Type-C status 0x%02x)\n",
+-				     status4);
++				     sample.typec);
+ 	if (changed)
+ 		*changed = was_high != port->vbus_high;
+ 
+@@ -811,6 +887,47 @@
+ 	return ret;
+ }
+ 
++static irqreturn_t smb2_latch_otg_fault(int irq, void *data)
++{
++	struct pmic_typec_port *port = data;
++
++	/* The thread can be waiting behind the source-start poll. */
++	atomic_or(irq == port->otg_fault_irqs[0] ? BIT(0) : BIT(1), &port->otg_faults);
++	return IRQ_WAKE_THREAD;
++}
++
++static irqreturn_t smb2_otg_fault_irq(int irq, void *data)
++{
++	struct pmic_typec_port *port = data;
++	struct smb2_vbus_sample sample;
++	struct tcpm_port *tcpm_port;
++	bool changed = false;
++	int ret;
++
++	mutex_lock(&port->lock);
++	tcpm_port = port->tcpm_port;
++	if (!tcpm_port || !port->vbus_enabled || !atomic_read(&port->otg_faults)) {
++		mutex_unlock(&port->lock);
++		return IRQ_HANDLED;
++	}
++
++	/* The rising edge identifies the fault even if its live level has fallen. */
++	ret = smb2_read_vbus_locked(port, &sample);
++	if (ret)
++		dev_warn_ratelimited(port->dev, "OTG fault IRQ %#x, cannot read source status: %d\n",
++				     atomic_read(&port->otg_faults), ret);
++	else
++		smb2_warn_source_locked(port, "VBUS source fault", -EIO, &sample);
++	ret = smb2_vbus_disable_locked(port, &changed);
++	mutex_unlock(&port->lock);
++	if (ret)
++		dev_err(port->dev, "cannot disable faulted source: %d\n", ret);
++	if (changed)
++		tcpm_vbus_change(tcpm_port);
++	tcpm_port_error_recovery(tcpm_port);
++	return IRQ_HANDLED;
++}
++
+ static int smb2_typec_set_vbus(struct tcpc_dev *tcpc, bool on, bool sink)
+ {
+ 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
+@@ -833,9 +950,15 @@
+ 		if (on) {
+ 			ret = smb2_vbus_wait_locked(port, true, &changed);
+ 			notify |= changed;
+-			if (ret)
++			if (ret && port->internal_vbus) {
++				rollback_ret = smb2_vbus_disable_locked(port, &notify);
++				if (rollback_ret)
++					dev_err(port->dev, "cannot disable failed source: %d\n",
++						rollback_ret);
++			} else if (ret) {
+ 				dev_err(port->dev,
+ 					"enabled VBUS is not present: %d\n", ret);
++			}
+ 		} else {
+ 			sensed = smb2_vbus_detect_locked(port, &changed, &status4);
+ 			notify |= changed;
+@@ -870,6 +993,15 @@
+ 			goto unlock;
+ 		}
+ 		port->vbus_error_active = false;
++		if (port->internal_vbus && !sensed) {
++			unsigned int usbin;
++
++			ret = regmap_read(port->regmap, port->base + SMB2_USBIN_INT_RT_STS,
++					  &usbin);
++			if (ret)
++				goto unlock;
++			sensed = !!(usbin & SMB2_USBIN_PLUGIN);
++		}
+ 		if (sensed) {
+ 			ret = -EBUSY;
+ 			dev_err(port->dev,
+@@ -886,6 +1018,8 @@
+ 					     ret);
+ 			goto release_input_guard;
+ 		}
++		if (port->internal_vbus)
++			atomic_set(&port->otg_faults, 0);
+ 		ret = regulator_enable(port->vbus);
+ 		if (ret) {
+ 			dev_warn_ratelimited(port->dev,
+@@ -1366,6 +1500,7 @@
+ {
+ 	struct pmic_typec_port *port = tcpm->pmic_typec_port;
+ 	bool disable_irq_line = false;
++	unsigned int i;
+ 
+ 	mutex_lock(&port->lock);
+ 	port->tcpm_port = NULL;
+@@ -1377,6 +1512,9 @@
+ 
+ 	if (disable_irq_line)
+ 		disable_irq(port->irq);
++	for (i = 0; i < ARRAY_SIZE(port->otg_fault_irqs); i++)
++		if (port->otg_fault_irqs[i] > 0)
++			synchronize_irq(port->otg_fault_irqs[i]);
+ 
+ 	cancel_delayed_work_sync(&port->cc_debounce_work);
+ 	cancel_work_sync(&port->vconn_oc_work);
+@@ -1446,7 +1584,9 @@
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct pmic_typec_port *port;
+-	struct device_node *connector;
++	struct device_node *consumer, *supply;
++	const char *supply_property = "vbus-supply";
++	unsigned int i;
+ 	int ret;
+ 
+ 	if (base != 0x1300)
+@@ -1473,19 +1613,27 @@
+ 	INIT_WORK(&port->cc2_detach_work, smb2_cc2_detach_work);
+ 	INIT_WORK(&port->vconn_oc_work, smb2_vconn_oc_work);
+ 
+-	connector = to_of_node(tcpm->tcpc.fwnode);
+-	if (connector)
+-		port->vbus = devm_of_regulator_get_optional(dev, connector,
++	consumer = to_of_node(tcpm->tcpc.fwnode);
++	if (consumer)
++		port->vbus = devm_of_regulator_get_optional(dev, consumer,
+ 							     "vbus");
+ 	else
+ 		port->vbus = ERR_PTR(-ENODEV);
+ 
+-	if (IS_ERR(port->vbus) && PTR_ERR(port->vbus) == -ENODEV)
++	if (IS_ERR(port->vbus) && PTR_ERR(port->vbus) == -ENODEV) {
++		consumer = dev->of_node;
++		supply_property = "vdd-vbus-supply";
+ 		port->vbus = devm_regulator_get_optional(dev, "vdd-vbus");
++	}
+ 	if (IS_ERR(port->vbus))
+ 		return dev_err_probe(dev, PTR_ERR(port->vbus),
+ 				     "missing connector vbus-supply\n");
+ 
++	supply = of_parse_phandle(consumer, supply_property, 0);
++	port->internal_vbus = port->walleye && regulator_get_regmap(port->vbus) == regmap &&
++			      of_device_is_compatible(supply, "qcom,pmi8998-vbus-reg");
++	of_node_put(supply);
++
+ 	ret = smb2_apply_input_limit_locked(port);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "cannot suspend input before Type-C setup\n");
+@@ -1505,6 +1653,22 @@
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "failed to request Type-C IRQ\n");
+ 
++	for (i = 0; port->internal_vbus && i < ARRAY_SIZE(smb2_otg_fault_names); i++) {
++		const char *name = smb2_otg_fault_names[i];
++		int irq;
++
++		if (of_property_match_string(dev->of_node, "interrupt-names", name) < 0)
++			continue;
++		irq = platform_get_irq_byname(pdev, name);
++		if (irq < 0)
++			return irq;
++		port->otg_fault_irqs[i] = irq;
++		ret = devm_request_threaded_irq(dev, irq, smb2_latch_otg_fault, smb2_otg_fault_irq,
++						IRQF_ONESHOT, name, port);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to request %s IRQ\n", name);
++	}
++
+ 	if (of_device_is_compatible(dev->of_node, "qcom,pmi8998-typec")) {
+ 		ret = devm_device_init_wakeup(dev);
+ 		if (ret)

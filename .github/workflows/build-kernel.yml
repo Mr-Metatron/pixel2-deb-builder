@@ -1,0 +1,67 @@
+name: Build ARM64 walleye kernel
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install native ARM64 build tools
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential jq bc bison flex libelf-dev libssl-dev libncurses-dev ccache device-tree-compiler kmod cpio rsync xz-utils zstd
+
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: walleye-ccache-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            walleye-ccache-${{ runner.arch }}-
+
+      - uses: actions/cache@v4
+        with:
+          path: kernel/sources
+          key: walleye-sources-${{ hashFiles('kernel/configs/embedded-server/kernel/manifest.json') }}
+
+      - name: Verify sources and build kernel package
+        working-directory: kernel
+        run: |
+          scripts/fetch-kernel-sources.sh
+          python3 scripts/build-es-kernel.py --native --ccache --jobs "$(nproc)" --build-deb
+          artifacts=build/es-next-kernel/artifacts
+          mkdir "$GITHUB_WORKSPACE/out-kernel"
+          package=$(jq -er '.deb.name' "$artifacts/build-manifest.json")
+          [[ "$package" =~ ^pixel2-walleye-kernel_6\.18\.[0-9]+-[a-zA-Z0-9.~+]+_arm64\.deb$ ]]
+          cp "$artifacts/$package" "$artifacts/build-manifest.json" "$GITHUB_WORKSPACE/out-kernel/"
+          cd "$GITHUB_WORKSPACE/out-kernel"
+          sha256sum *.deb build-manifest.json > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-kernel
+          path: |
+            out-kernel/pixel2-walleye-kernel_*.deb
+            out-kernel/build-manifest.json
+            out-kernel/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

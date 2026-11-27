@@ -1,0 +1,650 @@
+Subject: [PATCH] walleye: remove bring-up traces from active drivers
+
+Keep the per-clock selector, firmware handshake and recovery, ACD
+polling, and camera link programming. Remove trace-only MMIO reads,
+timestamp sampling and successful-transition logging.
+
+diff --git a/drivers/clk/clk.c b/drivers/clk/clk.c
+--- a/drivers/clk/clk.c
++++ b/drivers/clk/clk.c
+@@ -1444,18 +1444,13 @@
+ 
+ static bool p1_walleye __initdata;
+ 
+-static bool __init p1_keep_clock(struct clk_core *core, const char *op)
+-{
+-	bool keep;
+-
++static bool __init p1_keep_clock(struct clk_core *core)
++{
+ 	if (!p1_walleye)
+ 		return false;
+ 
+-	keep = of_property_match_string(of_chosen, "pixel2,p1-keep-clocks",
++	return of_property_match_string(of_chosen, "pixel2,p1-keep-clocks",
+ 					core->name) >= 0;
+-	printk_deferred(KERN_INFO "P1 unused %s %s %s\n",
+-			op, keep ? "keep" : "call", core->name);
+-	return keep;
+ }
+ 
+ static void __init clk_unprepare_unused_subtree(struct clk_core *core)
+@@ -1475,7 +1470,7 @@
+ 
+ 	if (clk_core_is_prepared(core)) {
+ 		if ((core->ops->unprepare_unused || core->ops->unprepare) &&
+-		    p1_keep_clock(core, "unprepare"))
++		    p1_keep_clock(core))
+ 			return;
+ 		trace_clk_unprepare(core);
+ 		if (core->ops->unprepare_unused)
+@@ -1514,7 +1509,7 @@
+ 	 */
+ 	if (clk_core_is_enabled(core)) {
+ 		if ((core->ops->disable_unused || core->ops->disable) &&
+-		    p1_keep_clock(core, "disable"))
++		    p1_keep_clock(core))
+ 			goto unlock_out;
+ 		trace_clk_disable(core);
+ 		if (core->ops->disable_unused)
+@@ -1575,8 +1570,6 @@
+ 	clk_prepare_unlock();
+ 
+ 	clk_pm_runtime_put_all();
+-	if (p1_walleye)
+-		pr_info("P1 unused complete\n");
+ 
+ 	return 0;
+ }
+diff --git a/drivers/clk/qcom/clk-alpha-pll.c b/drivers/clk/qcom/clk-alpha-pll.c
+--- a/drivers/clk/qcom/clk-alpha-pll.c
++++ b/drivers/clk/qcom/clk-alpha-pll.c
+@@ -1407,18 +1407,12 @@
+ {
+ 	int ret;
+ 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+-	const char *name = clk_hw_get_name(hw);
+ 	u32 val;
+ 	struct regmap *regmap = pll->clkr.regmap;
+ 
+ 	ret = regmap_read(regmap, PLL_MODE(pll), &val);
+ 	if (ret)
+ 		return;
+-
+-	if (system_state < SYSTEM_RUNNING &&
+-	    (!strcmp(name, "gpll1") || !strcmp(name, "gpll2")))
+-		printk_deferred(KERN_INFO "P1 pll %s mode=%#x action=%s\n",
+-				name, val, val & PLL_FSM_ENA ? "unvote" : "standby");
+ 
+ 	/* If in FSM mode, just unvote it */
+ 	if (val & PLL_FSM_ENA) {
+diff --git a/drivers/cpufreq/qcom-cpufreq-hw.c b/drivers/cpufreq/qcom-cpufreq-hw.c
+--- a/drivers/cpufreq/qcom-cpufreq-hw.c
++++ b/drivers/cpufreq/qcom-cpufreq-hw.c
+@@ -640,10 +640,6 @@
+ 		 */
+ 		entry->freq_lut_val |= FIELD_PREP(LUT_PLL_DIV, pll_div);
+ 
+-		dev_dbg(&pdev->dev,
+-			"[%d] freq=0x%x volt=0x%x override=0x%x spare=0x%x\n",
+-			i, entry->freq_lut_val, entry->volt_lut_val,
+-			entry->override_val, entry->spare_val);
+ 		dev_pm_opp_put(genpd_opp);
+ 		genpd_opp = NULL;
+ 	}
+@@ -695,23 +691,15 @@
+  */
+ #define ACD_XFER_TIMEOUT_US		1000
+ 
+-static int qcom_cpufreq_hw_acd_poll(struct device *cpu_dev, void __iomem *sts,
+-				    u32 mask, const char *what)
+-{
+-	ktime_t start = ktime_get();
++static int qcom_cpufreq_hw_acd_poll(void __iomem *sts, u32 mask)
++{
+ 	u32 regval;
+-	int ret;
+-
+-	ret = readl_poll_timeout_atomic(sts, regval, regval & mask, 1,
++
++	return readl_poll_timeout_atomic(sts, regval, regval & mask, 1,
+ 					ACD_XFER_TIMEOUT_US);
+-	dev_info(cpu_dev, "acd %s: %lld ns, sts 0x%08x, ret %d\n", what,
+-		 ktime_to_ns(ktime_sub(ktime_get(), start)), regval, ret);
+-
+-	return ret;
+-}
+-
+-static int qcom_cpufreq_hw_acd_write_autoxfer(struct device *cpu_dev,
+-					      void __iomem *acd_base, u32 val)
++}
++
++static int qcom_cpufreq_hw_acd_write_autoxfer(void __iomem *acd_base, u32 val)
+ {
+ 	const struct qcom_cpufreq_soc_data *sdata = qcom_cpufreq.soc_data;
+ 	const struct qcom_cpufreq_soc_acd_data *aregs = &sdata->acd_data;
+@@ -723,14 +711,12 @@
+ 	writel(1, acd_base + aregs->auto_xfer_reg);
+ 
+ 	/* Poll for status: if the first bit is set the transfer is done. */
+-	return qcom_cpufreq_hw_acd_poll(cpu_dev,
+-					acd_base + aregs->auto_xfer_sts_reg,
+-					BIT(0), "autoxfer");
+-}
+-
+-static int qcom_cpufreq_hw_acd_write_xfer(struct device *cpu_dev,
+-					  void __iomem *acd_base, u8 reg,
+-					  u32 val)
++	return qcom_cpufreq_hw_acd_poll(acd_base + aregs->auto_xfer_sts_reg,
++					BIT(0));
++}
++
++static int qcom_cpufreq_hw_acd_write_xfer(void __iomem *acd_base, u8 reg,
++					 u32 val)
+ {
+ 	const struct qcom_cpufreq_soc_data *sdata = qcom_cpufreq.soc_data;
+ 	const struct qcom_cpufreq_soc_acd_data *aregs = &sdata->acd_data;
+@@ -747,9 +733,8 @@
+ 	writel(regval, acd_base + aregs->write_ctl_reg);
+ 
+ 	/* Wait until ACD Local Transfer is done */
+-	return qcom_cpufreq_hw_acd_poll(cpu_dev,
+-					acd_base + aregs->write_sts_reg,
+-					qcom_cpufreq_acd_regbit(reg), "xfer");
++	return qcom_cpufreq_hw_acd_poll(acd_base + aregs->write_sts_reg,
++					qcom_cpufreq_acd_regbit(reg));
+ }
+ 
+ /**
+@@ -795,22 +780,22 @@
+ 		qcom_cpufreq_acd_regbit(aregs->tl_delay_reg) |
+ 		qcom_cpufreq_acd_regbit(aregs->softstart_reg) |
+ 		qcom_cpufreq_acd_regbit(aregs->ext_intf_reg);
+-	ret = qcom_cpufreq_hw_acd_write_autoxfer(cpu_dev, acd_base, rmask);
++	ret = qcom_cpufreq_hw_acd_write_autoxfer(acd_base, rmask);
+ 	if (ret)
+ 		return ret;
+ 
+ 	/* Switch CPUSS clock source to ACD clock */
+-	ret = qcom_cpufreq_hw_acd_write_xfer(cpu_dev, acd_base,
++	ret = qcom_cpufreq_hw_acd_write_xfer(acd_base,
+ 					     aregs->gfmux_cfg_reg, 1);
+ 	if (ret)
+ 		return ret;
+ 
+ 	/* (Set, then) Clear DCVS_SW */
+-	ret = qcom_cpufreq_hw_acd_write_xfer(cpu_dev, acd_base,
++	ret = qcom_cpufreq_hw_acd_write_xfer(acd_base,
+ 					     aregs->dcvs_sw_reg, 1);
+ 	if (ret)
+ 		return ret;
+-	ret = qcom_cpufreq_hw_acd_write_xfer(cpu_dev, acd_base,
++	ret = qcom_cpufreq_hw_acd_write_xfer(acd_base,
+ 					     aregs->dcvs_sw_reg, 0);
+ 	if (ret)
+ 		return ret;
+@@ -819,7 +804,7 @@
+ 	udelay(1);
+ 
+ 	/* Program the final ACD external interface */
+-	ret = qcom_cpufreq_hw_acd_write_xfer(cpu_dev, acd_base,
++	ret = qcom_cpufreq_hw_acd_write_xfer(acd_base,
+ 					     aregs->ext_intf_reg,
+ 					     aregs->ext_intf1_val);
+ 	if (ret)
+@@ -912,10 +897,6 @@
+ 		writel(entry->freq_lut_val, ddata->base + sdata->reg_freq_lut + pos);
+ 		writel(entry->override_val, ddata->base + sregs->reg_override + pos);
+ 		writel(entry->spare_val, ddata->base + sregs->reg_spare + pos);
+-
+-		dev_dbg(cpu_dev, "Writing [%d] v:0x%x f:0x%x ovr:0x%x s:0x%x\n", i,
+-			entry->volt_lut_val, entry->freq_lut_val,
+-			entry->override_val, entry->spare_val);
+ 
+ 		/*
+ 		 * MEM-ACC Virtual Corner threshold voltage: this gets set
+@@ -982,8 +963,6 @@
+ 		if (ret)
+ 			return ret;
+ 	}
+-	dev_dbg(cpu_dev, "Wrote MEM-ACC Pairs: [%u-%u] [%u-%u]\n",
+-		acc_val[0], acc_val[1], acc_val[2], acc_val[3]);
+ 
+ 	/*
+ 	 * Program the L_VAL of the first corner requesting MEM-ACC
+@@ -995,7 +974,6 @@
+ 		dev_dbg(cpu_dev, "Cannot send memacc l_val\n");
+ 		return ret;
+ 	}
+-	dev_dbg(cpu_dev, "MEM-ACC L-Val is %u\n", acc_lval);
+ 
+ 	/*
+ 	 * Array Power Mux threshold level: the first virtual corner
+@@ -1033,7 +1011,6 @@
+ 				 (0x39 | apm_vc << 6));
+ 	if (ret)
+ 		return ret;
+-	dev_dbg(cpu_dev, "Wrote APM Pair: [%u-%u]\n", apm_vc - 1, apm_vc);
+ 
+ 	/*
+ 	 * We succeeded! Dispose of the table that got allocated during
+diff --git a/drivers/media/platform/qcom/venus/core.c b/drivers/media/platform/qcom/venus/core.c
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -501,7 +501,6 @@
+ 
+ 	pm_runtime_enable(dev);
+ 
+-	dev_info(dev, "probe: resuming codec power\n");
+ 	ret = pm_runtime_resume_and_get(dev);
+ 	if (ret < 0)
+ 		goto err_runtime_disable;
+@@ -511,8 +510,6 @@
+ 		unsigned long rate = res->freq_tbl[res->freq_tbl_size - 1].freq;
+ 		unsigned long reported;
+ 
+-		dev_info(dev, "probe: core clock %lu Hz, requesting %lu Hz\n",
+-			 clk_get_rate(core->clks[0]), rate);
+ 		ret = clk_set_rate(core->clks[0], rate);
+ 		if (ret)
+ 			goto err_runtime_put;
+@@ -523,7 +520,6 @@
+ 			ret = -EIO;
+ 			goto err_runtime_put;
+ 		}
+-		dev_info(dev, "probe: core clock %lu Hz, starting firmware\n", reported);
+ 	}
+ 
+ 	ret = venus_firmware_init(core);
+@@ -538,13 +534,11 @@
+ 	if (ret)
+ 		goto err_venus_shutdown;
+ 
+-	dev_info(dev, "probe: firmware boot returned, starting HFI handshake\n");
+ 	ret = hfi_core_resume(core, true);
+ 	if (ret)
+ 		goto err_venus_shutdown;
+ 
+ 	/* Firmware readiness is polled. The first IRQ is needed for SYS_INIT. */
+-	dev_info(dev, "probe: firmware ready, registering IRQ for SYS_INIT\n");
+ 	ret = request_threaded_irq(core->irq, hfi_isr, venus_isr_thread,
+ 				   IRQF_TRIGGER_HIGH | IRQF_ONESHOT, "venus", core);
+ 	if (ret)
+@@ -576,7 +570,6 @@
+ 	if (ret)
+ 		goto err_unregister;
+ 
+-	dev_info(dev, "probe: children populated, releasing runtime PM reference\n");
+ 	ret = pm_runtime_put_sync(dev);
+ 	if (ret) {
+ 		pm_runtime_get_noresume(dev);
+@@ -594,14 +587,12 @@
+ 	hfi_core_deinit(core, false);
+ 	free_irq(core->irq, core);
+ err_venus_shutdown:
+-	dev_info(dev, "probe cleanup (%d): shutting down firmware\n", ret);
+ 	cleanup_ret = venus_shutdown(core);
+ 	if (cleanup_ret)
+ 		dev_err(dev, "firmware shutdown failed: %d\n", cleanup_ret);
+ err_firmware_deinit:
+ 	venus_firmware_deinit(core);
+ err_runtime_put:
+-	dev_info(dev, "probe cleanup (%d): suspending codec power\n", ret);
+ 	cleanup_ret = pm_runtime_put_sync_suspend(dev);
+ 	if (cleanup_ret < 0)
+ 		dev_err(dev, "runtime suspend during probe cleanup failed: %d\n", cleanup_ret);
+diff --git a/drivers/media/platform/qcom/venus/hfi.c b/drivers/media/platform/qcom/venus/hfi.c
+--- a/drivers/media/platform/qcom/venus/hfi.c
++++ b/drivers/media/platform/qcom/venus/hfi.c
+@@ -217,11 +217,9 @@
+ 		return ret;
+ 
+ 	ret = wait_session_msg(inst);
+-	if (ret == -ETIMEDOUT) {
++	if (ret == -ETIMEDOUT)
+ 		dev_err(core->dev, "HFI SESSION_INIT timeout (session type %u, codec %p4cc)\n",
+ 			inst->session_type, &pixfmt);
+-		venus_hfi_session_timeout(core);
+-	}
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/drivers/media/platform/qcom/venus/hfi_venus.c b/drivers/media/platform/qcom/venus/hfi_venus.c
+--- a/drivers/media/platform/qcom/venus/hfi_venus.c
++++ b/drivers/media/platform/qcom/venus/hfi_venus.c
+@@ -374,16 +374,10 @@
+ 	const struct venus_resources *res = hdev->core->res;
+ 	const struct reg_val *tbl = res->reg_tbl;
+ 	unsigned int count = res->reg_tbl_size;
+-	struct device *dev = hdev->core->dev;
+-	bool trace = hdev->core->state == CORE_UNINIT &&
+-		     of_device_is_compatible(dev->of_node, "qcom,msm8998-venus");
+ 	unsigned int i;
+ 
+-	for (i = 0; i < count; i++) {
+-		if (trace)
+-			dev_info(dev, "firmware init: writing preset at %#x\n", tbl[i].reg);
++	for (i = 0; i < count; i++)
+ 		writel(tbl[i].value, hdev->core->base + tbl[i].reg);
+-	}
+ }
+ 
+ static void venus_soft_int(struct venus_hfi_device *hdev)
+@@ -490,11 +484,11 @@
+ 	writel(val, mask);
+ }
+ 
+-static int venus_boot_core(struct venus_hfi_device *hdev, bool msm8998_resume)
++static int venus_boot_core(struct venus_hfi_device *hdev)
+ {
+ 	struct device *dev = hdev->core->dev;
+ 	static const unsigned int max_tries = 100;
+-	u32 ctrl_status = 0, before_init = 0, first_status = 0;
++	u32 ctrl_status = 0;
+ 	unsigned int count = 0;
+ 	void __iomem *cpu_cs_base = hdev->core->cpu_cs_base;
+ 	int ret = 0;
+@@ -502,16 +496,9 @@
+ 	if (IS_V1(hdev->core))
+ 		writel(1, cpu_cs_base + CPU_CS_SCIACMDARG3);
+ 
+-	if (hdev->core->state == CORE_UNINIT)
+-		dev_info(dev, "firmware init: presets written, queue=%pad, issuing CTRL_INIT\n",
+-			 &hdev->ifaceq_table.da);
+-	if (msm8998_resume)
+-		before_init = readl(cpu_cs_base + CPU_CS_SCIACMDARG0);
+ 	writel(BIT(VIDC_CTRL_INIT_CTRL_SHIFT), cpu_cs_base + VIDC_CTRL_INIT);
+ 	while (!ctrl_status && count < max_tries) {
+ 		ctrl_status = readl(cpu_cs_base + CPU_CS_SCIACMDARG0);
+-		if (!count)
+-			first_status = ctrl_status;
+ 		if ((ctrl_status & CPU_CS_SCIACMDARG0_ERROR_STATUS_MASK) == 4) {
+ 			dev_err(dev, "invalid setting for UC_REGION\n");
+ 			ret = -EINVAL;
+@@ -521,10 +508,6 @@
+ 		usleep_range(500, 1000);
+ 		count++;
+ 	}
+-
+-	if (msm8998_resume)
+-		dev_info(dev, "warm CTRL_INIT: arg0 before=%#x first=%#x\n",
+-			 before_init, first_status);
+ 
+ 	if (!ctrl_status) {
+ 		dev_err(dev, "firmware init timeout: status=%#x core_clk=%lu Hz queue=%pad\n",
+@@ -562,36 +545,6 @@
+ 	return ver;
+ }
+ 
+-static void venus_log_hfi_state(struct venus_hfi_device *hdev, const char *event)
+-{
+-	struct venus_core *core = hdev->core;
+-	struct hfi_queue_header *cmd = hdev->queues[IFACEQ_CMD_IDX].qhdr;
+-	struct hfi_queue_header *msg = hdev->queues[IFACEQ_MSG_IDX].qhdr;
+-
+-	dev_info(core->dev, "%s: mask=%#x intr=%#x arg0=%#x cpu=%#x core_clk=%lu Hz "
+-		 "halt_req=%#x halt_ack=%#x cmd(r/w/req)=%u/%u/%u msg(r/w/req)=%u/%u/%u\n",
+-		 event, readl(core->wrapper_base + WRAPPER_INTR_MASK),
+-		 readl(core->wrapper_base + WRAPPER_INTR_STATUS),
+-		 readl(core->cpu_cs_base + CPU_CS_SCIACMDARG0),
+-		 readl(core->wrapper_base + WRAPPER_CPU_STATUS), clk_get_rate(core->clks[0]),
+-		 readl(core->vbif_base + VBIF_AXI_HALT_CTRL0),
+-		 readl(core->vbif_base + VBIF_AXI_HALT_CTRL1),
+-		 READ_ONCE(cmd->read_idx), READ_ONCE(cmd->write_idx), READ_ONCE(cmd->rx_req),
+-		 READ_ONCE(msg->read_idx), READ_ONCE(msg->write_idx), READ_ONCE(msg->rx_req));
+-}
+-
+-void venus_hfi_session_timeout(struct venus_core *core)
+-{
+-	if (!of_device_is_compatible(core->dev->of_node, "qcom,msm8998-venus"))
+-		return;
+-
+-	/* The caller holds runtime PM. Exclude concurrent firmware recovery. */
+-	mutex_lock(&core->lock);
+-	if (!test_bit(0, &core->sys_error))
+-		venus_log_hfi_state(to_hfi_priv(core), "SESSION_INIT timeout state");
+-	mutex_unlock(&core->lock);
+-}
+-
+ static int venus_run(struct venus_hfi_device *hdev, bool msm8998_resume)
+ {
+ 	struct device *dev = hdev->core->dev;
+@@ -615,7 +568,7 @@
+ 
+ 	if (!msm8998_resume)
+ 		venus_set_irq_mask(hdev->core);
+-	ret = venus_boot_core(hdev, msm8998_resume);
++	ret = venus_boot_core(hdev);
+ 	if (ret) {
+ 		dev_err(dev, "failed to reset venus core\n");
+ 		return ret;
+@@ -630,10 +583,6 @@
+ 			return ret < 0 ? ret : -EIO;
+ 		}
+ 	}
+-
+-	if (msm8998_resume)
+-		venus_log_hfi_state(hdev, (version >> 16) == 0x3043 ?
+-				    "HFI resume (TZ state 2 restored)" : "HFI resume");
+ 
+ 	return 0;
+ }
+diff --git a/drivers/media/platform/qcom/venus/hfi_venus.h b/drivers/media/platform/qcom/venus/hfi_venus.h
+--- a/drivers/media/platform/qcom/venus/hfi_venus.h
++++ b/drivers/media/platform/qcom/venus/hfi_venus.h
+@@ -11,6 +11,5 @@
+ void venus_hfi_destroy(struct venus_core *core);
+ int venus_hfi_create(struct venus_core *core);
+ void venus_hfi_queues_reinit(struct venus_core *core);
+-void venus_hfi_session_timeout(struct venus_core *core);
+ 
+ #endif
+diff --git a/drivers/misc/easel-mipi.c b/drivers/misc/easel-mipi.c
+--- a/drivers/misc/easel-mipi.c
++++ b/drivers/misc/easel-mipi.c
+@@ -603,11 +603,6 @@
+ 
+ 	easel_rmw(easel, base + TX_LPCLK_CTRL, 0x1, 0x1);
+ 
+-	dev_info(&easel->pdev->dev,
+-		 "TX%u PHY_STATUS 0x%08x -> 0x%08x, DPHY_CFG 0x%08x, pll m=%u n=%u vco=0x%02x\n",
+-		 dev, status, easel_r(easel, base + TX_PHY_STATUS),
+-		 easel_r(easel, cfg), pll_m + 2, pll_n + 1, vco);
+-
+ 	return 0;
+ }
+ 
+@@ -656,18 +651,6 @@
+ 	easel_w(easel, EASEL_MIPI_TOP + rx_mode_off[rxdev], rx_mode);
+ 	easel_w(easel, EASEL_MIPI_TOP + (txdev ? TOP_TX1_MODE : TOP_TX0_MODE),
+ 		tx_mode);
+-
+-	/*
+-	 * Read back what latched. mnh-mipi.c warns the RX mode register only
+-	 * takes while the RX clock is present, and this driver usually runs
+-	 * with the sensor off -- these values are the tell (HANDOFF §5.1).
+-	 */
+-	dev_info(&easel->pdev->dev,
+-		 "mux readback: RX%u_MODE 0x%02x (wrote 0x%02x), TX%u_MODE 0x%02x (wrote 0x%02x)\n",
+-		 rxdev, easel_r(easel, EASEL_MIPI_TOP + rx_mode_off[rxdev]),
+-		 rx_mode, txdev,
+-		 easel_r(easel, EASEL_MIPI_TOP +
+-			 (txdev ? TOP_TX1_MODE : TOP_TX0_MODE)), tx_mode);
+ }
+ 
+ /*
+@@ -679,9 +662,6 @@
+ {
+ 	u32 clk;
+ 	int ret;
+-
+-	dev_info(&easel->pdev->dev,
+-		 "bypass: RX%u -> TX%u at %u Mbps/lane\n", rxdev, txdev, rate);
+ 
+ 	/*
+ 	 * The D-PHY test interface needs its own clock. Measured on taimen:
+@@ -696,11 +676,6 @@
+ 	clk = easel_r(easel, EASEL_SCU_CCU_CLK_CTL);
+ 	easel_w(easel, EASEL_SCU_CCU_CLK_CTL,
+ 		clk | SCU_MIPI_TESTCLKEN | SCU_MIPI_REFCLKEN);
+-	dev_info(&easel->pdev->dev,
+-		 "SCU CCU_CLK_CTL 0x%08x -> 0x%08x, CSI_CLK_CTRL 0x%08x\n",
+-		 clk, easel_r(easel, EASEL_SCU_CCU_CLK_CTL),
+-		 easel_r(easel, EASEL_MIPI_TOP + TOP_CSI_CLK_CTRL));
+-
+ 	ret = easel_config_rx(easel, rxdev, rate);
+ 	if (ret) {
+ 		dev_err(&easel->pdev->dev, "RX%u config failed: %d\n",
+@@ -721,23 +696,6 @@
+ 	 * four virtual channels, a state no working session has ever had.
+ 	 */
+ 	easel_config_mux(easel, rxdev, txdev, 0x0);
+-
+-	/*
+-	 * Localize the silence: PHY_RX (0x48) shows clock-lane HS activity,
+-	 * PHY_STOPSTATE (0x4c) the lane LP states. With the sensor streaming,
+-	 * a live RX shows rxclkactivehs=1; all-idle means the sensor's signal
+-	 * never reaches Easel and the TX side is not the problem.
+-	 */
+-	dev_info(&easel->pdev->dev,
+-		 "RX%u: PHY_RX 0x%08x STOPSTATE 0x%08x INT_MAIN 0x%08x, TX%u PHY_STATUS 0x%08x\n",
+-		 rxdev, easel_r(easel, easel_rx_base(rxdev) + 0x48),
+-		 easel_r(easel, easel_rx_base(rxdev) + 0x4c),
+-		 easel_r(easel, easel_rx_base(rxdev) + 0x0c),
+-		 txdev, easel_r(easel, easel_tx_base(txdev) + TX_PHY_STATUS));
+-
+-	dev_info(&easel->pdev->dev, "bypass RX%u->TX%u configured\n",
+-		 rxdev, txdev);
+-
+ 	return 0;
+ }
+ /* Serializes the shared iATU window, stream setup and PCI unbind. */
+@@ -1100,10 +1058,6 @@
+ 		return -ENOMEM;
+ 	pci_set_drvdata(pdev, easel);
+ 
+-	dev_info(&pdev->dev, "Easel BAR2 mapped at %pa, len 0x%llx\n",
+-		 &pdev->resource[EASEL_BAR_CONFIG].start,
+-		 (u64)pci_resource_len(pdev, EASEL_BAR_CONFIG));
+-
+ 	ret = easel_restore_private(easel);
+ 	if (ret)
+ 		return dev_err_probe(&pdev->dev, ret, "private state setup failed\n");
+diff --git a/drivers/net/wireless/ath/ath10k/qmi.c b/drivers/net/wireless/ath/ath10k/qmi.c
+--- a/drivers/net/wireless/ath/ath10k/qmi.c
++++ b/drivers/net/wireless/ath/ath10k/qmi.c
+@@ -406,8 +406,6 @@
+ 		ath10k_err(ar, "failed to send wlan mode %d request: %d\n", mode, ret);
+ 		goto out;
+ 	}
+-	if (mode == QMI_WLFW_OFF_V01)
+-		ath10k_info(ar, "P1 OFF submitted txn=%u\n", txn.id);
+ 
+ 	ret = qmi_txn_wait(&txn, ATH10K_QMI_TIMEOUT * HZ);
+ 	if (ret < 0)
+@@ -419,8 +417,6 @@
+ 		goto out;
+ 	}
+ 
+-	if (mode == QMI_WLFW_OFF_V01)
+-		ath10k_info(ar, "P1 OFF acknowledged txn=%u\n", txn.id);
+ 	ath10k_dbg(ar, ATH10K_DBG_QMI, "qmi wlan mode req completed: %d\n", mode);
+ 	return 0;
+ 
+@@ -821,8 +817,6 @@
+ 	ret = ath10k_hw_power_off(qmi->ar);
+ 	if (ret)
+ 		ath10k_err(qmi->ar, "failed to release WLAN bootstrap power: %d\n", ret);
+-	else
+-		ath10k_info(qmi->ar, "WLFW bootstrap power released\n");
+ 
+ 	return ret;
+ }
+@@ -843,7 +837,6 @@
+ 			return;
+ 		}
+ 		qmi->bootstrap_powered = true;
+-		ath10k_info(ar, "WLFW bootstrap power acquired\n");
+ 	}
+ 
+ 	ret = ath10k_qmi_ind_register_send_sync_msg(qmi);
+@@ -989,7 +982,6 @@
+ {
+ 	struct ath10k_qmi *qmi = container_of(qmi_hdl, struct ath10k_qmi, qmi_hdl);
+ 
+-	ath10k_info(qmi->ar, "P1 FW_READY callback\n");
+ 	ath10k_qmi_driver_event_post(qmi, ATH10K_QMI_EVENT_FW_READY_IND, NULL);
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath10k/snoc.c b/drivers/net/wireless/ath/ath10k/snoc.c
+--- a/drivers/net/wireless/ath/ath10k/snoc.c
++++ b/drivers/net/wireless/ath/ath10k/snoc.c
+@@ -928,7 +928,6 @@
+ 
+ 	ath10k_core_napi_sync_disable(ar);
+ 	ath10k_snoc_buffer_cleanup(ar);
+-	ath10k_info(ar, "P1 HIF buffers cleaned\n");
+ 	ath10k_dbg(ar, ATH10K_DBG_BOOT, "boot hif stop\n");
+ }
+ 
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1920,8 +1920,6 @@
+ 	val = readl(pcie->parf + PARF_SYS_CTRL);
+ 	if (val == ~0U || !(val & L23_CLK_RMV_DIS))
+ 		return -EIO;
+-	dev_dbg(dev, "Easel L23 clock guard SYS_CTRL %#x -> %#x\n",
+-		sys_ctrl, val);
+ 
+ 	ret = dw_pcie_host_quiesce_access(&pci->pp);
+ 	if (ret)
+@@ -1950,8 +1948,6 @@
+ 		dev_err(dev, "Easel L23 timeout (%d); power retained\n", ret);
+ 		return -EBUSY;
+ 	}
+-	dev_info_once(dev, "Easel link quiesced, PM_STTS=%#x LTSSM=%#x->%#x\n",
+-		      pm_stts, before, ltssm);
+ 	udelay(1);
+ 	qcom_ep_reset_assert(pcie);
+ 
+@@ -1985,7 +1981,6 @@
+ 
+ 	/* The regulator provider completed the real power-off sequence. */
+ 	pci_bus_set_current_state(pci->pp.bridge->bus, PCI_D3cold);
+-	dev_dbg(dev, "Easel host power-off completed\n");
+ 	return 0;
+ }
+ 
+@@ -2085,7 +2080,6 @@
+ 		goto failed;
+ 	dw_pcie_host_restore_access(&pci->pp);
+ 	/* PCI core restores the saved root-port and endpoint config next. */
+-	dev_dbg(dev, "Easel host link/config access restored\n");
+ 	return 0;
+ 
+ failed:
+diff --git a/drivers/pmdomain/qcom/cpr3.c b/drivers/pmdomain/qcom/cpr3.c
+--- a/drivers/pmdomain/qcom/cpr3.c
++++ b/drivers/pmdomain/qcom/cpr3.c
+@@ -2609,7 +2609,6 @@
+ 	}
+ 
+ 	cpr3_arm_loop(thread);
+-	dev_info(drv->dev, "thread %d closed loop armed\n", thread->id);
+ 
+ 	mutex_unlock(&drv->lock);
+ 
+diff --git a/drivers/regulator/bcm15602-easel.c b/drivers/regulator/bcm15602-easel.c
+--- a/drivers/regulator/bcm15602-easel.c
++++ b/drivers/regulator/bcm15602-easel.c
+@@ -109,9 +109,6 @@
+ 		return -ENODEV;
+ 	}
+ 
+-	dev_info(&bcm->client->dev, "BCM15602 part 0x%04x ready after %d ms\n",
+-		 ret, (i + 1) * 50);
+-
+ 	return 0;
+ }
+ 

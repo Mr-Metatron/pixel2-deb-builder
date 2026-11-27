@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Shared WCN3990 wiring from pinned wahoo DT, checked against this phone's
+ * stock UART c171000 and GPIO45..48. Preserve the existing rail voltages.
+ */
+/ {
+	/* msm_serial's unaliased allocation does not reserve existing aliases. */
+	aliases { serial1 = &blsp1_uart3; };
+};
+
+&blsp1_uart3 {
+	status = "okay";
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+		/* Locally assigned for this installation; see bluetooth-device.json. */
+		local-bd-address = [ae 86 df 0b 8f fe];
+		vddio-supply = <&vreg_s4a>;
+		vddxo-supply = <&vreg_l7a>;
+		vddrf-supply = <&vreg_l17a>;
+		vddch0-supply = <&vreg_l25a>;
+		max-speed = <3200000>;
+	};
+};
+
+&vreg_l7a { regulator-allow-set-load; };
+&vreg_l17a { regulator-allow-set-load; };
+&vreg_l25a { regulator-allow-set-load; };

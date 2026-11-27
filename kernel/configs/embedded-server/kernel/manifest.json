@@ -1,0 +1,743 @@
+{
+  "archives": {
+    "linux": {
+      "name": "linux-6.18.64.tar.xz",
+      "sha256": "020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562"
+    },
+    "smb2": {
+      "name": "qcom-pmic-typec-smb2-4164801fa70216a8687cdfdc57026df740926a14.tar.gz",
+      "sha256": "afb9ebe58599a385c1c1e4cd8063982eb2e7df79aa013672bbcdfc5103c7920d"
+    }
+  },
+  "board": {
+    "path": "configs/msm8998-google-walleye-server.dts",
+    "sha256": "289b007db41d5fb6053c796b4b941885886e0bc8abab98cc957bfe33310aac62"
+  },
+  "board_includes": [
+    {
+      "path": "configs/msm8998-google-walleye-display.dtsi",
+      "sha256": "75ee0c2621d2db07c30ea4eadb68de6c605aac2d96e240309b601e61c5e48cde"
+    },
+    {
+      "path": "configs/msm8998-google-walleye-gpu.dtsi",
+      "sha256": "a7ff7fc4ad4c9e2fa2f24799f37ddc1ea27c3e952d848b3e640023d4f6f9a98b"
+    },
+    {
+      "path": "configs/msm8998-google-walleye-cpufreq.dtsi",
+      "sha256": "9dec3862a5c0c0239df69a080f8625662d153956eb42f4eeccfc719468ca611f"
+    },
+    {
+      "path": "configs/msm8998-google-walleye-bluetooth.dtsi",
+      "sha256": "6abf1fd5ec97007a5f792880433fa3e7b8dd0748f2d624d17ae10d2835006dd5"
+    },
+    {
+      "path": "configs/msm8998-google-walleye-cellular.dtsi",
+      "sha256": "304252c94002540a0ffdc399519aef47b69de4e70110762432f38ac966ebd6c7"
+    },
+    {
+      "path": "configs/candidates/msm8998-google-walleye-otg.dtsi",
+      "sha256": "6c62fef6454c059387780af4002a99cde709cc2fab281dff11c9250d13fe7553"
+    }
+  ],
+  "config_fragments": [
+    {
+      "path": "configs/bringup.config",
+      "sha256": "f43b2938adbdc57603c8b4dc27ef99008726a9f5d823213cf37b6676891095c8"
+    },
+    {
+      "path": "configs/display.config",
+      "sha256": "3354d4dee94ca93b53e0a16d23e6e18ad28f9e1419d3088990234f21e5c96ece"
+    },
+    {
+      "path": "configs/display-deferred.config",
+      "sha256": "c84d7a4041142c9fd7c7ea2bf98c323c22fa1d9301d8b384bda0fb11e1c0432f"
+    },
+    {
+      "path": "configs/gpu-deferred.config",
+      "sha256": "fdde7e981a6824285b1b315c3bac237f3408358cd483b5073fcc4b7c1d57d0ae"
+    },
+    {
+      "path": "configs/cpufreq-deferred.config",
+      "sha256": "175ff1c2d425f7f66e1cc199cf207e59c4b824373011c49a42397fdae91baad6"
+    },
+    {
+      "path": "configs/bluetooth-deferred.config",
+      "sha256": "309b81e12c5b7e047ebab41876f42fa861087e72302815d916a962c445743e63"
+    },
+    {
+      "path": "configs/cellular-deferred.config",
+      "sha256": "40d12758b3686f1f649e74a09cc0b176d8d94fea09c89055d8eeac4b78e38f32"
+    },
+    {
+      "path": "configs/candidates/otg-deferred.config",
+      "sha256": "1f76fad80fd33ed1c01cdc11b1d587275fbc81800981bb6a31f292a1ce67a7ae"
+    },
+    {
+      "path": "configs/candidates/p1-s2idle/profile.config",
+      "sha256": "99d3b6abb61a96fff5399584420aed4ae19e6a0c59612995a2e9022f5f00f3eb"
+    },
+    {
+      "path": "configs/candidates/p5-ondemand/rndis-host.config",
+      "sha256": "23a3c51d460aad9f32a6fb450dcce1bee4856d2a2c9b30643853f6e00efc4fab"
+    },
+    {
+      "path": "configs/candidates/u-perf/input.config",
+      "sha256": "aa3df026f903a57611972d249251fa9b8b2b788cefa048c008dc37791cd1189e"
+    },
+    {
+      "path": "configs/candidates/gpu-414.config",
+      "sha256": "de94b672e26355663e254df03fbfd9f943a2cd7706608b6f7610b0837e0249fd"
+    },
+    {
+      "path": "configs/candidates/wave7-zram/zram-psi.config",
+      "sha256": "4fc7d94f7d1b1afb6dcb623b0ce7a979ed8015df527703d9ccf1c70ee2882d8a"
+    },
+    {
+      "path": "configs/candidates/wave9-proxy/proxy-net-bbr.config",
+      "sha256": "17d10b03c1a84453b780349dad35758d940c4886df5242a087d6fc700952a72e"
+    },
+    {
+      "path": "configs/candidates/wave10-crypto-vpn/crypto-vpn.config",
+      "sha256": "408a3970608201e94a0571f910481fd15c25e4c9063eb7125b58ad60499bd299"
+    },
+    {
+      "path": "configs/candidates/wave12-kernel-r63/thermal.config",
+      "sha256": "a0faaf05145ce6351c31d78593306b5f87175f422fbd2ca56908d566f739ea02"
+    },
+    {
+      "path": "configs/candidates/wave12-kernel-r63/wave12-extras.config",
+      "sha256": "c95d98a4fa65545bd953a9d5bc63717fe21f3acb1920f57f408688cf792e25cb"
+    },
+    {
+      "path": "configs/candidates/wave12-kernel-r63/bbr.config",
+      "sha256": "301bae2452e7b2db5802d9558687ea88ce0c92752556ac9d08e943441e4486da"
+    },
+    {
+      "path": "configs/candidates/wave14-kernel-r64/otg-extras.config",
+      "sha256": "db1c2d9c9a30c2dcb2fa0ce69c2bca9908015bba20ad0b3579c8422379878382"
+    },
+    {
+      "path": "configs/candidates/wave15-crypto-storage-zram/r65-zram.config",
+      "sha256": "7bb483b262fae9119bba7941a3d2f486c8fed2e8599f254f90b400c09feb6a8d"
+    },
+    {
+      "path": "configs/embedded-server/kernel/es-server-delta.fragment",
+      "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
+    }
+  ],
+  "deb_version": "6.18.64-1+esnext1",
+  "gfx_regulator": {
+    "path": "configs/candidates/msm8998-gfx-vdd.c",
+    "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
+  },
+  "patches": [
+    {
+      "path": "patches/0140-firmware-qcom-scm-add-the-SCM_SVC_PWR-reset-calls.patch",
+      "sha256": "6e593809d933d02a9c7d28b41eb3108bcc2d38c6abbd0a4d0414b5349a8012a7",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0141-power-reset-msm-poweroff-deassert-PS_HOLD-through-th.patch",
+      "sha256": "585e8267c1614e20e3c937e8ff6ba1a2193a09e9acb83c38fb3585f4fad6d31a",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0142-power-reset-msm-poweroff-outrank-PSCI-when-the-firmw.patch",
+      "sha256": "56e8c25990ac68362087e432c3ebcf56d41192cd71451cc40f92ee220a9854b5",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0201-power-reset-msm-wait-for-scm-before-query.patch",
+      "sha256": "302e7c16796dc70722af970559f33180cb2eeb8645ef0e948c07385ad1859d9e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0202-watchdog-pm8916-add-pm8998-early-arming.patch",
+      "sha256": "f86e74d860a16734bcf8bbaafee92aeaa65b5706914eda2ffdc9188cc657eb3c",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0022-power-supply-qcom_fg-add-Qualcomm-PMIC-fuel-gauge-dr.patch",
+      "sha256": "16ac804aec64cb60293f00cbe1e1333379279c1920c77d81d34575e0f7094582",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0203-power-supply-qcom-fg-preserve-gen3-calibration.patch",
+      "sha256": "974f96ea561a35d0aed00e340706f9250c0a9ab1f1f53006f2f0409fd32c765c",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0064-power-supply-qcom_smbx-don-t-zero-USBIN-voltage-curr.patch",
+      "sha256": "4b1d91723112a0a8cefc9c5b2d4b39801140c53c5da7e9493547a56d299ba179",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/clean-production-kernel/rebases/6.18.64/0204-bounded-charging-controls.patch",
+      "sha256": "09311d3628dc032eaefc96f1b10a2eb15cbe5b59b159d0766ea59aaf8ab0b13d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0207-ath10k-preserve-dt-frequency-limits-on-regulatory-updates.patch",
+      "sha256": "0f5c36b79d44c4f32232576d11c40e82b6df81aedd18650fef77ac7640f7011c",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0208-ath10k-add-opt-in-vht80-compatibility-limit.patch",
+      "sha256": "a32ee9b66b6c49495b0d826b7988f425f6e8f5d19a6089f72349da254f3ba657",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0209-ath10k-set-wcn3990-pmf-peer-flag.patch",
+      "sha256": "441e4c1a56d60254e739b784d8e549034d14edd8ca2d4795e98f90ee1a2829af",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0210-ath10k-skip-down-for-station-vdev-not-up.patch",
+      "sha256": "07bd482fdb4b607ae4a580057e17c167e2cf1b907ff14e4ab2bbee55308544fb",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0211-ath10k-bring-down-failed-station-vdev.patch",
+      "sha256": "280974174c8b344e93708cf11278a9d4f9c634ebf9d8f591b0fdfa744807f7f2",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0212-drm-panel-add-walleye-s6e3fa5-candidate.patch",
+      "sha256": "0d8c3c1806f710e28642c8fa08f8a964ee1d578a700567fa508512bb3a8883ee",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0213-input-rmi4-honor-optional-i2c-reset-gpio.patch",
+      "sha256": "d298a99748b3b53c46fe4d9e11f40f875768426e106a8a68757045826b9fa28b",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0124-wifi-ath10k-fix-skb-leak-on-incomplete-msdu-during-r.patch",
+      "sha256": "8ada80014a95705654ab228826a5cbc21b22b82fb492e51b0bf8ea6ac911db7a",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0215-ath10k-preserve-split-in-order-amsdu-buffers.patch",
+      "sha256": "cb6bd9d2bf32575392e235649c80123a45ecd47e6ff1d904b39c79deaf82bf1d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0216-ath10k-fix-bundled-management-tx-status.patch",
+      "sha256": "2a06ec2f81a7b3697dd955a8d56d387bc101d281781b5f710cd5817b48735fc2",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0219-arm-smmu-qcom-preserve-msm8998-display-boot-mappings.patch",
+      "sha256": "6e5d5f4258405951a69f283fc56eb37648eec328171f8c30f823bf6ff96e2d50",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0220-watchdog-pm8916-guard-device-shutdown-before-late-stop.patch",
+      "sha256": "c244af7dcc11b33c7f99fc03a563f7523219c51565df0369b0feb5625a1af161",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0221-drm-msm-skip-fault-snapshot-before-device-registration.patch",
+      "sha256": "8edad7e1eeab40693fbc44e8196cf62b421cfd35ac113fe953340d8ba8174bae",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0050-drm-msm-dpu-msm8998-drop-the-nonexistent-CTL_START-i.patch",
+      "sha256": "bc8f128ebe8639fefd3a009692996d1e0501ba221cd19bcc6df9091bb6d4e763",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0006-drm-msm-dsi_phy_10nm-Fix-bad-VCO-rate-calculation.patch",
+      "sha256": "f7e6907eabf492b4a501667a52c95b23c417a0a05052aa454a7af5a0bdd2b689",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0222-rmi4-i2c-pulse-reset-after-regulator-startup.patch",
+      "sha256": "9e70a31dd33fbd3a10839668ca49230c31dda1aad4ba013ee32459bf62197d52",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0223-gpucc-msm8998-correct-droop-detector-register.patch",
+      "sha256": "e97c4a93bd6664491abc4fd99ff1d69a8489f88fc082088fb599e3fb596a870e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0224-adreno-match-remove-to-probe-mode.patch",
+      "sha256": "46836b7ff847c72d078c53835a5cfe5625a7b66305390ea6e474b2954e3aa80e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0129-drm-msm-do-not-tear-down-shared-VM-mappings-on-GEM-h.patch",
+      "sha256": "30a937b2c5648ac46162e972666db4f3adfb41edc4764a1cd23fd493a05e811b",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0225-regulator-walleye-l28-raw-rpm-vote.patch",
+      "sha256": "07f7f5c01e981d3414a341889607159ce3aa1b46d9a082b63234717bfd7ff0e0",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0034-drm-msm-adreno-attach-the-OPP-regulator-when-the-GPU.patch",
+      "sha256": "07dea2b46aec3fa1a565010542de31a2679ea61f407801ec8073bbb26b40a259",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0072-pmdomain-qcom-add-support-for-CPR-v3-v4-and-Hardened.patch",
+      "sha256": "cf5e0d8f82a99d3abb5735b0c47e24afed06b8c90be287227a346e664bb63156",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0073-cpufreq-qcom-hw-implement-CPRh-aware-OSM-programming.patch",
+      "sha256": "b4dc437049b05a6824501d2dcc5316943572c5ae5de674dbc0675340bba672cc",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0074-arm64-dts-qcom-msm8998-add-CPRh-and-cpufreq-hw-nodes.patch",
+      "sha256": "93bb7ddbd0548394fe3a2bed00308044d6afe6edf9cea5ed389a54d1788130b6",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0087-cpufreq-qcom-hw-only-read-a-DCVS-control-register-th.patch",
+      "sha256": "688a43aee8562a90586aba6bfa639464d0c67f2028396223a9f177ac5d5ae290",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0090-pmdomain-qcom-cpr3-arm-the-CPRh-loop-only-once-the-O.patch",
+      "sha256": "7191aea48d4d1556cb461ca0f312af6c74e76d4f1bdce4f9c045056cee3da23f",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0110-pmdomain-qcom-cpr3-look-up-the-CPRh-thread-instead-o.patch",
+      "sha256": "46c2fd501bf50d6859716d286d2ec80941c65e2ef49d63643f1f0ffa698112d6",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0111-arm64-dts-qcom-msm8998-fix-the-PLL-override-for-the-.patch",
+      "sha256": "78f52dd7fe28e37445bcd02f262b1e4659d22e74cfef474fd03a6cc9174c308f",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0112-cpufreq-qcom-hw-msm8998-request-a-corner-before-star.patch",
+      "sha256": "e36544ac43b833de81e91869de53a4246576786236bc996566f88a7ca3d48e7e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0117-cpufreq-qcom-hw-msm8998-program-the-APM-threshold-co.patch",
+      "sha256": "9c4544de8544662294cab8b08a5a8316be27f3f0a74f5dfc5d0ed671a22db4a2",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0118-cpufreq-qcom-hw-msm8998-do-not-enable-the-droop-FSMs.patch",
+      "sha256": "d50c28bec990331aec7ffbce45f67089fb74d8bf21b6269e7f1d6e8ca720f952",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0119-arm64-dts-qcom-msm8998-add-the-L2-SAW4-AVS-power-man.patch",
+      "sha256": "d7ce641b0cb0ff559b2d9a5b1cbb75072513461f0c96fc552e7f30bc7affb430",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0187-cpufreq-qcom-hw-msm8998-busy-poll-the-ACD-transfers.patch",
+      "sha256": "d2a053c3451d2133e9a2bccda1e49915f4e1689ecbf0eb2df36e62163101197e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0226-pmdomain-qcom-link-cpr3-helpers-into-one-module.patch",
+      "sha256": "aa74797dbcd2b3eca1ff81148b89e1eb16bf09b2324f8e7fe4c29a47c6b39343",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0020-net-qrtr-turn-QRTR-into-a-bus.patch",
+      "sha256": "9c73ad57e56961f263e8f04529084faacc47a5c67d4ff17fd64cc1f36f18dcd8",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0227-net-qrtr-serialize-service-work-and-drain-on-removal.patch",
+      "sha256": "55f3abafbca6e997d7386dc99d99310672b16239e41c1a5da7900e8308e20ded",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0058-net-ipa-don-t-starve-non-command-channels-with-a-WRR.patch",
+      "sha256": "0dba356224fe5ba9f75415ce9587398e28ab7fc5a83fb059546b739500f3060e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0136-net-ipa-add-stop_on_suspend-to-force-GSI-channel-sto.patch",
+      "sha256": "f01929aeaab925d57250770b6ecca44c911134ba5a6f65aeb87fa1f94c66b2c8",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0097-arm64-dts-qcom-msm8998-add-the-IPA-block.patch",
+      "sha256": "94327de44657a61f00eec07169faa2c1b1dc37902bb5119482133a4016897c85",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0149-dt-bindings-interconnect-qcom-Add-MSM8998-NoC-bindin.patch",
+      "sha256": "16af7b05eabb8428bdeae9e05f6d8f6f44507dbd050a5bc27a832e5d90be2f30",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0150-interconnect-qcom-Add-MSM8998-interconnect-provider-.patch",
+      "sha256": "9e7c3f975e93fe825c383aac73f915d09b02338efc9dd4305ccac703aa5cbfe1",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0151-arm64-dts-qcom-msm8998-Add-interconnect-provider-nod.patch",
+      "sha256": "abfd418c3b9c6246a41ae3117a5c66fd78c600bcbb50a70fea34bebef39fd10a",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0152-arm64-dts-qcom-msm8998-Wire-interconnect-paths-for-U.patch",
+      "sha256": "8912618632f514f2f308847e24d02d98da672b098f3410e9a8c0bab9f31db1e1",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0162-interconnect-qcom-msm8998-compensate-BIMC-AB-votes-l.patch",
+      "sha256": "3ab3853417695f2d120ea63880762a8d5ce8594927b8a780b4e41072d806f013",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0163-arm64-dts-qcom-msm8998-add-the-BWMON-to-scale-DDR-wi.patch",
+      "sha256": "714b86a90f81cb0da60c429ec6e2499cfd9fa7ad7cfe15e35f9897d1cf311df1",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0164-arm64-dts-qcom-msm8998-let-the-GPU-vote-for-DDR-band.patch",
+      "sha256": "06633549ba185bfe934dcff477f0be82f406e2d0740322239329f489080f5fe9",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0250-interconnect-qcom-use-64-bit-SMD-RPM-bus-votes.patch",
+      "sha256": "eae67c22b13a566ee80dfee272e86478a857db79d562dd2ad4f23dfffb14c0ae",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0251-interconnect-qcom-copy-provider-bandwidth-coefficients.patch",
+      "sha256": "8c9ef951efc04d9699c4a46fffaa5e98da618777fa6e9da01a6974751e16d304",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0252-arm64-dts-qcom-msm8998-preserve-stock-cpu-bandwidth-units.patch",
+      "sha256": "ec0956538f234c460ce7c4a685c4ee25e3ee12ac3269674d9fd838a9dc4f3988",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0253-drm-msm-a540-release-opp-after-runtime-suspend.patch",
+      "sha256": "70d15c7f29f673d4c31e808fb596dd3ef9ae05ed8d912a914abe36ccb1dafe05",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0256-clk-qcom-msm8998-leave-gpu-bimc-source-and-snoc-dvm-on.patch",
+      "sha256": "a3fe895d47467b7531d2400c8ddcd3137519f669eac7252fe890e5cfc5620214",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0257-clk-qcom-msm8998-leave-mmss-qm-clocks-on.patch",
+      "sha256": "d4420994bfa10f57217d6e8256cfbc9f6a24d3b0e8ac0fc106cffe15e40e665e",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0258-drm-msm-a5xx-reset-gpu-on-runtime-resume.patch",
+      "sha256": "99b52f2ab8626ec2f0bcfd36a48bb1564454fa2b8864571dabdcbca79f673146",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/usb/0001-rndis-ignore-failed-command-completion.patch",
+      "sha256": "964b19958646ad08b5b180d5c4835b599815ffb602da7d3d45d97a470260682d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0261-clk-qcom-msm8998-vote-gfx-supply-for-gx-gdsc.patch",
+      "sha256": "dfc0c6ccab9c38cfef45ca634c74114d671883086b16f2793bdedad0aaca50cc",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0262-drm-msm-check-timestamp-runtime-resume.patch",
+      "sha256": "920b94019e2efdc726363be7985a75f15238a9218c9e9db9111dab3793ff2b76",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0263-iommu-arm-smmu-check-runtime-resume-before-operations.patch",
+      "sha256": "139540edacd6ad9e6e11189df97e4cc04fccf4d082c54653dfecd31c11b090e6",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0265-ipa-v3.1-rx-stop-drain.patch",
+      "sha256": "17a1187cfe4676f20a2bd68371406ba6e87dd7485626e0ffea2165c6e638163d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/cellular/0004-ipa-v3.1-drain-modem-data-channels.patch",
+      "sha256": "eb465cf6e28bc0ef4e8762819b48d8431aacc3362ec3356dcd97142210724f81",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0271-pmdomain-qcom-cpr3-fix-debugfs-state-reads.patch",
+      "sha256": "220aea6cfb2ec4f4350c9de719739112851540cd4ec63d18f75e83d4e4562e9c",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0274-drm-msm-adreno-defer-until-iommu-ready.patch",
+      "sha256": "45681a1ec08fa9cb80298e25a99d89e3d36e9e8c3ad7d027217ae3c3bb1576e5",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0279-pmdomain-qcom-cpr3-check-previous-frequency-after-first-corner.patch",
+      "sha256": "4890cbbae005dfc003d8600a53529a6b382f7971ac18824ee8fa72956a678732",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0282-drm-msm-bound-walleye-cpu-idle-latency-to-display-frames.patch",
+      "sha256": "c3c87e8dbf11d66f6b217c5fcdd4365be93cd110d7fec04fa34c6760818afd39",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0280-net-qrtr-send-hello-on-endpoint-registration.patch",
+      "sha256": "d37d15e176f10b831cc301e0bff83e9187e72f153e8e1c5f2f039392a2186ae0",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0281-net-qrtr-reannounce-services-after-hello.patch",
+      "sha256": "00bc8a2e7414ef1ba8fcfaa91b88192088972486b806d76940912a4197aed0db",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0284-net-qrtr-announce-services-on-first-peer-advertisement.patch",
+      "sha256": "81f3c958776d3da31a4d78f6bd7ec9f5451044d0591d193571d313cf6523ccf6",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0285-rpmsg-glink-ipcrtr-startup-intents.patch",
+      "sha256": "3e6a2387638d98617035e0189515e3fa4d765508580b3f301097959655511d5d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/cellular/0001-walleye-publish-radio-smem.patch",
+      "sha256": "b3d1b06a6448d49a869258deee311b53e7d6b8d1cf3c198b4eeca0085644c42f",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/venus/0006-clk-qcom-msm8998-allow-video-top-runtime-power-off.patch",
+      "sha256": "27c51ec6a2c66ebce4cd7d1fd0b7348a101bb401aa3683c1b21991e5ad9a34d8",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0239-pmi8998-vbus-current-encoding.patch",
+      "sha256": "062a8ceb7aa32e49d354a13d8235a3e952f736d8e1a5bfc4b80454a9f2f1c08b",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0240-pmi8998-vbus-sequencing.patch",
+      "sha256": "9f12c6b8f8f5c47302be19c168925e41d4e9f5de69794716ccb253f713607e0d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/0241-smb2-typec-input-policy.patch",
+      "sha256": "6913432129e203adc4411d6cf41e20b1fa135df3ae6525a5c779cb9173fc613f",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0001-smbx-identify-attached-bc12-source.patch",
+      "sha256": "aa21401b3fceeee5cf7af707e984f91caa9c933ecacae61f66bfaf923126e693",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0003-dwc3-report-usb-gadget-power-events.patch",
+      "sha256": "ca7bdbf232fd2cb05350a909f4436e79c5b5f1fae3ff44fd4a2b31bcec121477",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0004-smbx-arbitrate-usb2-sdp-current.patch",
+      "sha256": "2e6580443e684f90c04ec1979cbc064519715b2a16ed5dfb0afdb5fac2cf63bd",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0007-smbx-notify-usb-input-policy.patch",
+      "sha256": "f585f454de757289675c6a81aaa4fdb1c8f5dcdcd7afd771c7d448319dd8691f",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0009-pmi8998-program-boost-soft-start.patch",
+      "sha256": "2777139e5d1177b9c33a63cb51514820b42c91128302604faf36a34f807a8935",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/otg/0010-pmi8998-set-walleye-boost-frequency.patch",
+      "sha256": "b231fb1d8cf665d6139a16fa7743cc2c05e85da2d1bd2bfad98a5d5afd474da7",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/candidates/fingerprint/9003-qcom-tzmem-clean-area-when-gen-pool-add-fails.patch",
+      "sha256": "38c0aab6b60100c0ce5978e34789b39ec401ec8cd4407c99cd56be63df2858e6",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/clean-production-kernel/rebases/6.18.64/9011-scsi-rpmb-policy.patch",
+      "sha256": "d8a41bbea7607df74604bdf037b430687fc133e871eac2e95ae0b31e5b146ab1",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-clk-ignore-unused/0001-ath10k-walleye-bootstrap-power.patch",
+      "sha256": "de2eaec800b6f92b8d027b0e1a42faa9e88f916e2573e8599c7e077419a4476e",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-clk-ignore-unused/0002-trace-wlan-and-clock-cleanup.patch",
+      "sha256": "a1186fe25c7c5c53599a15c02bc7c9cb9390d6f58a0f0ba730962576392ce4e9",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-s2idle-planb/0002-rpm-clock-prepare-error.patch",
+      "sha256": "5d305ab6ad4917462354ae6e585f7a7f757d06ebfaa94bcd2c3880dcc8b03a1e",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-s2idle-planb/0004-rmi4-preserve-touch-on-suspend-error.patch",
+      "sha256": "cdcb041d199500ecd4ad13819309faec1041e9433a67adfe1eb4ac74ee2758ac",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-noclk-bisect/0001-clk-qcom-gcc-msm8998-preserve-im-sleep-at-boot.patch",
+      "sha256": "af7dba1f3cadeefc53207065c07adb02d8576435d04c4e7d4d1e6bd7a2d0ee2c",
+      "stage": "kernel"
+    },
+    {
+      "include": [
+        "drivers/clk/clk.c",
+        "drivers/clk/qcom/clk-alpha-pll.c",
+        "drivers/cpufreq/qcom-cpufreq-hw.c",
+        "drivers/pmdomain/qcom/cpr3.c",
+        "drivers/net/wireless/ath/ath10k/qmi.c",
+        "drivers/net/wireless/ath/ath10k/snoc.c"
+      ],
+      "path": "configs/candidates/clean-production-kernel/remove-bringup-logging.patch",
+      "sha256": "4aeeb2859a1cd9308c5d70244be70b64b953174e0564264b051a451804b6a1b6",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/clean-production-kernel/scope-fuel-gauge-helpers.patch",
+      "sha256": "39b49f7dfb4bd73d9e8a087caca1ee4826376d61e4445a8a465bf71bca3424b6",
+      "stage": "kernel"
+    },
+    {
+      "path": "configs/candidates/p1-s2idle/0001-walleye-rpm-master-stats.patch",
+      "sha256": "9639fea097f4cd9b0e36f03ea240a2500ca69eeb8e7deec58d83303523faeb12",
+      "stage": "board"
+    },
+    {
+      "path": "configs/candidates/wave9-soc/0001-arm64-dts-qcom-walleye-skin-thermal-sensor.patch",
+      "sha256": "784d48aa9dd1519760f1603f88d4fcec5e9e4f642b7d556383d0392b9d6a0268",
+      "stage": "soc"
+    },
+    {
+      "path": "patches/candidates/0237-drm-msm-stop-resume-after-opp-failure.patch",
+      "sha256": "78b286b6e796c833e2378c81e8b93d790f1827d6d5dda5a96b98a2468cb0bdb0",
+      "stage": "soc"
+    },
+    {
+      "path": "patches/candidates/0243-regulator-wire-msm8998-gfx-candidate.patch",
+      "sha256": "a9ac352b4eaaf2a3b77c181e982a505942f6feb94e18ed99a5d29c57181563a7",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave9-soc/0002-drm-msm-walleye-opt-in-turbo.patch",
+      "sha256": "e6cbd71098d7908f801b0aa99d2bd210077bae1db75b975653219d42c875d9ac",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave9-soc/0003-cpufreq-qcom-hw-read-osm-opp-table.patch",
+      "sha256": "98e2143c37afdceaaa6ac0588d9f65c507d797752bc06fb9fb891894aded2d7e",
+      "stage": "soc"
+    },
+    {
+      "path": "patches/candidates/0280-clk-qcom-msm8998-measure-walleye-bimc-clock.patch",
+      "sha256": "7f283357f73eb6978232fbc93318ba604d34d019ab1473684148759b8ce25944",
+      "stage": "soc"
+    },
+    {
+      "exclude": [
+        "arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts",
+        "arch/arm64/boot/dts/qcom/msm8998-google-walleye-wave12-charge-1500.dts"
+      ],
+      "path": "configs/candidates/wave12-kernel-r63/0001-walleye-5v-monitored-fcc.patch",
+      "sha256": "6dc230fa7f8eb456cf355fe5bef7cb888fae50ce9eeaf2c2a9e08dd553a6794a",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave12-kernel-r63/0003-drm-msm-dpu-force-modeset-or-alloc-dspp-for-ctm.patch",
+      "sha256": "3572a0dd4f1d85f1a1f6210cc130c0e284f396ce96721d84717c91951ed1472b",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave14-r64-unified/patches/0004-drm-msm-dpu-seamless-ctm-no-modeset.patch",
+      "sha256": "cbec77a37eacf743be774df1f9ff30da4e1a11ee0053e82c52b8be72fed1a4d6",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave14-r64-unified/patches/0005-gpucc-isense-parent-rate.patch",
+      "sha256": "8ae17408f84f69706682a582de89ee59653d1f3d5b90f64d764e42998ea50382",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave14-r64-unified/patches/0006-spmi-gfx-selector-read.patch",
+      "sha256": "f6121334178fda45149eeb3929d7314fd6f8bcff6e1b0389d6bcbb06fb328592",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/candidates/wave15-dpu-vig-direct-scanout/patches/0007-drm-msm-dpu-vig-color-encoding-range.patch",
+      "sha256": "1426396b074ffa749111f493934e244624b7ac4d320ebfc06f5546ec5bfbc125",
+      "stage": "soc"
+    },
+    {
+      "path": "configs/embedded-server/kernel/0008-wifi-ath10k-add-ps-inactivity-override.patch",
+      "sha256": "fbc296c6b29dfbca4e47dfddbea72b486bd055092d280fab8fa13db11f55280d",
+      "stage": "soc"
+    },
+    {
+      "path": "patches/candidates/0242-smb2-typec-source-input-coordination.patch",
+      "sha256": "e33b9ff6acfdc9e93d2aef89befe55deca66b0dec6d6aba0b661275de2949ae6",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0002-smb2-default-rp-charging-ports.patch",
+      "sha256": "c6486f6f1fdd20c39a4c2fa9097bdc28bbbac66ea8e8a7a17c30ccc0f3f6f9ac",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0005-smb2-coordinate-standard-usb-data-port.patch",
+      "sha256": "60bcc593233d6ef5b7a02f6ef5031aa9513355623d64ca1cb6c442f462bec8c3",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0006-smb2-pmi8998-typec-wake-irq.patch",
+      "sha256": "f176829082a44bdb4cc4178aa57391f49c54103de37f5a1c3dc5b61f62f59892",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0008-smb2-honor-sink-start-of-dual-role-toggling.patch",
+      "sha256": "4071e342c6b0a28159f926fae388f4a45c1746955e9d32dc74dee4be56be64e2",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0011-smb2-walleye-typec-role-settings.patch",
+      "sha256": "900ecf3ce1a73d56ce8685c04fabc4e51d95c3776bc677b73ec2665826b35f55",
+      "stage": "smb2"
+    },
+    {
+      "path": "patches/candidates/otg/0012-smb2-walleye-internal-vbus-status.patch",
+      "sha256": "983bf4ae7a83d7304566f33cddd05a6456bbe312b706c374bb97b941052b90cb",
+      "stage": "smb2"
+    }
+  ],
+  "release": "6.18.64-walleye-es-next",
+  "touch_boost": [
+    {
+      "path": "configs/embedded-server/kernel/touch-boost/Kbuild",
+      "sha256": "55770f33d806e911dce581045f34e318f2be9857305a0aa043b18c6a999ff8d9"
+    },
+    {
+      "path": "configs/embedded-server/kernel/touch-boost/walleye_touch_boost.c",
+      "sha256": "4f027d7449df1584aed913bed9f5147236fedce9658e011d64d0394054178349"
+    }
+  ]
+}

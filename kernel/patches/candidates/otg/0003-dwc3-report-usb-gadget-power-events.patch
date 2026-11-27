@@ -1,0 +1,114 @@
+Subject: [PATCH] usb: dwc3: report peripheral power sessions to an input supply
+
+Resolve the USB input supply by firmware reference. An optional atomic
+supply callback records actual reset, disconnect, suspend and gadget
+draw without transmitting a queued limit from an earlier session.
+Existing power supplies keep the ordinary deferred property update.
+
+--- a/include/linux/power_supply.h
++++ b/include/linux/power_supply.h
+@@ -287,6 +287,11 @@
+ 	bool no_thermal;
+ 	/* For APM emulation, think legacy userspace. */
+ 	int use_for_apm;
++	/* USB peripheral draw notification in mA. May run in IRQ context.
++	 * A session change supplies zero on disconnect or the unconfigured
++	 * allowance on a bus reset. Other notifications update the current session.
++	 */
++	void (*usb_gadget_draw)(struct power_supply *psy, unsigned int ma, bool session_change);
+ };
+ 
+ struct power_supply_ext {
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -2189,11 +2189,18 @@
+ 	const char *usb_psy_name;
+ 	int ret;
+ 
+-	ret = device_property_read_string(dwc->dev, "usb-psy-name", &usb_psy_name);
+-	if (ret < 0)
+-		return NULL;
+-
+-	usb_psy = power_supply_get_by_name(usb_psy_name);
++	if (device_property_present(dwc->dev, "power-supplies")) {
++		if (!IS_REACHABLE(CONFIG_POWER_SUPPLY))
++			return ERR_PTR(-EOPNOTSUPP);
++		usb_psy = power_supply_get_by_reference(dev_fwnode(dwc->dev), "power-supplies");
++		if (IS_ERR(usb_psy))
++			return usb_psy;
++	} else {
++		ret = device_property_read_string(dwc->dev, "usb-psy-name", &usb_psy_name);
++		if (ret < 0)
++			return NULL;
++		usb_psy = power_supply_get_by_name(usb_psy_name);
++	}
+ 	if (!usb_psy)
+ 		return ERR_PTR(-EPROBE_DEFER);
+ 
+--- a/drivers/usb/dwc3/gadget.c
++++ b/drivers/usb/dwc3/gadget.c
+@@ -3153,6 +3153,14 @@
+ 	spin_unlock_irqrestore(&dwc->lock, flags);
+ }
+ 
++static bool dwc3_report_gadget_draw(struct dwc3 *dwc, unsigned int ma, bool session_change)
++{
++	if (dwc->usb2_phy || !dwc->usb_psy || !dwc->usb_psy->desc->usb_gadget_draw)
++		return false;
++	dwc->usb_psy->desc->usb_gadget_draw(dwc->usb_psy, ma, session_change);
++	return true;
++}
++
+ static int dwc3_gadget_vbus_draw(struct usb_gadget *g, unsigned int mA)
+ {
+ 	struct dwc3		*dwc = gadget_to_dwc(g);
+@@ -3163,6 +3171,9 @@
+ 	if (!dwc->usb_psy)
+ 		return -EOPNOTSUPP;
+ 
++	if (dwc3_report_gadget_draw(dwc, mA, false))
++		return 0;
++
+ 	dwc->current_limit = mA;
+ 	schedule_work(&dwc->vbus_draw_work);
+ 
+@@ -3971,6 +3982,7 @@
+ 					   struct usb_gadget_driver **driver,
+ 					   struct usb_gadget **gadget)
+ {
++	dwc3_report_gadget_draw(dwc, 0, true);
+ 	if (!dwc->async_callbacks || !dwc->gadget_driver ||
+ 	    !dwc->gadget_driver->disconnect)
+ 		return false;
+@@ -4011,6 +4023,7 @@
+ 
+ static void dwc3_suspend_gadget(struct dwc3 *dwc)
+ {
++	dwc3_report_gadget_draw(dwc, 0, false);
+ 	if (dwc->async_callbacks && dwc->gadget_driver->suspend) {
+ 		spin_unlock(&dwc->lock);
+ 		dwc->gadget_driver->suspend(dwc->gadget);
+@@ -4549,6 +4562,7 @@
+ 		dwc3_gadget_disconnect_interrupt(dwc);
+ 		break;
+ 	case DWC3_DEVICE_EVENT_RESET:
++		dwc3_report_gadget_draw(dwc, 100, true);
+ 		dwc3_gadget_reset_interrupt(dwc);
+ 		break;
+ 	case DWC3_DEVICE_EVENT_CONNECT_DONE:
+--- a/Documentation/devicetree/bindings/usb/snps,dwc3.yaml
++++ b/Documentation/devicetree/bindings/usb/snps,dwc3.yaml
+@@ -28,6 +28,13 @@
+   reg:
+     maxItems: 1
+ 
++  power-supplies:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    maxItems: 1
++    items:
++      maxItems: 1
++    description: USB input charger which receives peripheral bus-current requests.
++
+   interrupts:
+     description:
+       It's either a single common DWC3 interrupt (dwc_usb3) or individual

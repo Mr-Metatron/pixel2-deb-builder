@@ -1,0 +1,140 @@
+Subject: [PATCH] drm/msm/dpu: keep Walleye's DSPP across CTM changes
+
+DPU is the MSM KMS backend which exposes CTM. Move the CTM modeset
+decision into its existing mode-change check. Keep one DSPP assigned
+to the single internal command-mode DSI route on Walleye, even with
+CTM disabled. Retain its existing allocation during steady-state
+color updates when DSPP 0 is already attached to the sole mixer.
+
+This lets CTM enable, replacement and disable use the existing
+atomic PCC programming and CTL flush. With no matrix, PCC is bypassed.
+Keep the prior modeset decision for CTM transitions without that
+reservation, and preserve the normal encoder, routing and CRTC
+modeset checks.
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 28ee94d..616eb33 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1370,6 +1370,38 @@ static int dpu_crtc_reassign_planes(struct drm_crtc *crtc, struct drm_crtc_state
+ #define MAX_CHANNELS_PER_CRTC 2
+ #define MAX_HDISPLAY_SPLIT 1080
+ 
++static bool dpu_crtc_use_walleye_dspp(const struct drm_crtc_state *state)
++{
++	struct drm_device *dev = state->crtc->dev;
++	struct drm_encoder *encoder;
++
++	if (!of_machine_is_compatible("google,walleye") ||
++	    hweight32(state->connector_mask) != 1 ||
++	    hweight32(state->encoder_mask) != 1)
++		return false;
++
++	drm_for_each_encoder_mask(encoder, dev, state->encoder_mask)
++		return encoder->encoder_type == DRM_MODE_ENCODER_DSI &&
++		       dpu_encoder_get_intf_mode(encoder) == INTF_MODE_CMD &&
++		       !dpu_encoder_get_dsc_config(encoder);
++
++	return false;
++}
++
++static bool dpu_crtc_can_reuse_walleye_dspp(struct drm_crtc_state *old_state,
++					  struct drm_crtc_state *new_state)
++{
++	const struct dpu_crtc_state *old_cstate = to_dpu_crtc_state(old_state);
++	const struct dpu_hw_dspp *dspp = old_cstate->mixers[0].hw_dspp;
++
++	return old_state->active && new_state->active &&
++	       old_state->connector_mask == new_state->connector_mask &&
++	       old_state->encoder_mask == new_state->encoder_mask &&
++	       drm_mode_equal(&old_state->mode, &new_state->mode) &&
++	       old_cstate->num_mixers == 1 && dspp && dspp->idx == DSPP_0 &&
++	       dspp->ops.setup_pcc && dpu_crtc_use_walleye_dspp(new_state);
++}
++
+ static struct msm_display_topology dpu_crtc_get_topology(
+ 		struct drm_crtc *crtc,
+ 		struct dpu_kms *dpu_kms,
+@@ -1397,7 +1429,8 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 	 *
+ 	 * If DSC is enabled, use 2 LMs for 2:2:1 topology
+ 	 *
+-	 * Add dspps to the reservation requirements if ctm is requested
++	 * Reserve DSPPs for CTM. Keep the internal Walleye panel's single
++	 * DSPP assigned with CTM off so PCC can be enabled in place.
+ 	 *
+ 	 * Only hardcode num_lm to 2 for cases where num_intf == 2 and CWB is not
+ 	 * enabled. This is because in cases where CWB is enabled, num_intf will
+@@ -1417,7 +1450,8 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 	else
+ 		topology.num_lm = 1;
+ 
+-	if (crtc_state->ctm)
++	if (crtc_state->ctm ||
++	    (topology.num_lm == 1 && dpu_crtc_use_walleye_dspp(crtc_state)))
+ 		topology.num_dspp = topology.num_lm;
+ 
+ 	return topology;
+@@ -1500,6 +1534,12 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+ 
+ 	DRM_DEBUG_ATOMIC("%d\n", crtc->base.id);
+ 
++	if (!!old_crtc_state->ctm != !!new_crtc_state->ctm &&
++	    !dpu_crtc_can_reuse_walleye_dspp(old_crtc_state, new_crtc_state)) {
++		new_crtc_state->mode_changed = true;
++		new_crtc_state->state->allow_modeset = true;
++	}
++
+ 	/* there might be cases where encoder needs a modeset too */
+ 	drm_for_each_encoder_mask(drm_enc, crtc->dev, new_crtc_state->encoder_mask) {
+ 		if (dpu_encoder_needs_modeset(drm_enc, new_crtc_state->state))
+@@ -1516,6 +1556,8 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 		struct drm_atomic_state *state)
+ {
++	struct drm_crtc_state *old_state = drm_atomic_get_old_crtc_state(state,
++								       crtc);
+ 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state,
+ 									  crtc);
+ 	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
+@@ -1528,9 +1570,10 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 
+ 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
+ 
+-	/* don't reallocate resources if only ACTIVE has beeen changed */
++	/* Keep reservations for ACTIVE-only and in-place color updates. */
+ 	if (crtc_state->mode_changed || crtc_state->connectors_changed ||
+-	    crtc_state->color_mgmt_changed) {
++	    (crtc_state->color_mgmt_changed &&
++	     !dpu_crtc_can_reuse_walleye_dspp(old_state, crtc_state))) {
+ 		rc = dpu_crtc_assign_resources(crtc, crtc_state);
+ 		if (rc < 0)
+ 			return rc;
+diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
+index 87a9114..eb89b85 100644
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -185,22 +185,7 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_state *state)
+ {
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 	struct msm_kms *kms = priv->kms;
+-	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+-	struct drm_crtc *crtc;
+-	int i, ret = 0;
+-
+-	/*
+-	 * FIXME: stop setting allow_modeset and move this check to the DPU
+-	 * driver.
+-	 */
+-	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state,
+-				      new_crtc_state, i) {
+-		if ((old_crtc_state->ctm && !new_crtc_state->ctm) ||
+-		    (!old_crtc_state->ctm && new_crtc_state->ctm)) {
+-			new_crtc_state->mode_changed = true;
+-			state->allow_modeset = true;
+-		}
+-	}
++	int ret = 0;
+ 
+ 	if (kms && kms->funcs && kms->funcs->check_mode_changed)
+ 		ret = kms->funcs->check_mode_changed(kms, state);

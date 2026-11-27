@@ -1,0 +1,28 @@
+Subject: [PATCH] drm/msm/adreno: select remove path using the probe mode
+
+The component probe only registers a component. Its drvdata is not an
+msm_drm_private and can be NULL after GPU initialization fails. Dereferencing
+priv->kms_init in remove caused an actual NULL pointer Oops on walleye.
+Use the same immutable selection as adreno_probe so component cleanup also
+works when its bind callback has not succeeded.
+
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -278,12 +278,12 @@
+ 
+ static void adreno_remove(struct platform_device *pdev)
+ {
+-	struct msm_drm_private *priv = platform_get_drvdata(pdev);
+-
+-	if (priv->kms_init)
++	/* Match probe: component mode does not store msm_drm_private here. */
++	if (of_device_is_compatible(pdev->dev.of_node, "amd,imageon") ||
++	    msm_gpu_no_components())
++		msm_gpu_remove(pdev, &a3xx_ops);
++	else
+ 		component_del(&pdev->dev, &a3xx_ops);
+-	else
+-		msm_gpu_remove(pdev, &a3xx_ops);
+ }
+ 
+ static void adreno_shutdown(struct platform_device *pdev)

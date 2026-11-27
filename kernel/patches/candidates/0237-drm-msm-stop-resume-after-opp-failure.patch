@@ -1,0 +1,60 @@
+Subject: [PATCH] drm/msm: stop resume after OPP setup failure
+
+Candidate only: propagate the voltage/clock transition failure before enabling
+GPU clocks, and release rails/clocks acquired by the failed resume. Also
+balance the core rail when enabling the CX supply fails. This is not yet in
+the production patch lock or installed kernel.
+
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -39,6 +39,8 @@
+ 		ret = regulator_enable(gpu->gpu_cx);
+ 		if (ret) {
+ 			DRM_DEV_ERROR(dev->dev, "failed to enable 'gpu_cx': %d\n", ret);
++			if (gpu->gpu_reg)
++				regulator_disable(gpu->gpu_reg);
+ 			return ret;
+ 		}
+ 	}
+@@ -57,8 +59,13 @@
+ 
+ static int enable_clk(struct msm_gpu *gpu)
+ {
+-	if (gpu->core_clk && gpu->fast_rate)
+-		dev_pm_opp_set_rate(&gpu->pdev->dev, gpu->fast_rate);
++	int ret;
++
++	if (gpu->core_clk && gpu->fast_rate) {
++		ret = dev_pm_opp_set_rate(&gpu->pdev->dev, gpu->fast_rate);
++		if (ret)
++			return ret;
++	}
+ 
+ 	/* Set the RBBM timer rate to 19.2Mhz */
+ 	if (gpu->rbbmtimer_clk)
+@@ -109,17 +116,23 @@
+ 
+ 	ret = enable_clk(gpu);
+ 	if (ret)
+-		return ret;
++		goto disable_rails;
+ 
+ 	ret = enable_axi(gpu);
+ 	if (ret)
+-		return ret;
++		goto disable_clocks;
+ 
+ 	msm_devfreq_resume(gpu);
+ 
+ 	gpu->needs_hw_init = true;
+ 
+ 	return 0;
++
++disable_clocks:
++	disable_clk(gpu);
++disable_rails:
++	disable_pwrrail(gpu);
++	return ret;
+ }
+ 
+ int msm_gpu_pm_suspend(struct msm_gpu *gpu)

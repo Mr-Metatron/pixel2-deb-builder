@@ -1,0 +1,67 @@
+Subject: [PATCH] iommu/arm-smmu: check runtime resume before mapping and TLB operations
+
+arm_smmu_rpm_get uses pm_runtime_resume_and_get. On failure it has already
+dropped the usage reference. Four mapping/TLB callbacks ignore that failure,
+continue into page-table or hardware operations, then call rpm_put without a
+reference, which can produce a usage-count underflow.
+
+Return the error from map_pages, zero unmapped bytes from unmap_pages, and
+return from the void flush/sync callbacks before either the operation or put.
+The core initializes mapped to zero and stops unmapping on a zero return.
+A void early return does not mean invalidation succeeded; the underlying
+power-domain failure still requires repair/recovery.
+
+The walleye failure log shows a GX power-on timeout followed by SMMU underflow,
+but has no underflow call stack. It does not identify which of these callbacks
+triggered that incident. Keep this error-path fix separate from supply ordering.
+No conditional-get expansion, retry, diagnostic logger or worker is added.
+
+Origin: Pixel 2 source review against unchanged Linux 6.18.59 arm-smmu.c
+Upstream-Status: Pending [local candidate, not submitted or checked against newer kernels]
+Removal: drop when equivalent error guards exist in the selected upstream source.
+
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -1277,7 +1277,10 @@
+ 	if (!ops)
+ 		return -ENODEV;
+ 
+-	arm_smmu_rpm_get(smmu);
++	ret = arm_smmu_rpm_get(smmu);
++	if (ret < 0)
++		return ret;
++
+ 	ret = ops->map_pages(ops, iova, paddr, pgsize, pgcount, prot, gfp, mapped);
+ 	arm_smmu_rpm_put(smmu);
+ 
+@@ -1295,7 +1298,9 @@
+ 	if (!ops)
+ 		return 0;
+ 
+-	arm_smmu_rpm_get(smmu);
++	if (arm_smmu_rpm_get(smmu) < 0)
++		return 0;
++
+ 	ret = ops->unmap_pages(ops, iova, pgsize, pgcount, iotlb_gather);
+ 	arm_smmu_rpm_put(smmu);
+ 
+@@ -1308,7 +1313,8 @@
+ 	struct arm_smmu_device *smmu = smmu_domain->smmu;
+ 
+ 	if (smmu_domain->flush_ops) {
+-		arm_smmu_rpm_get(smmu);
++		if (arm_smmu_rpm_get(smmu) < 0)
++			return;
+ 		smmu_domain->flush_ops->tlb_flush_all(smmu_domain);
+ 		arm_smmu_rpm_put(smmu);
+ 	}
+@@ -1323,7 +1329,8 @@
+ 	if (!smmu)
+ 		return;
+ 
+-	arm_smmu_rpm_get(smmu);
++	if (arm_smmu_rpm_get(smmu) < 0)
++		return;
+ 	if (smmu->version == ARM_SMMU_V2 ||
+ 	    smmu_domain->stage == ARM_SMMU_DOMAIN_S1)
+ 		arm_smmu_tlb_sync_context(smmu_domain);

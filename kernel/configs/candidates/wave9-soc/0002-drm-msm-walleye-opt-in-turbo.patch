@@ -1,0 +1,69 @@
+Subject: [PATCH] drm/msm: gate Walleye turbo at probe and resume at its lowest OPP
+
+DRM portion of 0300 from the verified r28 candidate (4f186c2), after 0237.
+
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+@@ -24,6 +24,10 @@
+ static u64 address_space_size = 0;
+ MODULE_PARM_DESC(address_space_size, "Override for size of processes private GPU address space");
+ module_param(address_space_size, ullong, 0600);
++
++static bool gpu_turbo;
++module_param(gpu_turbo, bool, 0444);
++MODULE_PARM_DESC(gpu_turbo, "Allow the marked Walleye GPU performance OPP");
+ 
+ static bool zap_available = true;
+ 
+@@ -1145,6 +1149,18 @@
+ 	if (IS_ERR(opp))
+ 		return PTR_ERR(opp);
+ 
++	/* Make the default apply to resume and the devfreq table from probe. */
++	if (of_machine_is_compatible("google,walleye") && !gpu_turbo &&
++	    dev_pm_opp_is_turbo(opp)) {
++		dev_pm_opp_put(opp);
++		ret = dev_pm_opp_disable(dev, freq);
++		if (ret)
++			return ret;
++		opp = dev_pm_opp_find_freq_floor(dev, &freq);
++		if (IS_ERR(opp))
++			return PTR_ERR(opp);
++	}
++
+ 	gpu->fast_rate = freq;
+ 	dev_pm_opp_put(opp);
+ 
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -15,6 +15,7 @@
+ 
+ #include <generated/utsrelease.h>
+ #include <linux/string_helpers.h>
++#include <linux/of.h>
+ #include <linux/devcoredump.h>
+ #include <linux/sched/task.h>
+ 
+@@ -62,7 +63,21 @@
+ 	int ret;
+ 
+ 	if (gpu->core_clk && gpu->fast_rate) {
+-		ret = dev_pm_opp_set_rate(&gpu->pdev->dev, gpu->fast_rate);
++		unsigned long rate = gpu->fast_rate;
++
++		/* Restore at the lowest qualified OPP; devfreq applies the
++		 * current user and thermal limits after the clocks are live.
++		 */
++		if (of_machine_is_compatible("google,walleye")) {
++			struct dev_pm_opp *opp;
++
++			rate = 0;
++			opp = dev_pm_opp_find_freq_ceil(&gpu->pdev->dev, &rate);
++			if (IS_ERR(opp))
++				return PTR_ERR(opp);
++			dev_pm_opp_put(opp);
++		}
++		ret = dev_pm_opp_set_rate(&gpu->pdev->dev, rate);
+ 		if (ret)
+ 			return ret;
+ 	}

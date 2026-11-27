@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Walleye MP1 live DT: S6E3FA5, single DSI, Synaptics on BLSP1 I2C5. */
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+
+/ {
+	touch_power: regulator-touch {
+		compatible = "regulator-fixed";
+		regulator-name = "touch-power-enable";
+		gpio = <&pmi8998_gpios 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <20000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_power_default>;
+	};
+};
+
+&rpm_requests {
+	pm8998-regulators {
+		vdd_l18_l22-supply = <&vreg_bob>;
+		vreg_l14a: l14 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
+		};
+		vreg_l22a: l22 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-allow-set-load;
+		};
+	};
+};
+
+&vreg_l1a { regulator-allow-set-load; };
+&vreg_l2a { regulator-allow-set-load; };
+
+&mdss {
+	status = "okay";
+	/* Stop firmware scanout before DRM attaches its own translated domain. */
+	resets = <&mmcc MDSS_BCR>;
+};
+
+&mdss_dsi0 {
+	status = "okay";
+	vdd-supply = <&vreg_l1a>;
+	vdda-supply = <&vreg_l2a>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&panel_te_default>;
+
+	panel@0 {
+		compatible = "google,walleye-s6e3fa5";
+		reg = <0>;
+		vddio-supply = <&vreg_l14a>;
+		vci-supply = <&vreg_l22a>;
+		reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_reset_default>;
+		port {
+			panel_in: endpoint { remote-endpoint = <&mdss_dsi0_out>; };
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2 3>;
+};
+
+&mdss_dsi0_phy {
+	status = "okay";
+	vdds-supply = <&vreg_l1a>;
+};
+
+&blsp1_i2c5 {
+	status = "okay";
+	clock-frequency = <400000>;
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <125 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 89 GPIO_ACTIVE_LOW>;
+		syna,startup-delay-ms = <20>;
+		syna,reset-delay-ms = <20>;
+		vdd-supply = <&touch_power>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_default>;
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+			touchscreen-size-x = <1080>;
+			touchscreen-size-y = <1920>;
+		};
+	};
+};
+
+/* The walleye live DT uses 8 mA, stronger than the SoC's 2 mA default. */
+&blsp1_i2c5_default {
+	drive-strength = <8>;
+};
+
+&tlmm {
+	panel_reset_default: panel-reset-state {
+		pins = "gpio94";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+	panel_te_default: panel-te-state {
+		pins = "gpio10";
+		function = "mdp_vsync_a";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+	touch_default: touch-state {
+		irq {
+			pins = "gpio125";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+		reset {
+			pins = "gpio89";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+		/* Stock driver selects AP at 0; 1 routes the bus to SLPI. */
+		bus-select {
+			pins = "gpio75";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+			output-low;
+		};
+	};
+};
+
+&pmi8998_gpios {
+	touch_power_default: touch-power-state {
+		pins = "gpio2";
+		function = "normal";
+		/* Keep the firmware-selected VIN; the live DT does not override it. */
+		/* Stock PMI8998 GPIO2 DIG_PULL_CTL is 0x04 (10 uA pull-down). */
+		bias-pull-down;
+		/* Stock MODE_CTL is 1 (output), not 2 (input/output). */
+		input-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
+	};
+};

@@ -1,0 +1,50 @@
+Subject: [PATCH] power: supply: qcom_smbx: identify BC1.2 ports before enabling managed input
+
+Use the physical USBIN plug status, as in the PMI8998 downstream driver,
+to classify an attached supply even while TCPM is holding input off.
+Do not present floating, proprietary or ambiguous detections as a BC1.2
+charging port when this result authorizes input current.
+
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -446,13 +446,23 @@
+ static int smb_apsd_get_charger_type(struct smb_chip *chip, int *val)
+ {
+ 	unsigned int apsd_stat, stat;
+-	int usb_online = 0;
++	int present;
+ 	int rc;
+ 
+-	rc = smb_get_prop_usb_online(chip, &usb_online);
+-	if (!usb_online) {
++	/* TCPM needs the port type while the charging input is suspended. */
++	if (chip->typec_managed) {
++		rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat);
++		if (rc)
++			return rc;
++		present = stat & USBIN_PLUGIN_RT_STS_BIT;
++	} else {
++		rc = smb_get_prop_usb_online(chip, &present);
++		if (rc)
++			return rc;
++	}
++	if (!present) {
+ 		*val = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		return rc;
++		return 0;
+ 	}
+ 
+ 	rc = regmap_read(chip->regmap, chip->base + APSD_STATUS, &apsd_stat);
+@@ -473,7 +483,11 @@
+ 
+ 	stat &= APSD_RESULT_STATUS_MASK;
+ 
+-	if (stat & CDP_CHARGER_BIT)
++	/* Only an unambiguous BC1.2 result can grant Type-C default current. */
++	if (chip->typec_managed && stat != SDP_CHARGER_BIT &&
++	    stat != CDP_CHARGER_BIT && stat != DCP_CHARGER_BIT)
++		*val = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	else if (stat & CDP_CHARGER_BIT)
+ 		*val = POWER_SUPPLY_USB_TYPE_CDP;
+ 	else if (stat & (DCP_CHARGER_BIT | OCP_CHARGER_BIT | FLOAT_CHARGER_BIT))
+ 		*val = POWER_SUPPLY_USB_TYPE_DCP;

@@ -1,0 +1,31 @@
+From: Pixel 2 Linux project
+Subject: [PATCH] drm/msm/a540: release OPP requests after runtime suspend
+
+The generic 27 MHz idle clock request selects the lowest OPP and retains
+its bandwidth and regulator reference. This is observed on walleye after
+MSM8998 ICC was connected: a suspended GPU still requests 3296000 kB/s.
+Use the existing A6xx OPP-disable pattern after hardware suspend for A540.
+Keep legacy clock behavior and other GPUs unchanged. A release error is
+visible but cannot undo completed hardware suspend. Resume's existing
+fast_rate request re-enables the OPP table and its resource requests.
+
+Source: local fix based on drivers/opp/core.c and a6xx_gpu.c in Linux 6.18.58.
+Remove when the selected kernel balances A540 OPP requests on suspend.
+---
+--- a/drivers/gpu/drm/msm/adreno/a5xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a5xx_gpu.c
+@@ -1428,6 +1428,14 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/* The legacy 27 MHz idle rate still selects a nonzero OPP. */
++	if (adreno_is_a540(adreno_gpu)) {
++		ret = dev_pm_opp_set_opp(&gpu->pdev->dev, NULL);
++		if (ret)
++			dev_warn(&gpu->pdev->dev,
++				 "failed to release idle OPP: %d\n", ret);
++	}
++
+ 	if (a5xx_gpu->has_whereami)
+ 		for (i = 0; i < gpu->nr_rings; i++)
+ 			a5xx_gpu->shadow[i] = 0;

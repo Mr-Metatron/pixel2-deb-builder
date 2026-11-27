@@ -1,0 +1,20 @@
+Subject: [PATCH] clk: qcom: preserve the sleep vote error when restoring the active peer
+
+--- a/drivers/clk/qcom/clk-smd-rpm.c
++++ b/drivers/clk/qcom/clk-smd-rpm.c
+@@ -289,9 +289,12 @@
+ 		sleep_rate = !!sleep_rate;
+ 
+ 	ret = clk_smd_rpm_set_rate_sleep(r, sleep_rate);
+-	if (ret)
+-		/* Undo the active set vote and restore it */
+-		ret = clk_smd_rpm_set_rate_active(r, peer_rate);
++	if (ret) {
++		active_rate = r->branch ? !!peer_rate : peer_rate;
++		if (clk_smd_rpm_set_rate_active(r, active_rate))
++			pr_err("failed to restore active vote for %s\n",
++			       clk_hw_get_name(hw));
++	}
+ 
+ out:
+ 	if (!ret)

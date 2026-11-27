@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* The original shared reservation is already used by the A540 ZAP shader. */
+/ {
+	reserved-memory {
+		walleye_ipa_mem: ipa-firmware@a5000000 {
+			reg = <0 0xa5000000 0 0x10000>;
+			no-map;
+		};
+	};
+};
+
+&ipa {
+	status = "okay";
+	qcom,gsi-loader = "self";
+	memory-region = <&walleye_ipa_mem>;
+	firmware-name = "qcom/walleye/ipa_fws.mdt";
+};

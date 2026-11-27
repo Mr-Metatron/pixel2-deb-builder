@@ -1,0 +1,89 @@
+From: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Date: Mon, 19 Oct 2026 16:41:01 +0300
+Subject: [PATCH] clk: qcom: gcc-msm8998: leave the MMSS QM clocks on
+
+Booting MSM8998 without clk_ignore_unused, the SoC resets while the
+modem is being started: restarting it in a loop takes the board down
+within a few dozen cycles. Nothing references gcc_mmss_qm_core_clk, so
+it gets gated, and keeping just that clock on is enough to survive.
+
+Downstream never registered gcc_mmss_qm_core_clk, and dropped
+gcc_mmss_qm_ahb_clk because XBL controls it ("clk: msm: clock: Remove
+support for the gcc_mmss_qm_ahb_clk clock"). Treat both like the GPU
+BIMC source and SNOC DVM clocks: stop registering them and enable them
+at probe.
+
+Fixes: b5f5f525c547 ("clk: qcom: Add MSM8998 Global Clock Control (GCC) driver")
+Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://lore.kernel.org/r/20261019-msm8998-fix-clocks-v1-2-370949e4d8a0@oss.qualcomm.com
+Review-Link: https://lore.kernel.org/r/d1070a58-98aa-4a98-b0a1-96e974be5abb@oss.qualcomm.com
+Raw-Source: https://lore.landau.one/lkml/20261019-msm8998-fix-clocks-v1-2-370949e4d8a0@oss.qualcomm.com/raw
+Raw-SHA256: e2ee92956dc6f2bf806e45a329640000abf53def08ac264a84d52005c632f841
+Review-Raw-SHA256: 0df88ec6a01df7a26b9c133db43ae2fcff8062346b08878812d1422c01b9e49b
+
+Backport notes:
+Match the non-const declarations used by the preceding Linux
+6.18.58 backport. Preserve the upstream CBCR order and removals;
+no additional clocks or consumers are introduced.
+---
+diff --git a/drivers/clk/qcom/gcc-msm8998.c b/drivers/clk/qcom/gcc-msm8998.c
+index 97d4968c5bdd..f07868b35da9 100644
+--- a/drivers/clk/qcom/gcc-msm8998.c
++++ b/drivers/clk/qcom/gcc-msm8998.c
+@@ -2254,32 +2254,6 @@ static struct clk_branch gcc_mmss_noc_cfg_ahb_clk = {
+ 	},
+ };
+ 
+-static struct clk_branch gcc_mmss_qm_ahb_clk = {
+-	.halt_reg = 0x9030,
+-	.halt_check = BRANCH_HALT,
+-	.clkr = {
+-		.enable_reg = 0x9030,
+-		.enable_mask = BIT(0),
+-		.hw.init = &(struct clk_init_data){
+-			.name = "gcc_mmss_qm_ahb_clk",
+-			.ops = &clk_branch2_ops,
+-		},
+-	},
+-};
+-
+-static struct clk_branch gcc_mmss_qm_core_clk = {
+-	.halt_reg = 0x900c,
+-	.halt_check = BRANCH_HALT,
+-	.clkr = {
+-		.enable_reg = 0x900c,
+-		.enable_mask = BIT(0),
+-		.hw.init = &(struct clk_init_data){
+-			.name = "gcc_mmss_qm_core_clk",
+-			.ops = &clk_branch2_ops,
+-		},
+-	},
+-};
+-
+ static struct clk_branch gcc_mmss_sys_noc_axi_clk = {
+ 	.halt_reg = 0x9000,
+ 	.halt_check = BRANCH_HALT,
+@@ -3068,8 +3042,6 @@ static struct clk_regmap *gcc_msm8998_clocks[] = {
+ 	[GCC_HMSS_RBCPR_CLK] = &gcc_hmss_rbcpr_clk.clkr,
+ 	[GCC_HMSS_TRIG_CLK] = &gcc_hmss_trig_clk.clkr,
+ 	[GCC_MMSS_NOC_CFG_AHB_CLK] = &gcc_mmss_noc_cfg_ahb_clk.clkr,
+-	[GCC_MMSS_QM_AHB_CLK] = &gcc_mmss_qm_ahb_clk.clkr,
+-	[GCC_MMSS_QM_CORE_CLK] = &gcc_mmss_qm_core_clk.clkr,
+ 	[GCC_MMSS_SYS_NOC_AXI_CLK] = &gcc_mmss_sys_noc_axi_clk.clkr,
+ 	[GCC_MSS_AT_CLK] = &gcc_mss_at_clk.clkr,
+ 	[GCC_PCIE_0_AUX_CLK] = &gcc_pcie_0_aux_clk.clkr,
+@@ -3298,6 +3270,8 @@ static const struct regmap_config gcc_msm8998_regmap_config = {
+ static u32 gcc_msm8998_critical_cbcrs[] = {
+ 	0x7100c, /* GCC_GPU_BIMC_GFX_SRC_CLK */
+ 	0x71018, /* GCC_GPU_SNOC_DVM_GFX_CLK */
++	0x9030, /* GCC_MMSS_QM_AHB_CLK */
++	0x900c, /* GCC_MMSS_QM_CORE_CLK */
+ };
+ 
+ static struct qcom_cc_driver_data gcc_msm8998_driver_data = {
+
+-- 
+2.47.3
+
+

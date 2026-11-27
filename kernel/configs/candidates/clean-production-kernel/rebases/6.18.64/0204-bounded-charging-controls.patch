@@ -1,0 +1,167 @@
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -184,6 +184,9 @@
+ #define TYPEC_NONCOMP_LEGACY_CABLE_STATUS_BIT		BIT(2)
+ #define TYPEC_TRYSOURCE_DETECT_STATUS_BIT		BIT(1)
+ #define TYPEC_TRYSINK_DETECT_STATUS_BIT			BIT(0)
++
++#define CMD_USBIN_SUSPEND				0x340
++#define USBIN_SUSPEND_BIT				BIT(0)
+ 
+ #define CMD_APSD					0x341
+ #define ICL_OVERRIDE_BIT				BIT(1)
+@@ -405,6 +408,7 @@
+ };
+ 
+ static enum power_supply_property smb_properties[] = {
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ 	POWER_SUPPLY_PROP_MANUFACTURER,
+ 	POWER_SUPPLY_PROP_MODEL_NAME,
+ 	POWER_SUPPLY_PROP_CURRENT_MAX,
+@@ -661,6 +665,17 @@
+ 	case POWER_SUPPLY_PROP_MODEL_NAME:
+ 		val->strval = chip->name;
+ 		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR: {
++		unsigned int enabled;
++		int ret = regmap_read(chip->regmap,
++				      chip->base + CHARGING_ENABLE_CMD, &enabled);
++		if (ret)
++			return ret;
++		val->intval = (enabled & CHARGING_ENABLE_CMD_BIT) ?
++			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++		return 0;
++	}
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb_get_current_limit(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+@@ -690,6 +705,20 @@
+ 	struct smb_chip *chip = power_supply_get_drvdata(psy);
+ 
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++		    val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
++			return -EINVAL;
++		return regmap_update_bits(chip->regmap,
++			chip->base + CHARGING_ENABLE_CMD, CHARGING_ENABLE_CMD_BIT,
++			val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO ?
++			CHARGING_ENABLE_CMD_BIT : 0);
++	case POWER_SUPPLY_PROP_ONLINE:
++		if (val->intval != 0 && val->intval != 1)
++			return -EINVAL;
++		return regmap_update_bits(chip->regmap,
++			chip->base + CMD_USBIN_SUSPEND, USBIN_SUSPEND_BIT,
++			val->intval ? 0 : USBIN_SUSPEND_BIT);
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb_set_current_limit(chip, val->intval);
+ 	default:
+@@ -703,6 +732,8 @@
+ {
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++	case POWER_SUPPLY_PROP_ONLINE:
+ 		return 1;
+ 	default:
+ 		return 0;
+@@ -775,6 +806,8 @@
+ 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN),
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++		BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ 	.properties = smb_properties,
+ 	.num_properties = ARRAY_SIZE(smb_properties),
+ 	.get_property = smb_get_property,
+@@ -1047,6 +1080,12 @@
+ 				     SMB2_FLOAT_VOLTAGE_MIN_UV,
+ 				     SMB2_FLOAT_VOLTAGE_MAX_UV);
+ 
++	/* Keep the operating cap at or below the pack design voltage. */
++	if (power_supply_battery_info_has_prop(chip->batt_info,
++					       POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN) &&
++	    float_voltage_uv > chip->batt_info->voltage_max_design_uv)
++		return -EINVAL;
++
+ 	float_voltage_sel =
+ 		(float_voltage_uv - SMB2_FLOAT_VOLTAGE_MIN_UV) /
+ 		SMB2_FLOAT_VOLTAGE_STEP_UV;
+@@ -1056,6 +1095,22 @@
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
+ 
+ skip_float_voltage:
++	if (chip->batt_info->constant_charge_current_max_ua > 0) {
++		if (chip->batt_info->constant_charge_current_max_ua > 1000000)
++			return -EINVAL;
++		rc = regmap_update_bits(chip->regmap,
++			chip->base + FAST_CHARGE_CURRENT_CFG,
++			FAST_CHARGE_CURRENT_SETTING_MASK,
++			chip->batt_info->constant_charge_current_max_ua / CURRENT_SCALE_FACTOR);
++		if (rc)
++			return rc;
++	}
++	/* Retain autonomous hot/cold charge cutoffs if userspace stops. */
++	rc = regmap_update_bits(chip->regmap, chip->base + JEITA_EN_CFG,
++				JEITA_EN_HARDLIMIT_BIT, JEITA_EN_HARDLIMIT_BIT);
++	if (rc)
++		return rc;
++
+ 	rc = smb_init_irq(chip, &irq, "bat-ov", smb_handle_batt_overvoltage);
+ 	if (rc < 0)
+ 		return rc;
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -609,9 +609,11 @@
+ 	case FAST_CHARGE:
+ 	case FULLON_CHARGE:
+ 	case TAPER_CHARGE:
++		*val = POWER_SUPPLY_STATUS_CHARGING;
++		break;
+ 	case TERMINATE_CHARGE:
+ 	case INHIBIT_CHARGE:
+-		*val = POWER_SUPPLY_STATUS_CHARGING;
++		*val = POWER_SUPPLY_STATUS_FULL;
+ 		break;
+ 	case DISABLE_CHARGE:
+ 		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+@@ -715,7 +717,7 @@
+ 	}
+ 
+ 	/* Resolution is 0.5C. Base is -30C. */
+-	*val = (((5 * temp) / 10) - 30) * 10;
++	*val = temp * 5 - 300;
+ 	return 0;
+ }
+ 
+@@ -1009,8 +1011,28 @@
+ 		chip->revision[ANA_MAJOR], chip->revision[ANA_MINOR]);
+ 
+ 	/* Gen3 telemetry uses direct registers. Preserve the calibrated SRAM. */
+-	if (chip->ops == &ops_fg_gen3)
++	if (chip->ops == &ops_fg_gen3) {
++		u32 thresholds[4];
++		u8 encoded[4];
++		int i;
++
++		/* Only an explicit board policy may replace firmware thresholds. */
++		if (of_find_property(pdev->dev.of_node, "qcom,fg-jeita-thresholds", NULL)) {
++			rc = of_property_read_u32_array(pdev->dev.of_node,
++				"qcom,fg-jeita-thresholds", thresholds, 4);
++			if (rc)
++				return rc;
++			for (i = 0; i < 4; i++) {
++				if (thresholds[i] > 60 || (i && thresholds[i] <= thresholds[i - 1]))
++					return -EINVAL;
++				encoded[i] = (thresholds[i] + 30) * 2;
++			}
++			rc = regmap_bulk_write(chip->regmap, REG_BATT + 0x62, encoded, 4);
++			if (rc)
++				return rc;
++		}
+ 		goto register_supply;
++	}
+ 
+ 	/*
+ 	 * Change the FG_MEM_INT interrupt to track IACS_READY

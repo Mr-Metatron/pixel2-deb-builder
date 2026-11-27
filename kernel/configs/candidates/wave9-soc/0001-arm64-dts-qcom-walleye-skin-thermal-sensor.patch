@@ -1,0 +1,23 @@
+Subject: [PATCH] arm64: dts: qcom: expose the Walleye back thermistor via IIO
+
+Use the PM8998 rev2 ADC channel and sampling settings from the stock board.
+
+--- a/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts
+@@ -10,6 +10,16 @@
+ #include "pm8998.dtsi"
+ #include "pmi8998.dtsi"
+ 
++&pm8998_adc {
++	channel@4f {
++		reg = <ADC5_AMUX_THM3_100K_PU>;
++		label = "back_therm";
++		qcom,ratiometric;
++		qcom,decimation = <1024>;
++		qcom,hw-settle-time = <200>;
++	};
++};
++
+ / {
+ 	model = "Google Pixel 2 (walleye) server bring-up";
+ 	compatible = "google,walleye", "google,wahoo", "qcom,msm8998";

@@ -1,0 +1,20 @@
+Subject: [PATCH] drm/msm: do not snapshot partially initialized KMS state
+
+An IOMMU fault can happen after the domain is attached but before the
+initial CRTC states exist. On walleye this called kmemdup(NULL) from
+ dpu_crtc_duplicate_state(), killing the snapshot worker while it held
+modeset locks and subsequently deadlocking shutdown. Only queue snapshots
+after DRM registration; the IOMMU driver still reports early faults.
+
+--- a/drivers/gpu/drm/msm/msm_kms.c
++++ b/drivers/gpu/drm/msm/msm_kms.c
+@@ -169,7 +169,8 @@
+ {
+ 	struct msm_kms *kms = arg;
+ 
+-	if (atomic_read(&kms->fault_snapshot_capture) == 0) {
++	if (READ_ONCE(kms->dev->registered) &&
++	    atomic_read(&kms->fault_snapshot_capture) == 0) {
+ 		msm_disp_snapshot_state(kms->dev);
+ 		atomic_inc(&kms->fault_snapshot_capture);
+ 	}

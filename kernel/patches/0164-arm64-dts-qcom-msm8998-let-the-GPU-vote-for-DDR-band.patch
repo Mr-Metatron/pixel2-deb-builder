@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Giuseppe Maggio <jertlok@proton.me>
+Date: Sat, 22 Aug 2026 23:30:00 +0200
+Subject: [PATCH] arm64: dts: qcom: msm8998: let the GPU vote for DDR bandwidth
+
+Wire the gfx-mem path and give every GPU OPP a bandwidth, so the OPP
+core scales DDR alongside the core clock, as sdm630/sdm660 do for
+their a5xx. The values are the downstream kgsl
+qcom,msm-bus,vectors-KBps entries selected by each power level's
+bus-freq index (msm8998-gpu.dtsi; msm8998-v2.dtsi power levels - the
+mainline OPPs match them one to one). Bandwidth is given as
+opp-avg-kBps as well as opp-peak-kBps because this RPM's DDR plan
+follows the average-bandwidth arb votes. Active-only tag for the same
+sleep-set reason as the BWMON.
+
+Assisted-by: LLM
+Signed-off-by: Giuseppe Maggio <jertlok@proton.me>
+
+Local context rebase: preserve the baseline voltage/level properties; add
+only the original ICC path and seven bandwidth pairs. Walleye overlay
+still removes the higher OPPs and keeps its accepted two voltages.
+Original patch SHA256: 72d78f582ab6a77d00d02475b56f8844b3cca073327d2dd1eabb0adcb83f49e7
+---
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998.dtsi b/arch/arm64/boot/dts/qcom/msm8998.dtsi
+--- a/arch/arm64/boot/dts/qcom/msm8998.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998.dtsi
+@@ -2300,6 +2300,9 @@
+ 
+ 			interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+ 			iommus = <&adreno_smmu 0>;
++			interconnects = <&bimc MASTER_GRAPHICS_3D RPM_ACTIVE_TAG
++					 &bimc SLAVE_EBI RPM_ACTIVE_TAG>;
++			interconnect-names = "gfx-mem";
+ 			operating-points-v2 = <&gpu_opp_table>;
+ 			power-domains = <&rpmpd MSM8998_VDDMX>;
+ 			status = "disabled";
+@@ -2308,42 +2311,56 @@
+ 				compatible = "operating-points-v2";
+ 				opp-710000097 {
+ 					opp-hz = /bits/ 64 <710000097>;
++					opp-avg-kBps = <14432000>;
++					opp-peak-kBps = <14432000>;
+ 					opp-level = <RPM_SMD_LEVEL_TURBO>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-670000048 {
+ 					opp-hz = /bits/ 64 <670000048>;
++					opp-avg-kBps = <14432000>;
++					opp-peak-kBps = <14432000>;
+ 					opp-level = <RPM_SMD_LEVEL_NOM_PLUS>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-596000097 {
+ 					opp-hz = /bits/ 64 <596000097>;
++					opp-avg-kBps = <12440000>;
++					opp-peak-kBps = <12440000>;
+ 					opp-level = <RPM_SMD_LEVEL_NOM>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-515000097 {
+ 					opp-hz = /bits/ 64 <515000097>;
++					opp-avg-kBps = <12440000>;
++					opp-peak-kBps = <12440000>;
+ 					opp-level = <RPM_SMD_LEVEL_SVS_PLUS>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-414000000 {
+ 					opp-hz = /bits/ 64 <414000000>;
++					opp-avg-kBps = <8136000>;
++					opp-peak-kBps = <8136000>;
+ 					opp-level = <RPM_SMD_LEVEL_SVS>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-342000000 {
+ 					opp-hz = /bits/ 64 <342000000>;
++					opp-avg-kBps = <6144000>;
++					opp-peak-kBps = <6144000>;
+ 					opp-level = <RPM_SMD_LEVEL_LOW_SVS>;
+ 					opp-supported-hw = <0xff>;
+ 				};
+ 
+ 				opp-257000000 {
+ 					opp-hz = /bits/ 64 <257000000>;
++					opp-avg-kBps = <3296000>;
++					opp-peak-kBps = <3296000>;
+ 					opp-level = <RPM_SMD_LEVEL_MIN_SVS>;
+ 					opp-supported-hw = <0xff>;
+ 				};

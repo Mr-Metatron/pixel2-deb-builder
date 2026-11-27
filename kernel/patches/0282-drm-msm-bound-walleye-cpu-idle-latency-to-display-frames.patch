@@ -1,0 +1,137 @@
+Subject: [PATCH] drm/msm/dpu: bound walleye CPU idle latency to presented frames
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -10,6 +10,7 @@
+ #include <linux/sort.h>
+ #include <linux/debugfs.h>
+ #include <linux/ktime.h>
++#include <linux/of.h>
+ #include <linux/bits.h>
+ 
+ #include <drm/drm_atomic.h>
+@@ -18,6 +19,7 @@
+ #include <drm/drm_flip_work.h>
+ #include <drm/drm_framebuffer.h>
+ #include <drm/drm_mode.h>
++#include <drm/drm_managed.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_rect.h>
+ #include <drm/drm_vblank.h>
+@@ -887,6 +889,53 @@
+ 	 */
+ }
+ 
++/* Leave CPU frequency policy alone; allow a faster return from idle between
++ * actual updates on walleye's internal command-mode display.
++ */
++#define WALLEYE_FRAME_LATENCY_US	44
++#define WALLEYE_FRAME_IDLE_MS	50
++
++static void dpu_crtc_release_frame_latency(struct work_struct *work)
++{
++	struct dpu_crtc *crtc = container_of(to_delayed_work(work),
++					     struct dpu_crtc, release_frame_latency);
++
++	cpu_latency_qos_update_request(&crtc->frame_latency, PM_QOS_DEFAULT_VALUE);
++}
++
++static void dpu_crtc_remove_frame_latency(struct drm_device *dev, void *data)
++{
++	struct dpu_crtc *crtc = data;
++
++	cancel_delayed_work_sync(&crtc->release_frame_latency);
++	cpu_latency_qos_remove_request(&crtc->frame_latency);
++}
++
++static void dpu_crtc_hint_frame_latency(struct dpu_crtc *dpu_crtc,
++					const struct drm_crtc_state *state)
++{
++	struct drm_encoder *encoder;
++
++	if (!cpu_latency_qos_request_active(&dpu_crtc->frame_latency) ||
++	    !state->active || !state->planes_changed)
++		return;
++
++	drm_for_each_encoder_mask(encoder, dpu_crtc->base.dev, state->encoder_mask) {
++		if (encoder->encoder_type != DRM_MODE_ENCODER_DSI)
++			continue;
++
++		/* Commit tails serialize changes on this CRTC. Join any previous
++		 * expiry before renewing so stale work cannot release a new vote.
++		 */
++		cancel_delayed_work_sync(&dpu_crtc->release_frame_latency);
++		cpu_latency_qos_update_request(&dpu_crtc->frame_latency,
++					       WALLEYE_FRAME_LATENCY_US);
++		schedule_delayed_work(&dpu_crtc->release_frame_latency,
++				      msecs_to_jiffies(WALLEYE_FRAME_IDLE_MS));
++		break;
++	}
++}
++
+ static void dpu_crtc_atomic_flush(struct drm_crtc *crtc,
+ 		struct drm_atomic_state *state)
+ {
+@@ -929,6 +978,8 @@
+ 	if (unlikely(!cstate->num_mixers))
+ 		return;
+ 
++	dpu_crtc_hint_frame_latency(dpu_crtc, drm_atomic_get_new_crtc_state(state, crtc));
++
+ 	/* update performance setting before crtc kickoff */
+ 	dpu_core_perf_crtc_update(crtc, 1);
+ 
+@@ -1148,6 +1199,12 @@
+ 
+ 	DRM_DEBUG_KMS("crtc%d\n", crtc->base.id);
+ 
++	if (cpu_latency_qos_request_active(&dpu_crtc->frame_latency)) {
++		cancel_delayed_work_sync(&dpu_crtc->release_frame_latency);
++		cpu_latency_qos_update_request(&dpu_crtc->frame_latency,
++					       PM_QOS_DEFAULT_VALUE);
++	}
++
+ 	/* If disable is triggered while in self refresh mode,
+ 	 * reset the encoder software state so that in enable
+ 	 * it won't trigger a warn while assigning crtc.
+@@ -1851,6 +1908,17 @@
+ 		return ERR_PTR(ret);
+ 	}
+ 
++	if (of_machine_is_compatible("google,walleye")) {
++		INIT_DELAYED_WORK(&dpu_crtc->release_frame_latency,
++				  dpu_crtc_release_frame_latency);
++		cpu_latency_qos_add_request(&dpu_crtc->frame_latency,
++					    PM_QOS_DEFAULT_VALUE);
++		ret = drmm_add_action_or_reset(dev, dpu_crtc_remove_frame_latency,
++					       dpu_crtc);
++		if (ret)
++			return ERR_PTR(ret);
++	}
++
+ 	DRM_DEBUG_KMS("%s: successfully initialized crtc\n", dpu_crtc->name);
+ 	return crtc;
+ }
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+@@ -10,6 +10,8 @@
+ #define _DPU_CRTC_H_
+ 
+ #include <linux/kthread.h>
++#include <linux/pm_qos.h>
++#include <linux/workqueue.h>
+ #include <drm/drm_crtc.h>
+ #include "dpu_kms.h"
+ #include "dpu_core_perf.h"
+@@ -182,6 +184,9 @@
+ 
+ 	struct dpu_core_perf_params cur_perf;
+ 
++	struct pm_qos_request frame_latency;
++	struct delayed_work release_frame_latency;
++
+ 	struct dpu_crtc_smmu_state_data smmu_state;
+ };
+ 

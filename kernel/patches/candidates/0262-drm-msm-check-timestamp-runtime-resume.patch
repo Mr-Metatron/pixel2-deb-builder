@@ -1,0 +1,28 @@
+Subject: [PATCH] drm/msm/adreno: stop timestamp reads after runtime resume failure
+
+MSM_PARAM_TIMESTAMP currently ignores the runtime-resume result and reads GPU
+registers even when genpd failed to power the device. The old get_sync/put pair
+balances its usage reference, but does not prevent this invalid register access.
+
+Use resume_and_get and return the error before reading the timestamp. A failed
+resume then leaves no reference to put; the successful path keeps its existing
+autosuspend put. This does not fix power-domain supply ordering or add retries.
+
+Origin: Pixel 2 source review against Linux 6.18.59 plus the r13/r15 patch stack
+Upstream-Status: Pending [local candidate, not submitted or checked against newer kernels]
+Removal: drop when equivalent error guards exist in the selected upstream source.
+
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+@@ -386,7 +386,10 @@
+ 		if (adreno_gpu->funcs->get_timestamp) {
+ 			int ret;
+ 
+-			pm_runtime_get_sync(&gpu->pdev->dev);
++			ret = pm_runtime_resume_and_get(&gpu->pdev->dev);
++			if (ret < 0)
++				return ret;
++
+ 			ret = adreno_gpu->funcs->get_timestamp(gpu, value);
+ 			pm_runtime_put_autosuspend(&gpu->pdev->dev);
+ 

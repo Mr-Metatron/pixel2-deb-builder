@@ -1,0 +1,561 @@
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
+index 7878e78..80a542e 100644
+--- a/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
+@@ -29,14 +29,18 @@ properties:
+       - const: usbin-icl-change
+ 
+   io-channels:
++    minItems: 2
+     items:
+       - description: USB in current in uA
+       - description: USB in voltage in uV
++      - description: Back thermistor in milli-Celsius
+ 
+   io-channel-names:
++    minItems: 2
+     items:
+       - const: usbin_i
+       - const: usbin_v
++      - const: back_therm
+ 
+   qcom,typec-managed:
+     type: boolean
+@@ -46,6 +50,10 @@ properties:
+       budget. Zero usable current suspends input. INPUT_CURRENT_LIMIT reports
+       the applied limit. CURRENT_MAX and ONLINE remain independent user limits.
+ 
++  qcom,thermal-bms:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Walleye fuel gauge providing battery temperature for monitored FCC.
++
+   monitored-battery: true
+ 
+ required:
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-google-walleye-charge.dtsi b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-charge.dtsi
+new file mode 100644
+index 000000000000..1ed6c9754f26
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-charge.dtsi
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-2.0-only
++&walleye_battery {
++	constant-charge-current-max-microamp = <1000000>;
++};
++
++&pmi8998_lsid0 {
++	walleye_bms: fuel-gauge@4000 {};
++};
++
++&pmi8998_charger {
++	qcom,thermal-bms = <&walleye_bms>;
++	io-channels = <&pmi8998_rradc 3>, <&pmi8998_rradc 4>,
++		      <&pm8998_adc ADC5_AMUX_THM3_100K_PU>;
++	io-channel-names = "usbin_i", "usbin_v", "back_therm";
++};
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts
+index 42d2edf..505c06e 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-server.dts
+@@ -415,3 +415,5 @@ rpm-master-stats {
+ #include "msm8998-google-walleye-otg.dtsi"
+ 
+ #include "msm8998-google-walleye-venus.dtsi"
++
++#include "msm8998-google-walleye-charge.dtsi"
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -26,6 +26,8 @@
+ #include <linux/types.h>
+ #include <linux/workqueue.h>
+ 
++#include "qcom_smbx_walleye.h"
++
+ /* clang-format off */
+ #define BATTERY_CHARGER_STATUS_1			0x06
+ #define BVR_INITIAL_RAMP_BIT				BIT(7)
+@@ -422,9 +424,20 @@ struct smb_chip {
+ 	bool input_disabled;
+ 	unsigned int typec_current_ua;
+ 	unsigned int user_current_ua;
++
++	/* Walleye candidate only. All policy votes are under input_lock. */
++	struct power_supply *bms;
++	struct iio_channel *skin;
++	struct delayed_work thermal_work;
++	bool thermal_policy;
++	bool monitoring;
++	bool user_charge;
++	int thermal_ua;
++	struct walleye_qualification qualification;
+ };
+ 
+ static enum power_supply_property smb_properties[] = {
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ 	POWER_SUPPLY_PROP_MANUFACTURER,
+ 	POWER_SUPPLY_PROP_MODEL_NAME,
+@@ -606,22 +619,79 @@ static unsigned int smb_input_budget(struct smb_chip *chip)
+ 	}
+ }
+ 
++static int smb_write_checked(struct smb_chip *chip, unsigned int reg,
++			     unsigned int mask, unsigned int value)
++{
++	unsigned int actual;
++	int ret;
++
++	ret = regmap_update_bits(chip->regmap, chip->base + reg, mask, value);
++	if (ret)
++		return ret;
++	ret = regmap_read(chip->regmap, chip->base + reg, &actual);
++	if (ret)
++		return ret;
++	return (actual & mask) == value ? 0 : -EIO;
++}
++
++/* Zero means inhibit. Keep a verified 500 mA setting while inhibited. */
++static int smb_set_thermal_fcc(struct smb_chip *chip, int ua)
++{
++	int ret, stop;
++
++	if (!ua) {
++		ret = smb_write_checked(chip, CHARGING_ENABLE_CMD, CHARGING_ENABLE_CMD_BIT, 0);
++		if (ret)
++			goto fault;
++	}
++	ret = smb_write_checked(chip, FAST_CHARGE_CURRENT_CFG, FAST_CHARGE_CURRENT_SETTING_MASK,
++				(ua ? ua : 500000) / CURRENT_SCALE_FACTOR);
++	if (ret)
++		goto fault;
++	if (ua) {
++		ret = smb_write_checked(chip, CHARGING_ENABLE_CMD, CHARGING_ENABLE_CMD_BIT,
++					chip->user_charge ? CHARGING_ENABLE_CMD_BIT : 0);
++		if (ret)
++			goto fault;
++	}
++	chip->thermal_ua = ua;
++	return 0;
++
++fault:
++	chip->thermal_ua = 0;
++	chip->qualification.ua = 0;
++	stop = smb_write_checked(chip, CHARGING_ENABLE_CMD, CHARGING_ENABLE_CMD_BIT, 0);
++	dev_err_ratelimited(chip->dev, "FCC update failed: %d, inhibit status: %d\n", ret, stop);
++	return ret;
++}
++
+ /* Caller holds input_lock. */
+ static int smb_apply_input_policy_locked(struct smb_chip *chip)
+ {
+ 	unsigned int current_ua = smb_input_budget(chip);
+ 	bool sdp = chip->port_mode == QCOM_SMBX_SINK_USB2_SDP;
++	bool lowering = current_ua < chip->applied_current_ua;
+ 	unsigned int options;
+ 	int ret;
+ 
+ 	/* Any failure while lowering a limit must leave the input suspended. */
+-	if (!current_ua || current_ua < chip->applied_current_ua) {
++	if (!current_ua || lowering) {
+ 		ret = regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
+ 					 USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
+ 		if (ret)
+ 			return ret;
+ 		chip->applied_current_ua = 0;
+ 	}
++	/* Withdraw the battery-side allowance before reopening the input. */
++	if (chip->thermal_policy && current_ua < 1500000 && lowering) {
++		chip->qualification.ua = 0;
++		if (chip->thermal_ua > 500000 || (!current_ua && chip->thermal_ua)) {
++			ret = smb_set_thermal_fcc(chip, current_ua ? 500000 : 0);
++			if (ret)
++				return ret;
++		}
++	}
++
+ 	if (sdp || chip->sdp_icl_programmed) {
+ 		options = chip->initial_icl_options;
+ 		if (sdp)
+@@ -643,6 +713,53 @@ static int smb_apply_input_policy_locked(struct smb_chip *chip)
+ 	return ret;
+ }
+ 
++static void smb_thermal_work(struct work_struct *work)
++{
++	struct smb_chip *chip = container_of(to_delayed_work(work), struct smb_chip,
++					    thermal_work);
++	union power_supply_propval pack;
++	unsigned int aicl_input_ua = 0;
++	int skin, online, uv, target, recover, limit, ret;
++
++	mutex_lock(&chip->input_lock);
++	if (!chip->monitoring)
++		goto out;
++	target = 0;
++	ret = smb_get_prop_usb_online(chip, &online);
++	if (ret || !online || !chip->applied_current_ua || !chip->user_charge)
++		goto inhibit;
++	ret = smb_get_current_limit(chip, &aicl_input_ua);
++	limit = walleye_input_fcc(chip->applied_current_ua, aicl_input_ua, ret);
++	if (!limit)
++		goto inhibit;
++	ret = iio_read_channel_processed(chip->usb_in_v_chan, &uv);
++	if (ret || !walleye_vbus_matches(5000, uv))
++		goto inhibit;
++	ret = power_supply_get_property(chip->bms, POWER_SUPPLY_PROP_TEMP, &pack);
++	if (ret)
++		goto inhibit;
++	ret = iio_read_channel_processed(chip->skin, &skin);
++	if (ret)
++		goto inhibit;
++
++	limit = min(chip->batt_info->constant_charge_current_max_ua, limit);
++	target = min(limit, walleye_thermal_fcc(pack.intval, skin, 0));
++	recover = min(limit, walleye_thermal_fcc(pack.intval, skin, 2));
++	target = walleye_qualify_fcc(&chip->qualification, chip->thermal_ua, target,
++				     recover, jiffies, HZ);
++	goto program;
++
++inhibit:
++	chip->qualification.ua = 0;
++	if (ret)
++		dev_err_ratelimited(chip->dev, "charge monitor unavailable: %d\n", ret);
++program:
++	smb_set_thermal_fcc(chip, target);
++	schedule_delayed_work(&chip->thermal_work, HZ);
++out:
++	mutex_unlock(&chip->input_lock);
++}
++
+ static void smb_gadget_work(struct work_struct *work)
+ {
+ 	struct smb_chip *chip = container_of(work, struct smb_chip, gadget_work);
+@@ -813,6 +930,14 @@ static int smb_get_property(struct power_supply *psy,
+ 	struct smb_chip *chip = power_supply_get_drvdata(psy);
+ 
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT: {
++		unsigned int fcc;
++		int ret = regmap_read(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG, &fcc);
++
++		if (!ret)
++			val->intval = (fcc & FAST_CHARGE_CURRENT_SETTING_MASK) * CURRENT_SCALE_FACTOR;
++		return ret;
++	}
+ 	case POWER_SUPPLY_PROP_MANUFACTURER:
+ 		val->strval = "Qualcomm";
+ 		return 0;
+@@ -871,6 +996,19 @@ static int smb_set_property(struct power_supply *psy,
+ 		if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
+ 		    val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
+ 			return -EINVAL;
++		if (chip->thermal_policy) {
++			mutex_lock(&chip->input_lock);
++			chip->user_charge = val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
++			ret = 0;
++			if (!chip->user_charge) {
++				chip->qualification.ua = 0;
++				ret = smb_set_thermal_fcc(chip, 0);
++			} else if (chip->monitoring) {
++				mod_delayed_work(system_wq, &chip->thermal_work, 0);
++			}
++			mutex_unlock(&chip->input_lock);
++			return ret;
++		}
+ 		return regmap_update_bits(chip->regmap,
+ 			chip->base + CHARGING_ENABLE_CMD, CHARGING_ENABLE_CMD_BIT,
+ 			val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO ?
+@@ -951,6 +1089,13 @@ static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
+ 
+ 	power_supply_changed(chip->chg_psy);
+ 
++	mutex_lock(&chip->input_lock);
++	if (chip->monitoring) {
++		chip->qualification.ua = 0;
++		smb_set_thermal_fcc(chip, 0);
++		mod_delayed_work(system_wq, &chip->thermal_work, 0);
++	}
++	mutex_unlock(&chip->input_lock);
+ 	schedule_delayed_work(&chip->status_change_work,
+ 			      msecs_to_jiffies(1500));
+ 
+@@ -1108,6 +1253,10 @@ static int smb_init_hw(struct smb_chip *chip)
+ 	int rc, i;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(smb_init_seq); i++) {
++		/* The monitored board already has charging off and a verified 500 mA FCC. */
++		if (chip->thermal_policy && (smb_init_seq[i].addr == CHARGING_ENABLE_CMD ||
++					     smb_init_seq[i].addr == FAST_CHARGE_CURRENT_CFG))
++			continue;
+ 		dev_dbg(chip->dev, "%d: Writing 0x%02x to 0x%02x\n", i,
+ 			smb_init_seq[i].val, smb_init_seq[i].addr);
+ 		rc = regmap_update_bits(chip->regmap,
+@@ -1158,6 +1307,24 @@ static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
+ 	return 0;
+ }
+ 
++static int smb_check_jeita(struct smb_chip *chip)
++{
++	static const enum power_supply_property props[] = {
++		POWER_SUPPLY_PROP_TEMP_MIN, POWER_SUPPLY_PROP_TEMP_ALERT_MIN,
++		POWER_SUPPLY_PROP_TEMP_ALERT_MAX, POWER_SUPPLY_PROP_TEMP_MAX,
++	};
++	static const int expected[] = { 0, 150, 400, 450 };
++	union power_supply_propval temp;
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(props); i++) {
++		ret = power_supply_get_property(chip->bms, props[i], &temp);
++		if (ret || temp.intval != expected[i])
++			return ret ? ret : -ERANGE;
++	}
++	return 0;
++}
++
+ static int smb_probe(struct platform_device *pdev)
+ {
+ 	struct power_supply_config supply_config = {};
+@@ -1190,6 +1357,28 @@ static int smb_probe(struct platform_device *pdev)
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't read base address\n");
+ 
++	chip->thermal_policy = device_property_present(chip->dev, "qcom,thermal-bms");
++	if (chip->thermal_policy) {
++		if (!of_machine_is_compatible("google,walleye") || !chip->typec_managed ||
++		    !device_is_compatible(chip->dev, "qcom,pmi8998-charger"))
++			return -EINVAL;
++		rc = smb_set_thermal_fcc(chip, 0);
++		if (rc)
++			return rc;
++		chip->bms = devm_power_supply_get_by_reference(chip->dev, "qcom,thermal-bms");
++		if (IS_ERR_OR_NULL(chip->bms))
++			return dev_err_probe(chip->dev, chip->bms ? PTR_ERR(chip->bms) :
++					     -EPROBE_DEFER, "cannot acquire fuel gauge\n");
++		chip->skin = devm_iio_channel_get(chip->dev, "back_therm");
++		if (IS_ERR(chip->skin))
++			return dev_err_probe(chip->dev, PTR_ERR(chip->skin),
++					     "cannot acquire back thermistor\n");
++		rc = smb_check_jeita(chip);
++		if (rc)
++			return dev_err_probe(chip->dev, rc, "incorrect fuel gauge JEITA settings\n");
++		INIT_DELAYED_WORK(&chip->thermal_work, smb_thermal_work);
++	}
++
+ 	chip->usb_in_v_chan = devm_iio_channel_get(chip->dev, "usbin_v");
+ 	if (IS_ERR(chip->usb_in_v_chan))
+ 		return dev_err_probe(chip->dev, PTR_ERR(chip->usb_in_v_chan),
+@@ -1239,6 +1428,10 @@ static int smb_probe(struct platform_device *pdev)
+ 	if (!desc)
+ 		return -ENOMEM;
+ 	memcpy(desc, &smb_psy_desc, sizeof(smb_psy_desc));
++	if (!chip->thermal_policy) {
++		desc->properties++;
++		desc->num_properties--;
++	}
+ 	if (chip->typec_managed)
+ 		desc->usb_gadget_draw = smb_gadget_draw;
+ 	else
+@@ -1266,6 +1459,11 @@ static int smb_probe(struct platform_device *pdev)
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Failed to init status change work\n");
+ 
++	if (chip->thermal_policy &&
++	    (chip->batt_info->constant_charge_voltage_max_uv <= 0 ||
++	     chip->batt_info->constant_charge_voltage_max_uv > 4300000))
++		return -EINVAL;
++
+ 	if (power_supply_battery_info_has_prop(chip->batt_info,
+ 					       POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX)) {
+ 		float_voltage_uv =
+@@ -1299,9 +1497,21 @@ static int smb_probe(struct platform_device *pdev)
+ 				FLOAT_VOLTAGE_SETTING_MASK, float_voltage_sel);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
++	if (chip->thermal_policy) {
++		unsigned int actual;
++
++		rc = regmap_read(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG, &actual);
++		if (rc || (actual & FLOAT_VOLTAGE_SETTING_MASK) != float_voltage_sel)
++			return rc ? rc : -EIO;
++	}
+ 
+ skip_float_voltage:
+-	if (chip->batt_info->constant_charge_current_max_ua > 0) {
++	if (chip->thermal_policy) {
++		int ua = chip->batt_info->constant_charge_current_max_ua;
++
++		if (ua < 500000 || ua > 1500000 || ua % CURRENT_SCALE_FACTOR)
++			return -EINVAL;
++	} else if (chip->batt_info->constant_charge_current_max_ua > 0) {
+ 		if (chip->batt_info->constant_charge_current_max_ua > 1000000)
+ 			return -EINVAL;
+ 		rc = regmap_update_bits(chip->regmap,
+@@ -1312,8 +1522,13 @@ static int smb_probe(struct platform_device *pdev)
+ 			return rc;
+ 	}
+ 	/* Retain autonomous hot/cold charge cutoffs if userspace stops. */
+-	rc = regmap_update_bits(chip->regmap, chip->base + JEITA_EN_CFG,
+-				JEITA_EN_HARDLIMIT_BIT, JEITA_EN_HARDLIMIT_BIT);
++	if (chip->thermal_policy) {
++		rc = smb_write_checked(chip, JEITA_EN_CFG, JEITA_EN_HARDLIMIT_BIT,
++				       JEITA_EN_HARDLIMIT_BIT);
++	} else {
++		rc = regmap_update_bits(chip->regmap, chip->base + JEITA_EN_CFG,
++					JEITA_EN_HARDLIMIT_BIT, JEITA_EN_HARDLIMIT_BIT);
++	}
+ 	if (rc)
+ 		return rc;
+ 
+@@ -1344,12 +1559,55 @@ static int smb_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, chip);
+ 
++	if (chip->thermal_policy) {
++		mutex_lock(&chip->input_lock);
++		chip->monitoring = true;
++		schedule_delayed_work(&chip->thermal_work, 0);
++		mutex_unlock(&chip->input_lock);
++	}
++
+ 	/* Initialise charger state */
+ 	schedule_delayed_work(&chip->status_change_work, 0);
+ 
+ 	return 0;
+ }
+ 
++static int smb_pause_monitor(struct device *dev)
++{
++	struct smb_chip *chip = dev_get_drvdata(dev);
++	int ret;
++
++	if (!chip->thermal_policy)
++		return 0;
++	mutex_lock(&chip->input_lock);
++	chip->monitoring = false;
++	chip->qualification.ua = 0;
++	ret = smb_set_thermal_fcc(chip, 0);
++	mutex_unlock(&chip->input_lock);
++	cancel_delayed_work_sync(&chip->thermal_work);
++	return ret;
++}
++
++static int smb_resume_monitor(struct device *dev)
++{
++	struct smb_chip *chip = dev_get_drvdata(dev);
++
++	if (chip->thermal_policy) {
++		mutex_lock(&chip->input_lock);
++		chip->monitoring = true;
++		schedule_delayed_work(&chip->thermal_work, 0);
++		mutex_unlock(&chip->input_lock);
++	}
++	return 0;
++}
++
++static void smb_stop_monitor(struct platform_device *pdev)
++{
++	smb_pause_monitor(&pdev->dev);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(smb_pm_ops, smb_pause_monitor, smb_resume_monitor);
++
+ static const struct of_device_id smb_match_id_table[] = {
+ 	{ .compatible = "qcom,pmi8998-charger", .data = "pmi8998" },
+ 	{ .compatible = "qcom,pm660-charger", .data = "pm660" },
+@@ -1359,9 +1617,12 @@ MODULE_DEVICE_TABLE(of, smb_match_id_table);
+ 
+ static struct platform_driver qcom_spmi_smb = {
+ 	.probe = smb_probe,
++	.remove = smb_stop_monitor,
++	.shutdown = smb_stop_monitor,
+ 	.driver = {
+ 		.name = "qcom-smbx-charger",
+ 		.of_match_table = smb_match_id_table,
++		.pm = pm_sleep_ptr(&smb_pm_ops),
+ 		},
+ };
+ 
+diff --git a/drivers/power/supply/qcom_smbx_walleye.h b/drivers/power/supply/qcom_smbx_walleye.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/power/supply/qcom_smbx_walleye.h
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef QCOM_SMBX_WALLEYE_H
++#define QCOM_SMBX_WALLEYE_H
++
++/* The negotiated input ceiling can exceed the PMIC's settled AICL. */
++static inline int walleye_input_fcc(unsigned int applied_input_ua,
++				   unsigned int aicl_input_ua, int aicl_error)
++{
++	unsigned int effective_input_ua = applied_input_ua < aicl_input_ua ?
++					 applied_input_ua : aicl_input_ua;
++
++	if (aicl_error || !effective_input_ua)
++		return 0;
++	return effective_input_ua < 1500000 ? 500000 : 1500000;
++}
++
++/* Units match bms/TEMP (deci-C) and the back thermistor (milli-C).
++ * Use a 2 C margin only when qualifying an increase.
++ */
++static inline int walleye_thermal_fcc(int pack, int skin, int margin)
++{
++	if (pack <= margin * 10 || skin <= margin * 1000 || pack >= (45 - margin) * 10 ||
++	    skin >= (45 - margin) * 1000)
++		return 0;
++	if (pack < (15 + margin) * 10 || pack >= (42 - margin) * 10 ||
++	    skin >= (42 - margin) * 1000)
++		return 500000;
++	if (pack >= (38 - margin) * 10 || skin >= (38 - margin) * 1000)
++		return 1000000;
++	return 1500000;
++}
++
++struct walleye_qualification {
++	int ua;
++	unsigned long since;
++	unsigned long last;
++};
++
++static inline int walleye_qualify_fcc(struct walleye_qualification *q, int previous,
++				      int target, int recover, unsigned long now,
++				      unsigned long ticks_per_second)
++{
++	unsigned long gap = now - q->last;
++
++	q->last = now;
++	if (target <= previous || recover <= previous) {
++		q->ua = 0;
++		return target < previous ? target : previous;
++	}
++	if (recover != q->ua || gap > 2 * ticks_per_second) {
++		q->ua = recover;
++		q->since = now;
++	} else if (now - q->since >= 60 * ticks_per_second) {
++		q->ua = 0;
++		return recover;
++	}
++	return previous;
++}
++
++static inline int walleye_vbus_matches(unsigned int mv, int uv)
++{
++	return mv == 5000 && uv >= 4750000 && uv <= 5250000;
++}
++
++#endif
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-google-walleye-wave12-charge-1500.dts b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-wave12-charge-1500.dts
+new file mode 100644
+index 000000000000..4eeca51f73e8
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/msm8998-google-walleye-wave12-charge-1500.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "msm8998-google-walleye-server.dts"
++
++/* Select only for a supervised 5 V charging comparison. */
++&walleye_battery {
++	constant-charge-current-max-microamp = <1500000>;
++};

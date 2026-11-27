@@ -1,0 +1,135 @@
+Subject: [CANDIDATE] soc: qcom: publish walleye bootloader radio parameters
+
+The stock AP kernel fills global SMEM item 134 before MPSS starts.
+The g8998 firmware reads that item and checks its header. Reproduce the
+normal-boot handoff with the bootloader's own board data. Restrict the
+trial to the built-in SMEM driver and leave existing conflicting data
+intact. Whether the missing handoff explains QMI error 52 is untested.
+
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -24,6 +24,9 @@
+ qcom_rpmh-y			+= rpmh.o
+ obj-$(CONFIG_QCOM_SMD_RPM)	+= rpm-proc.o smd-rpm.o
+ obj-$(CONFIG_QCOM_SMEM) +=	smem.o
++ifeq ($(CONFIG_QCOM_SMEM),y)
++obj-y += walleye-radio.o
++endif
+ obj-$(CONFIG_QCOM_SMEM_STATE) += smem_state.o
+ CFLAGS_smp2p.o := -I$(src)
+ obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o
+--- /dev/null
++++ b/drivers/soc/qcom/walleye-radio.c
+@@ -0,0 +1,112 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* HTC radio boot parameters supplied by the walleye bootloader. */
++#define pr_fmt(fmt) "walleye-radio: " fmt
++
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/soc/qcom/smem.h>
++
++#define HTC_RADIO_ITEM		134
++#define HTC_RADIO_SIZE		0x800
++#define HTC_RADIO_VERSION	0x20170119
++
++/* Little-endian scalar fields. ROM and SKU are opaque byte strings. */
++struct walleye_radio_header {
++	u32 version;
++	u32 size;
++	u32 pid;
++	u32 app_run_mode;
++	u8 rom[16];
++	u8 sku[48];
++	u32 factory_reset;
++	u32 radio_dbg_flag;
++};
++
++static_assert(sizeof(struct walleye_radio_header) == 0x58);
++
++static int __init walleye_read_radio(struct device_node *node,
++				    struct walleye_radio_header *header)
++{
++	int ret;
++
++	ret = of_property_read_u32(node, "htc_smem_pid", &header->pid);
++	if (ret)
++		return ret;
++	ret = of_property_read_u32(node, "htc_smem_app_run_mode", &header->app_run_mode);
++	if (ret)
++		return ret;
++	ret = of_property_read_u32(node, "htc_smem_factory_reset", &header->factory_reset);
++	if (ret)
++		return ret;
++	if (header->app_run_mode || header->factory_reset)
++		return -EPERM;
++	ret = of_property_read_u32(node, "htc_smem_radio_dbg_flag", &header->radio_dbg_flag);
++	if (ret)
++		return ret;
++	ret = of_property_read_u8_array(node, "htc_rom_ver", header->rom, sizeof(header->rom));
++	if (ret)
++		return ret;
++	return of_property_read_u8_array(node, "sku_id", header->sku, sizeof(header->sku));
++}
++
++static int __init walleye_publish_radio(void)
++{
++	struct walleye_radio_header header = {
++		.version = HTC_RADIO_VERSION,
++		.size = HTC_RADIO_SIZE,
++	};
++	struct walleye_radio_header existing;
++	struct device_node *node;
++	void __iomem *item;
++	size_t size;
++	int ret;
++
++	if (!of_machine_is_compatible("google,walleye"))
++		return 0;
++
++	node = of_find_node_by_path("/chosen/radio");
++	if (!node) {
++		pr_err("missing /chosen/radio\n");
++		return -ENOENT;
++	}
++	ret = walleye_read_radio(node, &header);
++	of_node_put(node);
++	if (ret) {
++		pr_err("invalid bootloader radio parameters (%d)\n", ret);
++		return ret;
++	}
++
++	ret = qcom_smem_alloc(QCOM_SMEM_HOST_ANY, HTC_RADIO_ITEM, HTC_RADIO_SIZE);
++	if (ret && ret != -EEXIST) {
++		pr_err("cannot allocate radio SMEM (%d)\n", ret);
++		return ret;
++	}
++	item = (__force void __iomem *)qcom_smem_get(QCOM_SMEM_HOST_ANY, HTC_RADIO_ITEM, &size);
++	if (IS_ERR(item) || size != HTC_RADIO_SIZE) {
++		pr_err("cannot obtain the 2048-byte radio SMEM item\n");
++		return IS_ERR(item) ? PTR_ERR(item) : -EINVAL;
++	}
++
++	if (ret == -EEXIST) {
++		memcpy_fromio(&existing, item, sizeof(existing));
++		if (!memcmp(&existing, &header, sizeof(existing))) {
++			pr_info("bootloader radio header already present\n");
++			return 0;
++		}
++		if (memchr_inv(&existing, 0, sizeof(existing))) {
++			pr_err("radio SMEM contains a different header\n");
++			return -EBUSY;
++		}
++	} else {
++		memset_io(item, 0, size);
++	}
++
++	memcpy_toio(item, &header, sizeof(header));
++	wmb();
++	pr_info("published bootloader radio header\n");
++	return 0;
++}
++
++/* MPSS auto-boot is disabled. Userspace starts it after kernel init. */
++late_initcall_sync(walleye_publish_radio);

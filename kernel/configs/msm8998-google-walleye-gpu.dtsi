@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* First two stock A540 operating points; higher memory-ACC corners stay off. */
+#include "pm8005.dtsi"
+#include <dt-bindings/thermal/thermal.h>
+
+&pm8005_regulators {
+	vdd_s1-supply = <&vph_pwr>;
+	pm8005_s1: s1 {
+		regulator-name = "vdd-gfx-test";
+		/* This die's calibrated open-loop OPPs: 672/688 mV, ACC corner 1.
+		 * Fixed inputs: docs/artifacts/gpu-fused-probe-r50-source.json. */
+		regulator-min-microvolt = <672000>;
+		regulator-max-microvolt = <772000>;
+		regulator-enable-ramp-delay = <500>;
+		regulator-boot-on;
+	};
+};
+
+&gpucc {
+	vdd-gfx-supply = <&pm8005_s1>;
+};
+
+&adreno_gpu {
+	#cooling-cells = <2>;
+	status = "okay";
+	vdd-supply = <&pm8005_s1>;
+	zap-shader {
+		/* This is the original shared IPA/GPU reservation; IPA stays off. */
+		memory-region = <&ipa_fw_mem>;
+		firmware-name = "qcom/walleye/a540_zap.mdt";
+	};
+};
+
+&gpu_opp_table {
+	/delete-node/ opp-710000097;
+	/delete-node/ opp-670000048;
+	/delete-node/ opp-596000097;
+	/delete-node/ opp-515000097;
+	/delete-node/ opp-414000000;
+	opp-257000000 {
+		/* Match the PLL's representable rate so OPP ceil lookup does
+		 * not select the 342 MHz voltage for a rounded low request. */
+		opp-hz = /bits/ 64 <257000024>;
+		opp-microvolt = <672000>;
+	};
+	opp-342000000 {
+		opp-microvolt = <688000>;
+	};
+};
+
+/* Keep MSM8998's existing 90 C / 2 C hot alerts. A separate passive trip at
+ * the same threshold lets step_wise use the already registered GPU cooler. */
+&{/thermal-zones/gpu-bottom-thermal} {
+	trips {
+		gpu_bottom_passive: gpu-passive {
+			temperature = <90000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&gpu_bottom_passive>;
+			cooling-device = <&adreno_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/gpu-top-thermal} {
+	trips {
+		gpu_top_passive: gpu-passive {
+			temperature = <90000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&gpu_top_passive>;
+			cooling-device = <&adreno_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};

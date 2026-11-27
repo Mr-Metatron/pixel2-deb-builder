@@ -1,0 +1,150 @@
+# Pixel 2 walleye, Debian 13 ES-Next 6.18.64. Merge last, then run olddefconfig.
+# The source and prerequisite board fragments are listed in es-next-kernel-audit.md.
+# A separate module directory prevents mixing the old and new kernel ABIs.
+CONFIG_LOCALVERSION="-walleye-es-next"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_MODVERSIONS=y
+
+# The root filesystem, early storage path, memory bus and recovery must work before modules.
+CONFIG_ARCH_QCOM=y
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFS_QCOM=y
+CONFIG_PHY_QCOM_QMP_UFS=y
+CONFIG_INTERCONNECT_QCOM_MSM8998=y
+CONFIG_QCOM_ICC_BWMON=y
+CONFIG_QCOM_SMD_RPM=y
+CONFIG_PM_DEVFREQ=y
+CONFIG_ARM_SMMU_QCOM=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_EXT4_FS=y
+CONFIG_PM8916_WATCHDOG=y
+CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
+CONFIG_RTC_DRV_PM8XXX=y
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_IO_STRICT_DEVMEM=y
+
+# Keep the PMIC measurements used for temperature, charge inhibition and UPS protection.
+# CPU idle is per-core. The server masks whole-system sleep in userspace.
+CONFIG_IIO=y
+CONFIG_QCOM_TSENS=y
+CONFIG_QCOM_SPMI_ADC5=y
+CONFIG_QCOM_SPMI_RRADC=y
+CONFIG_BATTERY_QCOM_FG=y
+CONFIG_CHARGER_QCOM_SMB2=y
+CONFIG_GENERIC_ADC_THERMAL=y
+CONFIG_CPU_IDLE=y
+CONFIG_ARM_PSCI_CPUIDLE=y
+CONFIG_ARM_QCOM_CPUFREQ_HW=m
+CONFIG_QCOM_CPR3=m
+CONFIG_QCOM_SPM=m
+
+# USB device networking shares charger/role control with the external SMB2 TCPM driver.
+CONFIG_USB_DWC3_QCOM=y
+CONFIG_USB_DWC3_DUAL_ROLE=y
+CONFIG_USB_ROLE_SWITCH=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_RNDIS=y
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_TYPEC=m
+CONFIG_TYPEC_TCPM=m
+CONFIG_REGULATOR_QCOM_USB_VBUS=m
+# CONFIG_TYPEC_QCOM_PMIC is not set
+
+# DRM, panel, touch and keyboard. The Debian graphics service loads both clocks in order.
+CONFIG_DRM_MSM=y
+CONFIG_DRM_MSM_DPU=y
+CONFIG_DRM_MSM_DSI=y
+CONFIG_DRM_MSM_DSI_10NM_PHY=y
+CONFIG_DRM_PANEL_GOOGLE_WALLEYE=y
+CONFIG_REGULATOR_QCOM_MSM8998_GFX=y
+CONFIG_MSM_GPUCC_8998=m
+CONFIG_MSM_MMCC_8998=m
+CONFIG_RMI4_CORE=y
+CONFIG_RMI4_I2C=y
+CONFIG_RMI4_F12=y
+CONFIG_INPUT_UINPUT=y
+CONFIG_UHID=y
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+CONFIG_DMABUF_HEAPS_CMA=y
+
+# WCN3990 Wi-Fi uses the modem, QRTR and its calibration services even with cellular off.
+# IPA and RMNET stay loadable on demand. Keep Bluetooth LE and classic HID for keyboards.
+CONFIG_ATH10K_SNOC=y
+CONFIG_QCOM_Q6V5_MSS=y
+CONFIG_QCOM_RMTFS_MEM=y
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
+CONFIG_QCOM_QMI_HELPERS=y
+CONFIG_QCOM_IPA=m
+CONFIG_RMNET=m
+CONFIG_BT=m
+CONFIG_BT_HCIUART=m
+CONFIG_BT_HCIUART_QCA=y
+CONFIG_BT_LE=y
+CONFIG_BT_HIDP=m
+
+# Containers, policy routing and encrypted volumes. ARMv8 CE runs on the CPU.
+# The shipped DT has no Qualcomm QCE compatible node.
+CONFIG_NAMESPACES=y
+CONFIG_USER_NS=y
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_BPF=y
+CONFIG_MEMCG=y
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_JIT=y
+CONFIG_OVERLAY_FS=y
+CONFIG_VETH=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NFT_TPROXY=y
+CONFIG_WIREGUARD=y
+CONFIG_DM_CRYPT=y
+CONFIG_CRYPTO_XTS=y
+CONFIG_KERNEL_MODE_NEON=y
+CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
+CONFIG_CRYPTO_GHASH_ARM64_CE=y
+CONFIG_CRYPTO_LIB_SHA256_ARCH=y
+CONFIG_CRYPTO_LIB_SHA512_ARCH=y
+# CONFIG_CRYPTO_DEV_QCE is not set
+CONFIG_ZRAM_DEF_COMP_ZSTD=y
+
+# Preserve r67's stall diagnostics during hardware removal so it remains a separate trial.
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_HARDLOCKUP_DETECTOR_BUDDY=y
+CONFIG_DETECT_HUNG_TASK=y
+# CONFIG_DETECT_HUNG_TASK_BLOCKER is not set
+
+# Remove multimedia, infrared remotes, camera flash, camera buses and the Pixel Visual Core.
+# Pair with the server-only DT and the display-idle service change described in the audit.
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_RC_CORE is not set
+# CONFIG_LEDS_CLASS_FLASH is not set
+# CONFIG_I2C_QCOM_CCI is not set
+# CONFIG_EASEL_MIPI is not set
+# CONFIG_PCIE_QCOM_WALLEYE_EASEL_PM is not set
+# CONFIG_REGULATOR_BCM15602_EASEL is not set
+
+# Remove ALSA, codec transports and voice services. USB/Bluetooth data have separate drivers.
+# CONFIG_SOUND is not set
+# CONFIG_SLIMBUS is not set
+# CONFIG_SOUNDWIRE is not set
+# CONFIG_QCOM_APR is not set
+# CONFIG_QCOM_Q6V5_ADSP is not set
+# CONFIG_QCOM_Q6V5_PAS is not set
+
+# Remove phone-only clients. Preserve shared SCM, DMA-BUF, QRTR, IIO and PMIC hardware.
+# CONFIG_NFC is not set
+# CONFIG_FPC1020 is not set
+# CONFIG_QCOM_QSEE_LSNR is not set
+# CONFIG_QCOM_WALLEYE_OWNER_SESSION is not set
+# CONFIG_DMABUF_HEAPS_WALLEYE_ION is not set
+# CONFIG_ANDROID_BINDER_IPC is not set
+# CONFIG_INPUT_DRV2624_HAPTICS is not set
+# CONFIG_INPUT_PM8XXX_VIBRATOR is not set
+# CONFIG_INPUT_PWM_VIBRA is not set
+# CONFIG_IIO_QCOM_SMGR is not set

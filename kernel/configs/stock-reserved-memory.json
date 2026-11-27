@@ -1,0 +1,79 @@
+{
+  "regions": [
+    {
+      "node": "removed_regions@85800000",
+      "size": "0x3700000",
+      "start": "0x85800000"
+    },
+    {
+      "node": "pil_ipa_gpu_region@95200000",
+      "size": "0x100000",
+      "start": "0x95b00000"
+    },
+    {
+      "node": "pil_slpi_region@94300000",
+      "size": "0xf00000",
+      "start": "0x94c00000"
+    },
+    {
+      "node": "pil_mba_region@94100000",
+      "size": "0x200000",
+      "start": "0x94500000"
+    },
+    {
+      "node": "pil_video_region@93c00000",
+      "size": "0x500000",
+      "start": "0x94700000"
+    },
+    {
+      "node": "modem_region@8cc00000",
+      "size": "0x7800000",
+      "start": "0x8cc00000"
+    },
+    {
+      "node": "pil_adsp_region@0x8b200000",
+      "size": "0x1a00000",
+      "start": "0x8b200000"
+    },
+    {
+      "node": "spss_region@8ab00000",
+      "size": "0x700000",
+      "start": "0x8ab00000"
+    },
+    {
+      "node": "splash_region@9d600000",
+      "size": "0x2400000",
+      "start": "0x9d400000"
+    },
+    {
+      "node": "easel_mem@95c00000",
+      "size": "0x4000000",
+      "start": "0x95c00000"
+    },
+    {
+      "node": "htc_reserve_region@0",
+      "size": "0x500000",
+      "start": "0xa1300000"
+    },
+    {
+      "node": "ramoops_region",
+      "size": "0x200000",
+      "start": "0xa1100000"
+    },
+    {
+      "node": "alt_ramoops_region",
+      "size": "0x200000",
+      "start": "0xa3800000"
+    },
+    {
+      "node": "ramoops_meta_region@affff000",
+      "size": "0x1000",
+      "start": "0xaffff000"
+    },
+    {
+      "node": "htc_rtel_region@0",
+      "size": "0x2000000",
+      "start": "0xa1800000"
+    }
+  ]
+}

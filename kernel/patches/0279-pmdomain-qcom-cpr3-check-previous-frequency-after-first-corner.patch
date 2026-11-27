@@ -1,0 +1,21 @@
+From: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+Subject: [PATCH] pmdomain: qcom: cpr3: compare corner frequencies from level two
+
+Corner levels start at one. The entry for level one is cdata[0], so
+checking the previous frequency at that level reads before the allocated
+array and can reject a valid table with -EINVAL. Compare consecutive
+entries only once the first frequency has been recorded.
+
+Signed-off-by: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+---
+--- a/drivers/pmdomain/qcom/cpr3.c
++++ b/drivers/pmdomain/qcom/cpr3.c
+@@ -1410,7 +1410,7 @@
+ 		 * Make sure that the frequencies in the table are in ascending
+ 		 * order, as this is critical for the algorithm to work.
+ 		 */
+-		if (cdata[level - 2].freq > freq) {
++		if (level > 1 && cdata[level - 2].freq > freq) {
+ 			dev_err(drv->dev, "Frequency table not in ascending order.\n");
+ 			return -EINVAL;
+ 		}

@@ -1,0 +1,252 @@
+Subject: [PATCH] drm/panel: add a walleye-specific S6E3FA5 candidate
+
+Timings, supplies, reset sequence and DCS table match this walleye MP1
+stock live DT. Device validation is required before acceptance.
+
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-google-walleye.c
+@@ -0,0 +1,221 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Google Pixel 2 S6E3FA5 panel, using this device's stock DT timings and commands.
++ * DRM scaffolding follows panel-samsung-sofef00.c:
++ * Copyright (c) 2020 Casey Connolly <casey.connolly@linaro.org>
++ * See also Jami Kettunen's GPL-2.0-only OnePlus 5 S6E3FA5 driver (2020).
++ * The OnePlus power sequence and panel command tables are not used here.
++ */
++#include <linux/backlight.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++#include <video/mipi_display.h>
++#include <drm/drm_connector.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++
++struct walleye_panel {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct regulator *vddio;
++	struct regulator *vci;
++	struct gpio_desc *reset;
++	bool powered;
++};
++
++static inline struct walleye_panel *to_walleye(struct drm_panel *panel)
++{
++	return container_of(panel, struct walleye_panel, panel);
++}
++
++static int walleye_prepare(struct drm_panel *panel)
++{
++	struct walleye_panel *ctx = to_walleye(panel);
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	int ret;
++
++	ret = regulator_enable(ctx->vddio);
++	if (ret)
++		return ret;
++	msleep(10);
++	ret = regulator_enable(ctx->vci);
++	if (ret) {
++		regulator_disable(ctx->vddio);
++		return ret;
++	}
++	msleep(10);
++
++	/* reset-gpios is active low: stock physical levels are 1, 0, 1. */
++	gpiod_set_value_cansleep(ctx->reset, 0);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(ctx->reset, 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(ctx->reset, 0);
++	msleep(10);
++
++	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 120);
++	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
++	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, 0x54, 0x00, 0x36, 0x20, 0xf3);
++	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
++	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
++	if (dsi_ctx.accum_err) {
++		gpiod_set_value_cansleep(ctx->reset, 1);
++		regulator_disable(ctx->vci);
++		regulator_disable(ctx->vddio);
++		return dsi_ctx.accum_err;
++	}
++	ctx->powered = true;
++	return 0;
++}
++
++static int walleye_unprepare(struct drm_panel *panel)
++{
++	struct walleye_panel *ctx = to_walleye(panel);
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 10);
++	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 150);
++	ctx->powered = false;
++	gpiod_set_value_cansleep(ctx->reset, 1);
++	regulator_disable(ctx->vci);
++	msleep(10);
++	regulator_disable(ctx->vddio);
++	usleep_range(1000, 2000);
++	return dsi_ctx.accum_err;
++}
++
++static const struct drm_display_mode walleye_mode = {
++	.clock = (1080 + 18 + 10 + 82) * (1920 + 8 + 2 + 16) * 60 / 1000,
++	.hdisplay = 1080,
++	.hsync_start = 1080 + 18,
++	.hsync_end = 1080 + 18 + 10,
++	.htotal = 1080 + 18 + 10 + 82,
++	.vdisplay = 1920,
++	.vsync_start = 1920 + 8,
++	.vsync_end = 1920 + 8 + 2,
++	.vtotal = 1920 + 8 + 2 + 16,
++	.width_mm = 62,
++	.height_mm = 110,
++};
++
++static int walleye_get_modes(struct drm_panel *panel,
++			     struct drm_connector *connector)
++{
++	struct drm_display_mode *mode;
++
++	mode = drm_mode_duplicate(connector->dev, &walleye_mode);
++	if (!mode)
++		return -ENOMEM;
++	drm_mode_set_name(mode);
++	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++	connector->display_info.width_mm = mode->width_mm;
++	connector->display_info.height_mm = mode->height_mm;
++	drm_mode_probed_add(connector, mode);
++	return 1;
++}
++
++static const struct drm_panel_funcs walleye_funcs = {
++	.prepare = walleye_prepare,
++	.unprepare = walleye_unprepare,
++	.get_modes = walleye_get_modes,
++};
++
++static int walleye_brightness(struct backlight_device *bl)
++{
++	struct walleye_panel *ctx = bl_get_data(bl);
++	u8 level = backlight_get_brightness(bl);
++	unsigned long flags;
++	int ret;
++
++	if (!ctx->powered)
++		return 0;
++	flags = ctx->dsi->mode_flags;
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	/* Stock uses an eight-bit DCS 0x51 brightness value. */
++	ret = mipi_dsi_dcs_write(ctx->dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, &level, 1);
++	ctx->dsi->mode_flags = flags;
++	return ret < 0 ? ret : 0;
++}
++
++static const struct backlight_ops walleye_bl_ops = {
++	.update_status = walleye_brightness,
++};
++
++static int walleye_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct walleye_panel *ctx;
++	const struct backlight_properties props = {
++		.type = BACKLIGHT_RAW,
++		.brightness = 48,
++		.max_brightness = 255,
++	};
++	int ret;
++
++	ctx = devm_drm_panel_alloc(dev, struct walleye_panel, panel,
++				   &walleye_funcs, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
++	ctx->vddio = devm_regulator_get(dev, "vddio");
++	if (IS_ERR(ctx->vddio))
++		return dev_err_probe(dev, PTR_ERR(ctx->vddio), "missing vddio\n");
++	ctx->vci = devm_regulator_get(dev, "vci");
++	if (IS_ERR(ctx->vci))
++		return dev_err_probe(dev, PTR_ERR(ctx->vci), "missing vci\n");
++	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(ctx->reset))
++		return dev_err_probe(dev, PTR_ERR(ctx->reset), "missing reset GPIO\n");
++	ctx->dsi = dsi;
++	dsi->lanes = 4;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	/* Command mode; power the DSI host before issuing panel commands. */
++	dsi->mode_flags = MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	ctx->panel.prepare_prev_first = true;
++	ctx->panel.backlight = devm_backlight_device_register(dev, dev_name(dev),
++					dev, ctx, &walleye_bl_ops, &props);
++	if (IS_ERR(ctx->panel.backlight))
++		return PTR_ERR(ctx->panel.backlight);
++	mipi_dsi_set_drvdata(dsi, ctx);
++	drm_panel_add(&ctx->panel);
++	ret = mipi_dsi_attach(dsi);
++	if (ret)
++		drm_panel_remove(&ctx->panel);
++	return ret;
++}
++
++static void walleye_remove(struct mipi_dsi_device *dsi)
++{
++	struct walleye_panel *ctx = mipi_dsi_get_drvdata(dsi);
++
++	mipi_dsi_detach(dsi);
++	drm_panel_remove(&ctx->panel);
++}
++
++static const struct of_device_id walleye_match[] = {
++	{ .compatible = "google,walleye-s6e3fa5" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, walleye_match);
++
++static struct mipi_dsi_driver walleye_driver = {
++	.probe = walleye_probe,
++	.remove = walleye_remove,
++	.driver = {
++		.name = "panel-google-walleye",
++		.of_match_table = walleye_match,
++	},
++};
++module_mipi_dsi_driver(walleye_driver);
++MODULE_DESCRIPTION("Google Pixel 2 S6E3FA5 command-mode panel");
++MODULE_LICENSE("GPL");
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -893,6 +893,12 @@
+ 
+ 	  The panels are 2280x1080@60Hz and 2340x1080@60Hz respectively
+ 
++config DRM_PANEL_GOOGLE_WALLEYE
++	tristate "Google Pixel 2 S6E3FA5 command-mode panel"
++	depends on OF && DRM_MIPI_DSI && BACKLIGHT_CLASS_DEVICE
++	help
++	  Enable the 1080x1920 Samsung panel fitted to Google Pixel 2 walleye.
++
+ config DRM_PANEL_SEIKO_43WVF1G
+ 	tristate "Seiko 43WVF1G panel"
+ 	depends on OF
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -116,3 +116,5 @@
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++
++obj-$(CONFIG_DRM_PANEL_GOOGLE_WALLEYE) += panel-google-walleye.o

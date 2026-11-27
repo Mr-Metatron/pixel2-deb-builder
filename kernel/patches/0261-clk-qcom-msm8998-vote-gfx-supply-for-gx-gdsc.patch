@@ -1,0 +1,33 @@
+From: Pixel 2 Linux project
+Subject: [PATCH] clk: qcom: msm8998: vote the GX rail before powering its GDSC
+
+The GPU SMMU owns GPU_GX_GDSC and resumes before the GPU driver
+can enable its vdd regulator. Once PM8005 S1 is released, powering
+GX without this dependency times out with status stuck at off.
+Use the existing GDSC regulator mechanism for supply ordering.
+The supply remains optional for existing device trees.
+
+diff --git a/drivers/clk/qcom/gpucc-msm8998.c b/drivers/clk/qcom/gpucc-msm8998.c
+--- a/drivers/clk/qcom/gpucc-msm8998.c
++++ b/drivers/clk/qcom/gpucc-msm8998.c
+@@ -266,6 +266,7 @@
+ 		.name = "gpu_gx",
+ 	},
+ 	.parent = &gpu_cx_gdsc.pd,
++	.supply = "vdd-gfx",
+ 	.pwrsts = PWRSTS_OFF_ON | PWRSTS_RET,
+ 	.flags = CLAMP_IO | SW_RESET | AON_RESET | NO_RET_PERIPH,
+ };
+diff --git a/Documentation/devicetree/bindings/clock/qcom,msm8998-gpucc.yaml b/Documentation/devicetree/bindings/clock/qcom,msm8998-gpucc.yaml
+--- a/Documentation/devicetree/bindings/clock/qcom,msm8998-gpucc.yaml
++++ b/Documentation/devicetree/bindings/clock/qcom,msm8998-gpucc.yaml
+@@ -29,6 +29,9 @@
+       - const: xo
+       - const: gpll0
+ 
++  vdd-gfx-supply:
++    description: Regulator supply for the GPU GX power domain
++
+ required:
+   - compatible
+   - clocks

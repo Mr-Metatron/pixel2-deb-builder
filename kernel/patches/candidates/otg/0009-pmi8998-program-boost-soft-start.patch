@@ -1,0 +1,81 @@
+Subject: [PATCH] regulator: qcom-usb-vbus: program PMI8998 boost soft start
+
+Wahoo smb2_init_hw() programs DC_ENG_SSUPPLY_CFG2[2:0] to 3 before
+using OTG. The r38 charger defines this value but never writes it.
+Apply the vendor setting at source enable, before HALT1_8 and CMD_OTG.
+DCIN and OTG have separate SEC_ACCESS registers. Keep each unlock and
+protected write together and leave the current limit and VBUS check intact.
+
+--- a/drivers/regulator/qcom_usb_vbus-regulator.c
++++ b/drivers/regulator/qcom_usb_vbus-regulator.c
+@@ -26,24 +26,31 @@
+ #define OTG_HALT_1_IN_8			BIT(0)
+ #define SEC_ACCESS			0xd0
+ 
++/* DCIN is three peripherals above OTG on PMI8998. */
++#define PMI8998_DC_ENG_SSUPPLY_CFG2	0x3c1
++#define PMI8998_OTG_SS_MASK		GENMASK(2, 0)
++#define PMI8998_OTG_SS_SLOW		0x3
++
+ struct qcom_usb_vbus {
+ 	struct regmap *regmap;
+ 	u32 base;
+ };
+ 
+-static int pmi8998_set_halt(struct regulator_dev *rdev, bool halt)
++static int pmi8998_update_protected(struct regulator_dev *rdev, unsigned int offset,
++				    unsigned int mask, unsigned int bits)
+ {
+ 	struct qcom_usb_vbus *vbus = rdev_get_drvdata(rdev);
++	unsigned int reg = vbus->base + offset;
+ 	struct reg_sequence seq[2];
+ 	unsigned int value;
+ 	int ret;
+ 
+-	ret = regmap_read(vbus->regmap, vbus->base + OTG_ENG_CFG, &value);
+-	if (ret)
+-		return ret;
+-	value = (value & ~OTG_HALT_1_IN_8) | (halt ? OTG_HALT_1_IN_8 : 0);
+-	seq[0] = (struct reg_sequence) { vbus->base + SEC_ACCESS, 0xa5 };
+-	seq[1] = (struct reg_sequence) { vbus->base + OTG_ENG_CFG, value };
++	ret = regmap_read(vbus->regmap, reg, &value);
++	if (ret)
++		return ret;
++	value = (value & ~mask) | bits;
++	seq[0] = (struct reg_sequence) { (reg & ~0xffU) | SEC_ACCESS, 0xa5 };
++	seq[1] = (struct reg_sequence) { reg, value };
+ 	/* Keep the unlock and protected write under the same regmap lock. */
+ 	return regmap_multi_reg_write(vbus->regmap, seq, ARRAY_SIZE(seq));
+ }
+@@ -53,7 +60,12 @@
+ 	struct qcom_usb_vbus *vbus = rdev_get_drvdata(rdev);
+ 	int ret, cleanup;
+ 
+-	ret = pmi8998_set_halt(rdev, true);
++	ret = pmi8998_update_protected(rdev, PMI8998_DC_ENG_SSUPPLY_CFG2,
++				       PMI8998_OTG_SS_MASK, PMI8998_OTG_SS_SLOW);
++	if (ret)
++		return ret;
++	ret = pmi8998_update_protected(rdev, OTG_ENG_CFG, OTG_HALT_1_IN_8,
++				       OTG_HALT_1_IN_8);
+ 	if (ret)
+ 		return ret;
+ 	ret = regulator_enable_regmap(rdev);
+@@ -69,7 +81,7 @@
+ 		dev_err(&rdev->dev, "failed to roll back VBUS enable: %d\n", cleanup);
+ 		return ret;
+ 	}
+-	cleanup = pmi8998_set_halt(rdev, false);
++	cleanup = pmi8998_update_protected(rdev, OTG_ENG_CFG, OTG_HALT_1_IN_8, 0);
+ 	if (cleanup)
+ 		dev_err(&rdev->dev, "failed to restore OTG idle mode: %d\n", cleanup);
+ 	return ret;
+@@ -82,7 +94,7 @@
+ 	ret = regulator_disable_regmap(rdev);
+ 	if (ret)
+ 		return ret;
+-	return pmi8998_set_halt(rdev, false);
++	return pmi8998_update_protected(rdev, OTG_ENG_CFG, OTG_HALT_1_IN_8, 0);
+ }
+ 
+ static const unsigned int curr_table[] = {

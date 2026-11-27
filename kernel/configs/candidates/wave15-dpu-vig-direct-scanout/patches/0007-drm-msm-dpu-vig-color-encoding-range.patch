@@ -1,0 +1,153 @@
+Subject: [PATCH] drm/msm/dpu: expose YCbCr encoding and range on MSM8998
+
+Expose standard properties on planes offering NV12, including virtual
+planes. All MSM8998 YUV-capable SSPPs have CSC10. Program both halves
+of a split plane from the same DRM state. Keep the existing BT.601
+limited register values as the default. RGB continues to bypass CSC.
+
+KWin 6.6 checks for the properties but does not check individual
+encoding enums. Include its third matrix, BT.2020 non-constant
+luminance, so it cannot silently submit enum zero for that encoding.
+
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c
+@@ -575,19 +575,40 @@
+ 	{ 0x00, 0xff, 0x00, 0xff, 0x00, 0xff,},
+ };
+ 
+-const struct dpu_csc_cfg dpu_csc10_YUV2RGB_601L = {
+-	{
+-		/* S15.16 format */
+-		0x00012A00, 0x00000000, 0x00019880,
+-		0x00012A00, 0xFFFF9B80, 0xFFFF3000,
+-		0x00012A00, 0x00020480, 0x00000000,
++/* S4.9 coefficients expressed in the S15.16 units of dpu_csc_cfg. */
++#define CSC10_MATRIX(y, rcr, gcb, gcr, bcb) { \
++	(y) * 128, 0, (rcr) * 128, \
++	(y) * 128, (gcb) * 128, (gcr) * 128, \
++	(y) * 128, (bcb) * 128, 0 \
++}
++
++#define CSC10_LIMITED(matrix) { \
++	.csc_mv = matrix, \
++	.csc_pre_bv = { 0xffc0, 0xfe00, 0xfe00 }, \
++	.csc_pre_lv = { 64, 940, 64, 960, 64, 960 }, \
++	.csc_post_lv = { 0, 1023, 0, 1023, 0, 1023 }, \
++}
++
++#define CSC10_FULL(matrix) { \
++	.csc_mv = matrix, \
++	.csc_pre_bv = { 0, 0xfe00, 0xfe00 }, \
++	.csc_pre_lv = { 0, 1023, 0, 1023, 0, 1023 }, \
++	.csc_post_lv = { 0, 1023, 0, 1023, 0, 1023 }, \
++}
++
++const struct dpu_csc_cfg dpu_csc10_yuv2rgb[][DRM_COLOR_RANGE_MAX] = {
++	[DRM_COLOR_YCBCR_BT601] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = CSC10_LIMITED(CSC10_MATRIX(596, 817, -201, -416, 1033)),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = CSC10_FULL(CSC10_MATRIX(512, 718, -176, -366, 907)),
++	},
++	[DRM_COLOR_YCBCR_BT709] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = CSC10_LIMITED(CSC10_MATRIX(596, 918, -109, -273, 1082)),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = CSC10_FULL(CSC10_MATRIX(512, 806, -96, -240, 950)),
++	},
++	[DRM_COLOR_YCBCR_BT2020] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = CSC10_LIMITED(CSC10_MATRIX(596, 859, -96, -333, 1097)),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = CSC10_FULL(CSC10_MATRIX(512, 755, -84, -293, 963)),
+ 	},
+-	/* signed bias */
+-	{ 0xffc0, 0xfe00, 0xfe00,},
+-	{ 0x0, 0x0, 0x0,},
+-	/* unsigned clamp */
+-	{ 0x40, 0x3ac, 0x40, 0x3c0, 0x40, 0x3c0,},
+-	{ 0x00, 0x3ff, 0x00, 0x3ff, 0x00, 0x3ff,},
+ };
+ 
+ const struct dpu_csc_cfg dpu_csc10_rgb2yuv_601l = {
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/io.h>
+ #include <linux/slab.h>
++#include <drm/drm_color_mgmt.h>
+ #include "dpu_hw_mdss.h"
+ #include "dpu_hw_catalog.h"
+ 
+@@ -29,7 +30,7 @@
+ 	((uint32_t)((MS_TICKS_IN_SEC * XO_CLK_RATE)/(MDP_TICK_COUNT * fps)))
+ 
+ extern const struct dpu_csc_cfg dpu_csc_YUV2RGB_601L;
+-extern const struct dpu_csc_cfg dpu_csc10_YUV2RGB_601L;
++extern const struct dpu_csc_cfg dpu_csc10_yuv2rgb[][DRM_COLOR_RANGE_MAX];
+ extern const struct dpu_csc_cfg dpu_csc10_rgb2yuv_601l;
+ 
+ /*
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -512,22 +512,6 @@
+ 	}
+ }
+ 
+-static const struct dpu_csc_cfg *_dpu_plane_get_csc(struct dpu_sw_pipe *pipe,
+-						    const struct msm_format *fmt)
+-{
+-	const struct dpu_csc_cfg *csc_ptr;
+-
+-	if (!MSM_FORMAT_IS_YUV(fmt))
+-		return NULL;
+-
+-	if (BIT(DPU_SSPP_CSC_10BIT) & pipe->sspp->cap->features)
+-		csc_ptr = &dpu_csc10_YUV2RGB_601L;
+-	else
+-		csc_ptr = &dpu_csc_YUV2RGB_601L;
+-
+-	return csc_ptr;
+-}
+-
+ static void _dpu_plane_setup_scaler(struct dpu_sw_pipe *pipe,
+ 		const struct msm_format *fmt, bool color_fill,
+ 		struct dpu_sw_pipe_cfg *pipe_cfg)
+@@ -1290,17 +1274,20 @@
+ 
+ static void dpu_plane_flush_csc(struct dpu_plane *pdpu, struct dpu_sw_pipe *pipe)
+ {
+-	const struct msm_format *format =
+-		msm_framebuffer_format(pdpu->base.state->fb);
++	const struct drm_plane_state *state = pdpu->base.state;
+ 	const struct dpu_csc_cfg *csc_ptr;
+ 
+ 	if (!pipe->sspp || !pipe->sspp->ops.setup_csc)
+ 		return;
+ 
+-	csc_ptr = _dpu_plane_get_csc(pipe, format);
+-	if (!csc_ptr)
++	if (!MSM_FORMAT_IS_YUV(msm_framebuffer_format(state->fb)))
+ 		return;
+ 
++	if (test_bit(DPU_SSPP_CSC_10BIT, &pipe->sspp->cap->features))
++		csc_ptr = &dpu_csc10_yuv2rgb[state->color_encoding][state->color_range];
++	else
++		csc_ptr = &dpu_csc_YUV2RGB_601L;
++
+ 	DPU_DEBUG_PLANE(pdpu, "using 0x%X 0x%X 0x%X...\n",
+ 			csc_ptr->csc_mv[0],
+ 			csc_ptr->csc_mv[1],
+@@ -1741,6 +1728,17 @@
+ 
+ 	pdpu->catalog = kms->catalog;
+ 
++	if (kms->catalog == &dpu_msm8998_cfg &&
++	    dpu_find_format(DRM_FORMAT_NV12, format_list, num_formats)) {
++		ret = drm_plane_create_color_properties(plane,
++				BIT(DRM_COLOR_YCBCR_BT601) | BIT(DRM_COLOR_YCBCR_BT709) |
++				BIT(DRM_COLOR_YCBCR_BT2020),
++				BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) | BIT(DRM_COLOR_YCBCR_FULL_RANGE),
++				DRM_COLOR_YCBCR_BT601, DRM_COLOR_YCBCR_LIMITED_RANGE);
++		if (ret)
++			return ERR_PTR(ret);
++	}
++
+ 	ret = drm_plane_create_zpos_property(plane, 0, 0, DPU_ZPOS_MAX);
+ 	if (ret)
+ 		DPU_ERROR("failed to install zpos property, rc = %d\n", ret);

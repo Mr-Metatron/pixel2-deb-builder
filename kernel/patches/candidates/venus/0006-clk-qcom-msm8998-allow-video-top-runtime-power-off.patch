@@ -1,0 +1,24 @@
+Subject: [PATCH] clk: qcom: msm8998: allow video_top to power off before MMCC sync
+
+On walleye, video_top is on before Venus binds. It is still on with
+both video subdomains off and all three codec devices runtime suspended.
+After resume, the host sees the old PC_READY | INIT_DONE before it writes
+CTRL_INIT, and the firmware leaves the first session command unread.
+
+With OF genpd, a GDSC that is on at registration defaults to stay_on
+until its provider's sync_state. MMCC also supplies devices outside the
+codec. Venus owns the top video domain and its two subdomains, and boots
+its firmware on probe. It has no boot-time codec session to preserve.
+Allow genpd to collapse this domain as soon as its users are idle. The
+normal subdomain checks and GDSC power-off acknowledgement still apply.
+
+--- a/drivers/clk/qcom/mmcc-msm8998.c
++++ b/drivers/clk/qcom/mmcc-msm8998.c
+@@ -2538,6 +2538,7 @@ static struct gdsc video_top_gdsc = {
+ 	.cxc_count = 3,
+ 	.pd = {
+ 		.name = "video_top",
++		.flags = GENPD_FLAG_NO_STAY_ON,
+ 	},
+ 	.pwrsts = PWRSTS_OFF_ON,
+ };

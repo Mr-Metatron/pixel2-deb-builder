@@ -1,0 +1,78 @@
+Subject: [PATCH] net: qrtr: replay local services on the first direct advertisement
+
+The Walleye ADSP can initiate HELLO when its IPCRTR channel opens.
+On receiving the host's HELLO, firmware that already sent its own
+HELLO announces its services without sending another HELLO. If Linux
+missed the first HELLO, previously registered local services are never
+announced to that endpoint. Broadcasts skipped it while its ID was AUTO.
+
+Treat the first advertisement of a direct peer's own service as evidence
+that its name service is ready. Reuse the existing local NS replay after
+our HELLO succeeds. Keep the registration HELLO for silent endpoints,
+the normal incoming HELLO path, and the wire protocol unchanged.
+
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -122,7 +122,7 @@
+  * @qrtr_tx_flow: xarray of qrtr_tx_flow, keyed by node << 32 | port
+  * @qrtr_tx_lock: lock for qrtr_tx_flow inserts
+  * @hello_sent: hello packet send successful
+- * @hello_rcvd: remote has sent a hello packet
++ * @peer_ready: remote has sent HELLO or advertised its own service
+  * @rx_queue: receive queue
+  * @item: list item for broadcast list
+  * @say_hello: delayed work for sending hello packet
+@@ -137,7 +137,7 @@
+ 	struct mutex qrtr_tx_lock; /* for qrtr_tx_flow */
+ 
+ 	bool hello_sent;
+-	bool hello_rcvd;
++	bool peer_ready;
+ 
+ 	struct sk_buff_head rx_queue;
+ 	struct list_head item;
+@@ -544,6 +544,18 @@
+ 		/* Remote node endpoint can bridge other distant nodes */
+ 		qrtr_node_assign(node, le32_to_cpu(pkt->server.node));
+ 
++		/*
++		 * A peer which already sent HELLO may answer ours with its
++		 * services alone. If its HELLO was missed, the NS has never
++		 * announced the local servers to it. Replay once for the
++		 * direct peer, using the address learned above.
++		 */
++		if (cb->src_node != QRTR_EP_NID_AUTO &&
++		    cb->src_node == READ_ONCE(node->nid) &&
++		    cb->src_node == le32_to_cpu(pkt->server.node) &&
++		    !xchg(&node->peer_ready, true))
++			schedule_delayed_work(&node->say_hello, 0);
++
+ 		/* Create a QRTR device */
+ 		if (ep->add_device)
+ 			ret = ep->add_device(ep, le32_to_cpu(pkt->server.node),
+@@ -562,7 +574,7 @@
+ 
+ 	if (cb->type == QRTR_TYPE_HELLO) {
+ 		/* Pairs with smp_load_acquire() in qrtr_hello_work() */
+-		smp_store_release(&node->hello_rcvd, true);
++		smp_store_release(&node->peer_ready, true);
+ 	}
+ 
+ 	if (cb->type == QRTR_TYPE_RESUME_TX) {
+@@ -645,13 +657,13 @@
+ 			goto retry;
+ 
+ 		pkt->cmd = cpu_to_le32(QRTR_TYPE_HELLO);
+-		to.sq_node = node->nid;
++		to.sq_node = READ_ONCE(node->nid);
+ 		if (qrtr_node_enqueue(node, skb, QRTR_TYPE_HELLO, &from, &to))
+ 			goto out;
+ 	}
+ 
+-	/* Pairs with smp_store_release() in qrtr_endpoint_post() */
+-	if (!smp_load_acquire(&node->hello_rcvd))
++	/* Observe the peer address published by qrtr_endpoint_post(). */
++	if (!smp_load_acquire(&node->peer_ready))
+ 		goto out;
+ 
+ 	skb = qrtr_alloc_ctrl_packet(&pkt, GFP_KERNEL);

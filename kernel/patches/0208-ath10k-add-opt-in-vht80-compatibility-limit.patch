@@ -1,0 +1,42 @@
+Subject: [PATCH] wifi: ath10k: add an opt-in VHT80 compatibility limit
+
+Walleye WLAN.HL.2.2.4 authenticated successfully with VHT80 after repeated
+VHT160 authentication timeouts against the same AP. Keep the workaround
+explicit, retain normal channel availability, and leave the default unchanged.
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -9,6 +9,7 @@
+ #include "mac.h"
+ 
+ #include <linux/export.h>
++#include <linux/module.h>
+ #include <net/cfg80211.h>
+ #include <net/mac80211.h>
+ #include <linux/etherdevice.h>
+@@ -28,6 +29,10 @@
+ #include "wmi-ops.h"
+ #include "wow.h"
+ #include "leds.h"
++
++static bool force_vht80;
++module_param(force_vht80, bool, 0444);
++MODULE_PARM_DESC(force_vht80, "Limit VHT bandwidth to 80 MHz at device registration");
+ 
+ /*********/
+ /* Rates */
+@@ -4905,6 +4910,14 @@
+ 
+ 	vht_cap.vht_supported = 1;
+ 	vht_cap.cap = ar->vht_cap_info;
++
++	/* Some firmware/AP combinations fail authentication at 160 MHz.
++	 * Keep the workaround opt-in without reducing available frequencies.
++	 */
++	if (force_vht80)
++		vht_cap.cap &= ~(IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK |
++				 IEEE80211_VHT_CAP_SHORT_GI_160 |
++				 IEEE80211_VHT_CAP_EXT_NSS_BW_MASK);
+ 
+ 	if (ar->vht_cap_info & (IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE |
+ 				IEEE80211_VHT_CAP_MU_BEAMFORMEE_CAPABLE)) {

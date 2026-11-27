@@ -1,0 +1,72 @@
+Subject: [PATCH] usb: typec: smb2: allow detected charging ports at default Rp
+
+Use the TCPM default-Rp callback and the charger's completed BC1.2
+classification. Only CDP and DCP grant 1.5 A at 5 V. Revoke the old
+allowance immediately on a transition to Rp-default and accept zero
+current at 5 V so an unsupported SDP cannot retain an earlier budget.
+
+--- a/src/qcom_pmic_typec_smb2_main.c
++++ b/src/qcom_pmic_typec_smb2_main.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <linux/err.h>
++#include <linux/iopoll.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -133,15 +134,43 @@
+ 	return ret;
+ }
+ 
++static int smb2_typec_get_current_limit(struct tcpc_dev *tcpc)
++{
++	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
++	union power_supply_propval type;
++	int ret, status;
++
++	/* Rp may have decreased while the same partner is still attached. */
++	ret = qcom_pmic_typec_port_set_input_current(tcpm, 0);
++	if (ret) {
++		dev_err(tcpm->dev, "cannot revoke previous input allowance: %d\n", ret);
++		return 0;
++	}
++
++	/* As in fusb302, allow up to 800 ms for USB2 charger detection. */
++	ret = read_poll_timeout(power_supply_get_property, status,
++				status != -EAGAIN, 50000, 800000, false,
++				tcpm->charger, POWER_SUPPLY_PROP_USB_TYPE, &type);
++	if (ret || status)
++		return 0;
++
++	switch (type.intval) {
++	case POWER_SUPPLY_USB_TYPE_CDP:
++	case POWER_SUPPLY_USB_TYPE_DCP:
++		return 1500; /* BC1.2 charging port, in mA */
++	default:
++		/* SDP needs the gadget's actual configuration and suspend budget. */
++		return 0;
++	}
++}
++
+ static int smb2_typec_set_current_limit(struct tcpc_dev *tcpc, u32 max_ma,
+ 					u32 mv)
+ {
+ 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
+ 	int ret;
+ 
+-	/* TCPM clears the limit with (0, 0) during disconnect. */
+-	if (!max_ma && mv)
+-		return -EINVAL;
++	/* A zero allowance revokes input, including while VBUS is still at 5 V. */
+ 	if (max_ma && mv != VSAFE5V) {
+ 		dev_err(tcpm->dev, "refusing unsupported %umV contract\n", mv);
+ 		return -EOPNOTSUPP;
+@@ -191,6 +220,7 @@
+ 
+ 	tcpm->dev = dev;
+ 	tcpm->tcpc.init = smb2_typec_init;
++	tcpm->tcpc.get_current_limit = smb2_typec_get_current_limit;
+ 	tcpm->tcpc.set_current_limit = smb2_typec_set_current_limit;
+ 	tcpm->tcpc.fwnode = device_get_named_child_node(dev, "connector");
+ 	if (!tcpm->tcpc.fwnode)

@@ -1,0 +1,28 @@
+Subject: [PATCH] Input: rmi4-i2c: pulse reset after regulator startup
+
+Follow the walleye stock board driver's observed sequence: initialize reset
+deasserted, enable the touch supply, then assert a 1ms pulse and wait after
+releasing it. Compare against the first bring-up patch which only released
+reset after holding it throughout power-up. Runtime result is pending.
+Reference: LineageOS/android_kernel_google_wahoo at ddfd598aee105d29144920e44b30bf7464edd07d
+
+--- a/drivers/input/rmi4/rmi_i2c.c
++++ b/drivers/input/rmi4/rmi_i2c.c
+@@ -238,7 +238,7 @@
+ 	if (error < 0)
+ 		return error;
+ 
+-	reset = devm_gpiod_get_optional(&client->dev, "reset", GPIOD_OUT_HIGH);
++	reset = devm_gpiod_get_optional(&client->dev, "reset", GPIOD_OUT_LOW);
+ 	if (IS_ERR(reset))
+ 		return dev_err_probe(&client->dev, PTR_ERR(reset), "reset GPIO unavailable\n");
+ 
+@@ -259,6 +259,8 @@
+ 	msleep(rmi_i2c->startup_delay);
+ 	if (reset) {
+ 		of_property_read_u32(client->dev.of_node, "syna,reset-delay-ms", &reset_delay);
++		/* Match the board driver: pulse reset after power has settled. */
++		gpiod_set_value_cansleep(reset, 1);
+ 		usleep_range(1000, 2000);
+ 		gpiod_set_value_cansleep(reset, 0);
+ 		msleep(reset_delay);

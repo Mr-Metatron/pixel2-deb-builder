@@ -1,0 +1,102 @@
+Subject: [PATCH] rpmsg: glink: describe QRTR receive intents and report SMEM timeouts
+
+The Walleye audio board file uses the existing per-channel qcom,intents
+reader to advertise eight buffers instead of five on ADSP IPCRTR.
+Describe that child in the edge binding. Five buffers were used by HELLO
+and four service announcements before the peer requested another one.
+
+If an intent request still times out, read the local and peer cursors on
+both SMEM FIFOs in the existing error path. The samples are byte offsets,
+not a per-packet acknowledgement. Other transports retain their error
+message. This candidate needs a Walleye firmware run.
+
+--- a/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml
++++ b/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml
+@@ -34,6 +34,31 @@
+       - qcom,glink-channels
+     description:
+       Qualcomm GPR (Generic Packet Router)
++
++  qrtr:
++    type: object
++    description: Qualcomm IPC Router channel
++    additionalProperties: false
++    properties:
++      qcom,glink-channels:
++        $ref: /schemas/types.yaml#/definitions/string-array
++        description: Remote channel name
++        items:
++          - const: IPCRTR
++
++      qcom,intents:
++        $ref: /schemas/types.yaml#/definitions/uint32-matrix
++        description: Receive buffers to advertise when the channel opens
++        minItems: 1
++        maxItems: 32
++        items:
++          items:
++            - description: Size of each buffer in bytes
++              minimum: 1
++            - description: Number of buffers of this size
++              minimum: 1
++    required:
++      - qcom,glink-channels
+ 
+   interrupts:
+     maxItems: 1
+--- a/drivers/rpmsg/qcom_glink_native.c
++++ b/drivers/rpmsg/qcom_glink_native.c
+@@ -1457,7 +1457,11 @@
+ 				 glink->abort_tx,
+ 				 10 * HZ);
+ 	if (!ret) {
+-		dev_err(glink->dev, "intent request timed out\n");
++		if (glink->tx_pipe->log_intent_timeout)
++			glink->tx_pipe->log_intent_timeout(glink->tx_pipe, glink->rx_pipe,
++							   channel->name, size);
++		else
++			dev_err(glink->dev, "intent request timed out\n");
+ 		ret = -ETIMEDOUT;
+ 	} else if (glink->abort_tx) {
+ 		ret = -ECANCELED;
+--- a/drivers/rpmsg/qcom_glink_native.h
++++ b/drivers/rpmsg/qcom_glink_native.h
+@@ -25,6 +25,8 @@
+ 		      const void *hdr, size_t hlen,
+ 		      const void *data, size_t dlen);
+ 	void (*kick)(struct qcom_glink_pipe *glink_pipe);
++	void (*log_intent_timeout)(struct qcom_glink_pipe *tx, struct qcom_glink_pipe *rx,
++				   const char *channel, size_t size);
+ };
+ 
+ struct device;
+--- a/drivers/rpmsg/qcom_glink_smem.c
++++ b/drivers/rpmsg/qcom_glink_smem.c
+@@ -208,6 +208,19 @@
+ 	mbox_client_txdone(smem->mbox_chan, 0);
+ }
+ 
++static void glink_smem_log_intent_timeout(struct qcom_glink_pipe *tx, struct qcom_glink_pipe *rx,
++					  const char *channel, size_t size)
++{
++	struct glink_smem_pipe *tx_pipe = to_smem_pipe(tx);
++	struct glink_smem_pipe *rx_pipe = to_smem_pipe(rx);
++
++	dev_err(&tx_pipe->smem->dev,
++		"intent request timed out: %s len=%zu tx_tail=%u tx_head=%u rx_tail=%u rx_head=%u\n",
++		channel, size,
++		le32_to_cpu(READ_ONCE(*tx_pipe->tail)), le32_to_cpu(READ_ONCE(*tx_pipe->head)),
++		le32_to_cpu(READ_ONCE(*rx_pipe->tail)), le32_to_cpu(READ_ONCE(*rx_pipe->head)));
++}
++
+ static irqreturn_t qcom_glink_smem_intr(int irq, void *data)
+ {
+ 	struct qcom_glink_smem *smem = data;
+@@ -338,6 +351,7 @@
+ 	tx_pipe->native.avail = glink_smem_tx_avail;
+ 	tx_pipe->native.write = glink_smem_tx_write;
+ 	tx_pipe->native.kick = glink_smem_tx_kick;
++	tx_pipe->native.log_intent_timeout = glink_smem_log_intent_timeout;
+ 
+ 	*rx_pipe->tail = 0;
+ 	*tx_pipe->head = 0;

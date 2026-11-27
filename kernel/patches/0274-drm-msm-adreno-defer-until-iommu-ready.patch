@@ -1,0 +1,39 @@
+From: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+Subject: [PATCH] drm/msm/adreno: defer probe until a described IOMMU is ready
+
+The OF DMA setup path can continue without an IOMMU after the generic
+supplier timeout. adreno_probe then registers a component successfully,
+although msm_iommu_new later rejects the absent IOMMU group with ENODEV.
+When the SMMU registers afterwards, iommu_init_device skips the missing
+firmware configuration of a device which already has a driver.
+
+This happened on walleye with separately loaded GPU clocks: the GPU bound
+before its SMMU, and waiting for the supplier afterwards could not create
+the GPU group. Keep devices with an explicit iommus property unbound until
+the same group prerequisite used by msm_iommu_new is satisfied. DTs with
+no external IOMMU retain their existing path. Do not call DMA setup from
+inside the client probe or manually rebind an already bound GPU.
+
+This local candidate does not change clocks, voltages, component/remove
+selection, userspace ordering, or deferred_probe_timeout. It is not yet
+an upstream backport or a runtime-accepted removal of the current guard.
+Remove when the adopted driver enforces an equivalent required IOMMU
+prerequisite before successful client binding.
+
+Signed-off-by: Pixel 2 Linux project <31785662+Mr-Metatron@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -269,6 +269,12 @@
+ 
+ static int adreno_probe(struct platform_device *pdev)
+ {
++	/* An advertised IOMMU remains required after the generic probe timeout. */
++	if (of_property_present(pdev->dev.of_node, "iommus") &&
++	    !device_iommu_mapped(&pdev->dev))
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "Waiting for IOMMU\n");
++
+ 	if (of_device_is_compatible(pdev->dev.of_node, "amd,imageon") ||
+ 	    msm_gpu_no_components())
+ 		return msm_gpu_probe(pdev, &a3xx_ops);

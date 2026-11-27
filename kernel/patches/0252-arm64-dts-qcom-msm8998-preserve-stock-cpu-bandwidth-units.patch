@@ -1,0 +1,130 @@
+Subject: [PATCH] arm64: dts: qcom: msm8998: preserve stock CPU bandwidth units
+
+The device bw-tbl is consumed as MiB/s by stock devfreq_devbw.c
+(MBYTE = 1ULL << 20). ICC OPP values are decimal kB/s. Preserve each
+stock bandwidth with ceil(value * 1048576 / 1000), rather than value
+* 1000, which under-requests by about 4.63%.
+
+Source: LineageOS/android_kernel_google_wahoo at
+ddfd598aee105d29144920e44b30bf7464edd07d,
+drivers/devfreq/devfreq_devbw.c and this device's captured bw-tbl.
+GPU vectors-KBps already use kB/s and are deliberately unchanged.
+DDR-frequency comments identify vendor plan points, not measured rates.
+---
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998.dtsi b/arch/arm64/boot/dts/qcom/msm8998.dtsi
+--- a/arch/arm64/boot/dts/qcom/msm8998.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998.dtsi
+@@ -1485,65 +1485,65 @@
+ 			cpu_bwmon_opp_table: opp-table {
+ 				compatible = "operating-points-v2";
+ 
+-				opp-762000 {
++				opp-799015 {
+ 					/* DDR: 100 MHz */
+-					opp-avg-kBps = <762000>;
+-					opp-peak-kBps = <762000>;
+-				};
+-				opp-1144000 {
++					opp-avg-kBps = <799015>;
++					opp-peak-kBps = <799015>;
++				};
++				opp-1199571 {
+ 					/* DDR: 150 MHz */
+-					opp-avg-kBps = <1144000>;
+-					opp-peak-kBps = <1144000>;
+-				};
+-				opp-1525000 {
++					opp-avg-kBps = <1199571>;
++					opp-peak-kBps = <1199571>;
++				};
++				opp-1599079 {
+ 					/* DDR: 200 MHz */
+-					opp-avg-kBps = <1525000>;
+-					opp-peak-kBps = <1525000>;
+-				};
+-				opp-2288000 {
++					opp-avg-kBps = <1599079>;
++					opp-peak-kBps = <1599079>;
++				};
++				opp-2399142 {
+ 					/* DDR: 300 MHz */
+-					opp-avg-kBps = <2288000>;
+-					opp-peak-kBps = <2288000>;
+-				};
+-				opp-3143000 {
++					opp-avg-kBps = <2399142>;
++					opp-peak-kBps = <2399142>;
++				};
++				opp-3295675 {
+ 					/* DDR: 412 MHz */
+-					opp-avg-kBps = <3143000>;
+-					opp-peak-kBps = <3143000>;
+-				};
+-				opp-4173000 {
++					opp-avg-kBps = <3295675>;
++					opp-peak-kBps = <3295675>;
++				};
++				opp-4375708 {
+ 					/* DDR: 547 MHz */
+-					opp-avg-kBps = <4173000>;
+-					opp-peak-kBps = <4173000>;
+-				};
+-				opp-5195000 {
++					opp-avg-kBps = <4375708>;
++					opp-peak-kBps = <4375708>;
++				};
++				opp-5447353 {
+ 					/* DDR: 681 MHz */
+-					opp-avg-kBps = <5195000>;
+-					opp-peak-kBps = <5195000>;
+-				};
+-				opp-5859000 {
++					opp-avg-kBps = <5447353>;
++					opp-peak-kBps = <5447353>;
++				};
++				opp-6143607 {
+ 					/* DDR: 768 MHz */
+-					opp-avg-kBps = <5859000>;
+-					opp-peak-kBps = <5859000>;
+-				};
+-				opp-7759000 {
++					opp-avg-kBps = <6143607>;
++					opp-peak-kBps = <6143607>;
++				};
++				opp-8135902 {
+ 					/* DDR: 1017 MHz */
+-					opp-avg-kBps = <7759000>;
+-					opp-peak-kBps = <7759000>;
+-				};
+-				opp-9887000 {
++					opp-avg-kBps = <8135902>;
++					opp-peak-kBps = <8135902>;
++				};
++				opp-10367271 {
+ 					/* DDR: 1296 MHz */
+-					opp-avg-kBps = <9887000>;
+-					opp-peak-kBps = <9887000>;
+-				};
+-				opp-11863000 {
++					opp-avg-kBps = <10367271>;
++					opp-peak-kBps = <10367271>;
++				};
++				opp-12439258 {
+ 					/* DDR: 1555 MHz */
+-					opp-avg-kBps = <11863000>;
+-					opp-peak-kBps = <11863000>;
+-				};
+-				opp-13763000 {
++					opp-avg-kBps = <12439258>;
++					opp-peak-kBps = <12439258>;
++				};
++				opp-14431552 {
+ 					/* DDR: 1804 MHz */
+-					opp-avg-kBps = <13763000>;
+-					opp-peak-kBps = <13763000>;
++					opp-avg-kBps = <14431552>;
++					opp-peak-kBps = <14431552>;
+ 				};
+ 			};
+ 		};

@@ -1,0 +1,119 @@
+Subject: [PATCH] usb: typec: restore the Walleye protected PBS and role settings
+
+Stock writes 0xa5 to 0x16d0 then 0xa5 to 0x16e9 for the Type-C role
+command, including forced sink with EXIT_SNK_BASED_ON_CC. Its Type-C
+initialization changes only 0x1359[5:4], preserving the VCONN limit.
+
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -99,6 +99,7 @@
+ /* Absolute PMIC addresses used by the documented SMB2 workarounds. */
+ #define SMB2_MISC_CFG_REG			0x1652
+ #define SMB2_TCC_DEBOUNCE_20MS_BIT		BIT(5)
++#define SMB2_MISC_SEC_ACCESS_REG		0x16d0
+ #define SMB2_TM_IO_DTEST4_SEL_REG		0x16e9
+ #define SMB2_PBS_ENABLED_VALUE			0xa5
+ 
+@@ -161,6 +162,7 @@
+ 	bool debouncing_cc;
+ 	bool cc_debounce_notify;
+ 	bool pbs_wa;
++	bool walleye;
+ 	bool cc2_detach_wa;
+ 	bool cc2_detach_active;
+ };
+@@ -266,13 +268,37 @@
+ 
+ static int smb2_set_pbs_locked(struct pmic_typec_port *port, bool forced_sink)
+ {
++	static const struct reg_sequence walleye_pbs[] = {
++		{ SMB2_MISC_SEC_ACCESS_REG, 0xa5 },
++		{ SMB2_TM_IO_DTEST4_SEL_REG, SMB2_PBS_ENABLED_VALUE },
++	};
++
+ 	if (!port->pbs_wa)
+ 		return 0;
+ 
++	/* Walleye keeps PBS active even for its exit-on-CC sink command. */
++	if (port->walleye)
++		return regmap_multi_reg_write(port->regmap, walleye_pbs,
++					      ARRAY_SIZE(walleye_pbs));
++
+ 	return regmap_write(port->regmap, SMB2_TM_IO_DTEST4_SEL_REG,
+ 			    forced_sink ? 0 : SMB2_PBS_ENABLED_VALUE);
+ }
+ 
++static int smb2_set_role_locked(struct pmic_typec_port *port, unsigned int role)
++{
++	unsigned int mask = SMB2_TYPEC_POWER_ROLE_CMD_MASK;
++
++	if (port->walleye) {
++		mask |= SMB2_EXIT_SNK_BASED_ON_CC_BIT;
++		if (role == SMB2_UFP_EN_CMD_BIT)
++			role |= SMB2_EXIT_SNK_BASED_ON_CC_BIT;
++	}
++
++	return regmap_update_bits(port->regmap, port->base + SMB2_TYPE_C_SW_CTRL_REG,
++				  mask, role);
++}
++
+ static int smb2_cc2_save_update_locked(struct pmic_typec_port *port,
+ 				       unsigned int reg, unsigned int mask,
+ 				       unsigned int value)
+@@ -1081,9 +1107,7 @@
+ 	if (ret)
+ 		goto unlock;
+ 
+-	ret = regmap_update_bits(port->regmap,
+-				 port->base + SMB2_TYPE_C_SW_CTRL_REG,
+-				 SMB2_TYPEC_POWER_ROLE_CMD_MASK, role);
++	ret = smb2_set_role_locked(port, role);
+ 	if (ret)
+ 		goto unlock;
+ 
+@@ -1213,9 +1237,7 @@
+ 	if (ret)
+ 		goto unlock;
+ 
+-	ret = regmap_update_bits(port->regmap,
+-				 port->base + SMB2_TYPE_C_SW_CTRL_REG,
+-				 SMB2_TYPEC_POWER_ROLE_CMD_MASK, role);
++	ret = smb2_set_role_locked(port, role);
+ 	if (ret)
+ 		goto unlock;
+ 
+@@ -1232,6 +1254,7 @@
+ 				 struct tcpm_port *tcpm_port)
+ {
+ 	struct pmic_typec_port *port = tcpm->pmic_typec_port;
++	unsigned int cfg2 = SMB2_VCONN_SOFTSTART_CFG_MASK;
+ 	unsigned int status4;
+ 	bool enable_irq_line = false;
+ 	bool vbus_error_recovery = false;
+@@ -1273,12 +1296,11 @@
+ 	if (ret)
+ 		goto unlock;
+ 
+-	ret = regmap_update_bits(port->regmap,
+-				 port->base + SMB2_TYPE_C_CFG_2_REG,
+-				 SMB2_DFP_CC_1P4V_OR_1P6V_BIT |
+-				 SMB2_VCONN_SOFTSTART_CFG_MASK,
+-				 SMB2_DFP_CC_1P4V_OR_1P6V_BIT |
+-				 SMB2_VCONN_SOFTSTART_CFG_MASK);
++	/* Walleye's 0x1359[6] selects the VCONN current limit. */
++	if (!port->walleye)
++		cfg2 |= SMB2_DFP_CC_1P4V_OR_1P6V_BIT;
++	ret = regmap_set_bits(port->regmap, port->base + SMB2_TYPE_C_CFG_2_REG,
++			      cfg2);
+ 	if (ret)
+ 		goto unlock;
+ 
+@@ -1443,6 +1465,8 @@
+ 	port->base = base;
+ 	port->cc = TYPEC_CC_OPEN;
+ 	port->pbs_wa = tcpm->pbs_wa;
++	port->walleye = of_machine_is_compatible("google,walleye") &&
++			of_device_is_compatible(dev->of_node, "qcom,pmi8998-typec");
+ 	port->cc2_detach_wa = tcpm->cc2_detach_wa;
+ 	mutex_init(&port->lock);
+ 	INIT_DELAYED_WORK(&port->cc_debounce_work, smb2_cc_debounce_work);

@@ -1,0 +1,35 @@
+Subject: [PATCH] power: supply: qcom_smbx: notify on USB input policy writes
+
+Suspending USB input can leave the data connection configured without
+generating a charger change event. Notify consumers after the ONLINE
+setter successfully applies the input policy. The original Walleye SMB2
+driver also notifies the power supply core after an INPUT_SUSPEND write.
+
+Use power_supply_changed() for both input policy paths after the write
+and outside the input lock. Readers still get the PMIC power path status
+rather than the requested state.
+
+Reference: https://android.googlesource.com/kernel/msm/+/2e5334f3aeb624f5958e01de9010e013ebf6484d/drivers/power/supply/qcom/smb-lib.c
+
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -884,11 +884,15 @@
+ 			chip->input_disabled = !val->intval;
+ 			ret = smb_apply_input_policy_locked(chip);
+ 			mutex_unlock(&chip->input_lock);
+-			return ret;
++		} else {
++			ret = regmap_update_bits(chip->regmap,
++						 chip->base + CMD_USBIN_SUSPEND,
++						 USBIN_SUSPEND_BIT,
++						 val->intval ? 0 : USBIN_SUSPEND_BIT);
+ 		}
+-		return regmap_update_bits(chip->regmap,
+-			chip->base + CMD_USBIN_SUSPEND, USBIN_SUSPEND_BIT,
+-			val->intval ? 0 : USBIN_SUSPEND_BIT);
++		if (!ret)
++			power_supply_changed(psy);
++		return ret;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		if (chip->typec_managed) {
+ 			if (val->intval < 0 || val->intval > 4800000)

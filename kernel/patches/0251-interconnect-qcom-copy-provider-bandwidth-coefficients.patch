@@ -1,0 +1,24 @@
+Subject: [PATCH] interconnect: qcom: copy descriptor bandwidth coefficients
+
+qnoc_probe allocates a zeroed provider and later copies its AB/IB
+coefficients to nodes lacking overrides, but never initializes those
+provider fields from the descriptor. Copy both fields so the MSM8998
+BIMC descriptor's stock 153% clock coefficient takes effect.
+
+This affects derived bus clock rates only; raw RPM bandwidth votes remain
+in bytes per second. No upstream equivalent was found in the bounded
+review; this is a local candidate fix, not an upstream merge claim.
+---
+
+diff --git a/drivers/interconnect/qcom/icc-rpm.c b/drivers/interconnect/qcom/icc-rpm.c
+--- a/drivers/interconnect/qcom/icc-rpm.c
++++ b/drivers/interconnect/qcom/icc-rpm.c
+@@ -512,6 +512,8 @@
+ 	qp->keep_alive = desc->keep_alive;
+ 	qp->type = desc->type;
+ 	qp->qos_offset = desc->qos_offset;
++	qp->ab_coeff = desc->ab_coeff;
++	qp->ib_coeff = desc->ib_coeff;
+ 
+ 	if (desc->regmap_cfg) {
+ 		struct resource *res;

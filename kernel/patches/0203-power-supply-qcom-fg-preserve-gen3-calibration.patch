@@ -1,0 +1,55 @@
+From: Pixel 2 Linux bring-up <pixel2@localhost>
+Subject: [PATCH] power: supply: qcom_fg: preserve Gen3 calibration and SOC endpoints
+
+The PMI8998 measurements read direct registers, so avoid resetting the
+SRAM interface or replacing factory JEITA thresholds during probe. The
+walleye battery profile and thresholds are configured by its firmware.
+Handle raw SOC 0 and 255 explicitly, matching the vendor conversion;
+the interpolating formula otherwise reports a full cell as 99 percent.
+
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -342,7 +342,12 @@
+ 	if (cap[0] != cap[1]) {
+ 		cap[0] = cap[0] < cap[1] ? cap[0] : cap[1];
+ 	}
+-	*val = DIV_ROUND_CLOSEST((cap[0] - 1) * 98, 0xff - 2) + 1;
++	if (!cap[0])
++		*val = 0;
++	else if (cap[0] == 0xff)
++		*val = 100;
++	else
++		*val = DIV_ROUND_CLOSEST((cap[0] - 1) * 98, 0xff - 2) + 1;
+ 	return 0;
+ }
+ 
+@@ -1003,6 +1008,10 @@
+ 		chip->revision[DIG_MAJOR], chip->revision[DIG_MINOR],
+ 		chip->revision[ANA_MAJOR], chip->revision[ANA_MINOR]);
+ 
++	/* Gen3 telemetry uses direct registers. Preserve the calibrated SRAM. */
++	if (chip->ops == &ops_fg_gen3)
++		goto register_supply;
++
+ 	/*
+ 	 * Change the FG_MEM_INT interrupt to track IACS_READY
+ 	 * condition instead of end-of-transaction. This makes sure
+@@ -1039,6 +1048,7 @@
+ 		return rc;
+ 	}
+ 
++register_supply:
+ 	supply_config.drv_data = chip;
+ 	supply_config.fwnode = dev_fwnode(&pdev->dev);
+ 
+@@ -1101,6 +1111,10 @@
+ 
+ 		break;
+ 	}
++
++	/* Keep the boot firmware's board-specific Gen3 JEITA thresholds. */
++	if (chip->ops == &ops_fg_gen3)
++		return 0;
+ 
+ 	// Set default temperature thresholds
+ 	rc = chip->ops->set_temp_threshold(chip,

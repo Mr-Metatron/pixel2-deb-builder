@@ -1,0 +1,17 @@
+Subject: [PATCH] clk: qcom: msm8998: propagate ISENSE requests to its RCG
+
+Allow a GPU consumer to set the ISENSE branch rate, like RBBMTIMER does
+with its own parent. The ISENSE RCG selects its fixed input and divisor;
+it does not request a PLL retune.
+
+diff --git a/drivers/clk/qcom/gpucc-msm8998.c b/drivers/clk/qcom/gpucc-msm8998.c
+--- a/drivers/clk/qcom/gpucc-msm8998.c
++++ b/drivers/clk/qcom/gpucc-msm8998.c
+@@ -241,6 +241,7 @@
+ 			.parent_hws = (const struct clk_hw *[]){ &gfx3d_isense_clk_src.clkr.hw },
+ 			.num_parents = 1,
+ 			.ops = &clk_branch2_ops,
++			.flags = CLK_SET_RATE_PARENT,
+ 		},
+ 	},
+ };

@@ -1,0 +1,84 @@
+Subject: [PATCH] usb: typec: allow PMI8998 hardware DRP to start from Rd
+
+TCPM supplies TYPEC_CC_RD from SNK_UNATTACHED. The SMB2 Rp helper only
+accepts source advertisements, so passing Rd to it rejects hardware
+dual-role toggling. Select default Rp in this case, as standard TCPCI
+does, and keep the PMIC's Try.SNK behavior. Walleye advertises default
+USB current and uses its internal 500 mA boost regulator.
+
+USB accessories in the Walleye field trial repeatedly attempted Type-C
+attachment without a partner or USB enumeration. Report input isolation,
+boost enable, and VBUS rise failures at their point of failure. Retain
+the existing Type-C VBUS check, rollback and fault handling. Distinguish
+a transport error from a valid sample below the ready threshold.
+
+TCPM reference: Linux v6.18.62 drivers/usb/typec/tcpm/tcpm.c and tcpci.c.
+PMI8998 reference: Android wahoo smb-lib.c and qpnp-smb2.c.
+
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -691,18 +691,27 @@
+ {
+ 	unsigned int status4;
+ 	bool was_high = port->vbus_high;
++	int read_ret;
+ 	int ret;
+ 
+-	ret = regmap_read_poll_timeout(port->regmap,
+-			port->base + SMB2_TYPE_C_STATUS_4_REG, status4,
+-			!!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT) == high,
+-			SMB2_VBUS_POLL_US, SMB2_VBUS_SETTLE_TIMEOUT_US);
+-	if (!ret || ret == -ETIMEDOUT)
++	ret = read_poll_timeout(regmap_read, read_ret,
++				read_ret || !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT) == high,
++				SMB2_VBUS_POLL_US, SMB2_VBUS_SETTLE_TIMEOUT_US, false,
++				port->regmap, port->base + SMB2_TYPE_C_STATUS_4_REG,
++				&status4);
++	if (!read_ret)
+ 		port->vbus_high = !!(status4 & SMB2_TYPEC_VBUS_STATUS_BIT);
++	if (high && read_ret)
++		dev_warn_ratelimited(port->dev,
++				     "failed to read VBUS source status: %d\n", read_ret);
++	else if (high && ret)
++		dev_warn_ratelimited(port->dev,
++				     "VBUS source did not settle high (Type-C status 0x%02x)\n",
++				     status4);
+ 	if (changed)
+ 		*changed = was_high != port->vbus_high;
+ 
+-	return ret;
++	return read_ret ?: ret;
+ }
+ 
+ /*
+@@ -845,11 +854,18 @@
+ 		port->source_guard = true;
+ 		port->sink_current_ua = 0;
+ 		ret = smb2_apply_input_limit_locked(port);
+-		if (ret)
++		if (ret) {
++			dev_warn_ratelimited(port->dev,
++					     "failed to suspend input before sourcing VBUS: %d\n",
++					     ret);
+ 			goto release_input_guard;
++		}
+ 		ret = regulator_enable(port->vbus);
+-		if (ret)
++		if (ret) {
++			dev_warn_ratelimited(port->dev,
++					     "failed to enable VBUS regulator: %d\n", ret);
+ 			goto release_input_guard;
++		}
+ 		port->vbus_enabled = true;
+ 
+ 		ret = smb2_vbus_wait_locked(port, true, &changed);
+@@ -1172,6 +1188,9 @@
+ 		forced_sink = true;
+ 		break;
+ 	case TYPEC_PORT_DRP:
++		/* TCPM can enter hardware DRP following Unattached.SNK. */
++		if (cc == TYPEC_CC_RD)
++			cc = TYPEC_CC_RP_DEF;
+ 		ret = smb2_set_rp_locked(port, cc);
+ 		if (ret)
+ 			goto unlock;

@@ -1,0 +1,16 @@
+Subject: [PATCH] wifi: ath10k: reapply DT frequency limits after regulatory updates
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3566,6 +3566,11 @@
+ 	bool result;
+ 
+ 	ath_reg_notifier_apply(wiphy, request, &ar->ath_common.regulatory);
++
++	/* A strict driver regulatory hint replaces channel flags, including
++	 * DT hardware limits. Reapply those limits before updating firmware.
++	 */
++	wiphy_read_of_freq_limits(wiphy);
+ 
+ 	if (IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED) && ar->dfs_detector) {
+ 		ath10k_dbg(ar, ATH10K_DBG_REGULATORY, "dfs region 0x%x\n",

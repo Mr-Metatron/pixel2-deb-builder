@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Minimal Pixel 2 MP1 bring-up. Based on the MSM8998 mainline descriptions,
+ * Casey Connolly's wahoo work, and this device's Android 11 live DT.
+ * See docs/bringup-2026-10-25.md for provenance and excluded subsystems.
+ */
+/dts-v1/;
+
+#include "msm8998.dtsi"
+#include "pm8998.dtsi"
+#include "pmi8998.dtsi"
+
+/ {
+	model = "Google Pixel 2 (walleye) server bring-up";
+	compatible = "google,walleye", "google,wahoo", "qcom,msm8998";
+	qcom,msm-id = <292 0x20001>;
+
+	aliases { serial0 = &blsp2_uart1; };
+	/* Removing the hardware UART console restored repeat boots on walleye.
+	 * Keep USB as the diagnostic console. */
+	chosen {};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&key_pins>;
+		pinctrl-1 = <&key_pins>;
+
+		key-power {
+			gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_POWER>;
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+
+		key-volume-down {
+			gpios = <&tlmm 121 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+
+		key-volume-up {
+			gpios = <&tlmm 126 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+	};
+
+	reserved-memory {
+		/* Keep the running stock firmware's memory reservations. */
+		stock-reserved@85f00000 {
+			/* Stock removed_regions covers 0x85800000..0x88f00000.
+			 * Upstream hyp/xbl/smem/tz leave this 1 MiB gap. */
+			reg = <0 0x85f00000 0 0x100000>;
+			no-map;
+		};
+		/* Split the unused SLPI reservation around the firmware's fixed MSA.
+		 * SLPI stays disabled; all previously reserved bytes remain covered. */
+		stock-slpi-tail@95800000 {
+			reg = <0 0x95800000 0 0x300000>;
+			no-map;
+		};
+		splash@9d400000 {
+			reg = <0 0x9d400000 0 0x2400000>;
+			no-map;
+		};
+		easel@95c00000 {
+			reg = <0 0x95c00000 0 0x4000000>;
+			no-map;
+		};
+		htc-log@a1300000 {
+			reg = <0 0xa1300000 0 0x500000>;
+			no-map;
+		};
+		htc-rtel@a1800000 {
+			reg = <0 0xa1800000 0 0x2000000>;
+			no-map;
+		};
+		/* Installed walleye XBL encrypts this region across warm resets. */
+		ramoops@a1100000 {
+			compatible = "ramoops";
+			reg = <0 0xa1100000 0 0x200000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x100000>;
+			pmsg-size = <0x80000>;
+		};
+		/* Keep the fixed recovery reader's old region reserved. */
+		recovery-ramoops@b0000000 {
+			reg = <0 0xb0000000 0 0x200000>;
+			no-map;
+		};
+		alt-ramoops@a3800000 {
+			reg = <0 0xa3800000 0 0x200000>;
+			no-map;
+		};
+		ramoops-meta@affff000 {
+			reg = <0 0xaffff000 0 0x1000>;
+			no-map;
+		};
+	};
+
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-always-on;
+		regulator-boot-on;
+	};
+	walleye_battery: battery {
+		compatible = "simple-battery";
+		voltage-max-design-microvolt = <4400000>;
+		voltage-min-design-microvolt = <3400000>;
+		charge-full-design-microamp-hours = <2700000>;
+		constant-charge-voltage-max-microvolt = <4300000>;
+		constant-charge-current-max-microamp = <500000>;
+		operating-range-celsius = <0 45>;
+	};
+};
+
+&mpss_mem { reg = <0 0x8cc00000 0 0x7800000>; };
+&mba_mem { reg = <0 0x94500000 0 0x200000>; };
+&venus_mem { reg = <0 0x94700000 0 0x500000>; };
+&slpi_mem { reg = <0 0x94c00000 0 0xb00000>; };
+/* Stock shared IPA/GPU area; the graphics profile uses it for A540 ZAP. */
+&ipa_fw_mem { reg = <0 0x95b00000 0 0x100000>; };
+/delete-node/ &ipa_gsi_mem;
+/delete-node/ &gpu_mem;
+
+&blsp2_uart1 { status = "okay"; };
+
+&soc {
+	restart@10ac000 {
+		compatible = "qcom,pshold";
+		reg = <0x010ac000 0x4>;
+	};
+
+	/* APSS counter stalls in idle on this phone; use the PMIC watchdog. */
+	watchdog@17817000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0x17817000 0x1000>;
+		clocks = <&sleep_clk>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>;
+		timeout-sec = <30>;
+		status = "disabled";
+	};
+};
+
+/* gpio-keys reports KEY_POWER. Keep the PON driver's PS_HOLD reboot notifier. */
+&pm8998_pwrkey {
+	linux,code = <KEY_RESERVED>;
+};
+
+&pm8998_pon {
+	watchdog {
+		compatible = "qcom,pm8998-wdt";
+		interrupts = <0x0 0x8 6 IRQ_TYPE_EDGE_RISING>;
+		timeout-sec = <30>;
+		/* Stock maps hard-reset requests to warm reset; WDT_CTL was 1. */
+		qcom,warm-reset;
+	};
+};
+
+&pmi8998_lsid0 {
+	fuel-gauge@4000 {
+		compatible = "qcom,pmi8998-fg";
+		/* The driver reads charger status at CHG + 0x06, not BATT + 0x06. */
+		reg = <0x4000>, <0x1000>;
+		qcom,min-voltage-uv = <3400000>;
+		qcom,max-voltage-uv = <4400000>;
+		qcom,battery-capacity-ua = <2700000>;
+		qcom,fg-jeita-thresholds = <0 15 40 45>;
+	};
+};
+
+&rpm_requests {
+	pm8998-regulators {
+		compatible = "qcom,rpm-pm8998-regulators";
+		vdd_s3-supply = <&vph_pwr>;
+		vdd_s4-supply = <&vph_pwr>;
+		vdd_s5-supply = <&vph_pwr>;
+		vdd_l1_l27-supply = <&vreg_s3a>;
+		vdd_l2_l8_l17-supply = <&vreg_s3a>;
+		vdd_l7_l12_l14_l15-supply = <&vreg_s5a>;
+		vdd_l20_l24-supply = <&vreg_bob>;
+		vdd_l10_l23_l25-supply = <&vreg_bob>;
+		vdd_l16_l28-supply = <&vreg_bob>;
+		vdd_l26-supply = <&vreg_s3a>;
+		vdd_lvs1_lvs2-supply = <&vreg_s4a>;
+
+		vreg_s3a: s3 {
+			regulator-min-microvolt = <1352000>;
+			regulator-max-microvolt = <1352000>;
+		};
+		vreg_s4a: s4 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
+		};
+		vreg_s5a: s5 {
+			regulator-min-microvolt = <1904000>;
+			regulator-max-microvolt = <2040000>;
+		};
+		vreg_l1a: vreg_l1a_0p875: l1 {
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+		};
+		vreg_l2a: vreg_l2a_1p2: l2 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
+		vreg_l5a: l5 {
+			regulator-min-microvolt = <800000>;
+			regulator-max-microvolt = <800000>;
+		};
+		vreg_l7a: l7 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+		vreg_l12a: l12 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+		vreg_l17a: l17 {
+			regulator-min-microvolt = <1304000>;
+			regulator-max-microvolt = <1304000>;
+		};
+		vreg_l20a: l20 {
+			regulator-min-microvolt = <2960000>;
+			regulator-max-microvolt = <2960000>;
+			regulator-allow-set-load;
+		};
+		vreg_l24a: l24 {
+			regulator-min-microvolt = <3088000>;
+			regulator-max-microvolt = <3088000>;
+		};
+		vreg_l25a: l25 {
+			regulator-min-microvolt = <3104000>;
+			regulator-max-microvolt = <3312000>;
+		};
+		vreg_l26a: l26 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-allow-set-load;
+		};
+		/* Stock touch board keeps LDOA28 at a raw 3.3 V RPM vote. */
+		vreg_l28a: l28 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+		vreg_lvs2a_1p8: lvs2 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+	};
+	pmi8998-regulators {
+		compatible = "qcom,rpm-pmi8998-regulators";
+		vdd_bob-supply = <&vph_pwr>;
+		vreg_bob: bob {
+			regulator-min-microvolt = <3312000>;
+			regulator-max-microvolt = <3600000>;
+		};
+	};
+};
+
+&qusb2phy {
+	status = "okay";
+	vdd-supply = <&vreg_l1a>;
+	vdda-pll-supply = <&vreg_l12a>;
+	vdda-phy-dpdm-supply = <&vreg_l24a>;
+};
+
+&usb3 {
+	status = "okay";
+	assigned-clock-rates = <19200000>, <60000000>;
+	qcom,select-utmi-as-pipe-clk;
+};
+
+&usb3_dwc3 {
+	phys = <&qusb2phy>;
+	phy-names = "usb2-phy";
+	maximum-speed = "high-speed";
+	dr_mode = "peripheral";
+};
+
+&ufshc {
+	status = "okay";
+	vcc-supply = <&vreg_l20a>;
+	vccq-supply = <&vreg_l26a>;
+	vccq2-supply = <&vreg_s4a>;
+	vcc-max-microamp = <750000>;
+	vccq-max-microamp = <560000>;
+	vccq2-max-microamp = <750000>;
+};
+
+&ufsphy {
+	status = "okay";
+	vdda-phy-supply = <&vreg_l1a>;
+	vdda-pll-supply = <&vreg_l2a>;
+};
+
+&tlmm {
+	gpio-reserved-ranges = <0 4>, <81 4>;
+
+	key_pins: key-state {
+		pins = "gpio40", "gpio121", "gpio126";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+/* Unused DSP/display/GPU subsystems stay unbound. MSS is started explicitly
+ * after the firmware services; charging retains the validated server limits. */
+&remoteproc_adsp { status = "disabled"; };
+&remoteproc_mss {
+	/* q6v5_mss does not auto-boot: userspace starts it after firmware services. */
+	status = "okay";
+	firmware-name = "qcom/walleye/mba.mbn", "qcom/walleye/modem.mdt";
+};
+&remoteproc_slpi { status = "disabled"; };
+&wifi {
+	status = "okay";
+	/* Stable local address for this lab device; firmware supplies all zeros. */
+	local-mac-address = [02 e2 18 b0 3c f7];
+	/delete-property/ qcom,no-msa-ready-indicator;
+	ieee80211-freq-limit = <2400000 2500000>, <5150000 5835000>;
+	vdd-0.8-cx-mx-supply = <&vreg_l5a>;
+	vdd-1.8-xo-supply = <&vreg_l7a>;
+	vdd-1.3-rfa-supply = <&vreg_l17a>;
+	vdd-3.3-ch0-supply = <&vreg_l25a>;
+};
+&mdss { status = "disabled"; };
+&adreno_gpu { status = "disabled"; };
+&pmi8998_charger {
+	status = "okay";
+	monitored-battery = <&walleye_battery>;
+};

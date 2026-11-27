@@ -1,0 +1,33 @@
+From 3b13c8c9d15be45c8a7e57a993a10fce49235513 Mon Sep 17 00:00:00 2001
+From: Mr-Metatron <31785662+Mr-Metatron@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 02:56:47 +0800
+Subject: [PATCH] clk: qcom: gcc-msm8998: preserve the IM sleep clock at boot
+
+On the Google Pixel 2 (walleye), firmware hands off the IM sleep
+clock enabled. Linux has no consumer for it on this board. Gating
+the clock during unused-clock cleanup causes modem watchdog or WLAN
+SMMU faults shortly after boot.
+
+In two independent boots, leaving only this branch untouched during
+cleanup allowed the modem to stay up and WLAN to transfer data after
+a radio restart. Let firmware keep its initial setting. A platform
+using the SSC block bus driver can still manage the clock normally.
+
+Fixes: 5ef1e4abc75a ("clk: qcom: gcc-msm8998: add SSC-related clocks")
+Signed-off-by: Mr-Metatron <31785662+Mr-Metatron@users.noreply.github.com>
+---
+ drivers/clk/qcom/gcc-msm8998.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/clk/qcom/gcc-msm8998.c b/drivers/clk/qcom/gcc-msm8998.c
+index c9701f7f6e18102edd927327f765b2f1e78c4796..3e682d9d22fada9e1a5fca06d11a13c4ee6f1f7e 100644
+--- a/drivers/clk/qcom/gcc-msm8998.c
++++ b/drivers/clk/qcom/gcc-msm8998.c
+@@ -2878,6 +2878,7 @@ static struct clk_branch gcc_im_sleep_clk = {
+ 		.enable_mask = BIT(0),
+ 		.hw.init = &(const struct clk_init_data){
+ 			.name = "gcc_im_sleep_clk",
++			.flags = CLK_IGNORE_UNUSED,
+ 			.ops = &clk_branch2_ops,
+ 		},
+ 	},

@@ -1,0 +1,25 @@
+Subject: [PATCH 1/2] usb: gadget: rndis: ignore failed command completions
+
+The completion callback also runs when EP0 is canceled by a reset or
+disconnect. Do not parse a failed request buffer or change RNDIS state
+after the transport has canceled the command. Successful completions
+retain their existing behavior.
+
+Candidate only. This does not establish the cause of the walleye
+device-descriptor failure; no message-length hardening is included.
+
+Origin: Pixel 2 Linux local source review
+Upstream-Status: Pending [not submitted]
+
+--- a/drivers/usb/gadget/function/f_rndis.c
++++ b/drivers/usb/gadget/function/f_rndis.c
+@@ -442,6 +442,9 @@
+ 	struct f_rndis			*rndis = req->context;
+ 	int				status;
+ 
++	if (req->status)
++		return;
++
+ 	/* received RNDIS command from USB_CDC_SEND_ENCAPSULATED_COMMAND */
+ //	spin_lock(&dev->lock);
+ 	status = rndis_msg_parser(rndis->params, (u8 *) req->buf);

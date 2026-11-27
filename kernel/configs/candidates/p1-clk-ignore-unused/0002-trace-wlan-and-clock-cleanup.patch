@@ -1,0 +1,144 @@
+From 07a05a3a4e016ef8ae867499746fb0fba7a8cc6e Mon Sep 17 00:00:00 2001
+From: Mr-Metatron <31785662+Mr-Metatron@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 17:33:27 +0800
+Subject: [PATCH] walleye trial: record WLFW transitions and select boot clock
+ callbacks
+
+Report eligible boot clock callbacks and allow named callbacks to be skipped during that sweep. Record the original Fabia MODE read on GPLL1/2 to distinguish a vote withdrawal from a standby request. Mark firmware transitions without extra hardware reads.
+---
+ drivers/clk/clk.c                      | 25 +++++++++++++++++++++++++
+ drivers/clk/qcom/clk-alpha-pll.c       |  6 ++++++
+ drivers/net/wireless/ath/ath10k/qmi.c  |  5 +++++
+ drivers/net/wireless/ath/ath10k/snoc.c |  1 +
+ 4 files changed, 37 insertions(+)
+
+diff --git a/drivers/clk/clk.c b/drivers/clk/clk.c
+index 85d2f24..3a82c1a 100644
+--- a/drivers/clk/clk.c
++++ b/drivers/clk/clk.c
+@@ -1442,6 +1442,22 @@ static void clk_core_disable_unprepare(struct clk_core *core)
+ 	clk_core_unprepare_lock(core);
+ }
+ 
++static bool p1_walleye __initdata;
++
++static bool __init p1_keep_clock(struct clk_core *core, const char *op)
++{
++	bool keep;
++
++	if (!p1_walleye)
++		return false;
++
++	keep = of_property_match_string(of_chosen, "pixel2,p1-keep-clocks",
++					core->name) >= 0;
++	printk_deferred(KERN_INFO "P1 unused %s %s %s\n",
++			op, keep ? "keep" : "call", core->name);
++	return keep;
++}
++
+ static void __init clk_unprepare_unused_subtree(struct clk_core *core)
+ {
+ 	struct clk_core *child;
+@@ -1458,6 +1474,9 @@ static void __init clk_unprepare_unused_subtree(struct clk_core *core)
+ 		return;
+ 
+ 	if (clk_core_is_prepared(core)) {
++		if ((core->ops->unprepare_unused || core->ops->unprepare) &&
++		    p1_keep_clock(core, "unprepare"))
++			return;
+ 		trace_clk_unprepare(core);
+ 		if (core->ops->unprepare_unused)
+ 			core->ops->unprepare_unused(core->hw);
+@@ -1494,6 +1513,9 @@ static void __init clk_disable_unused_subtree(struct clk_core *core)
+ 	 * back to .disable
+ 	 */
+ 	if (clk_core_is_enabled(core)) {
++		if ((core->ops->disable_unused || core->ops->disable) &&
++		    p1_keep_clock(core, "disable"))
++			goto unlock_out;
+ 		trace_clk_disable(core);
+ 		if (core->ops->disable_unused)
+ 			core->ops->disable_unused(core->hw);
+@@ -1526,6 +1548,7 @@ static int __init clk_disable_unused(void)
+ 		return 0;
+ 	}
+ 
++	p1_walleye = of_machine_is_compatible("google,walleye");
+ 	pr_info("clk: Disabling unused clocks\n");
+ 
+ 	ret = clk_pm_runtime_get_all();
+@@ -1552,6 +1575,8 @@ static int __init clk_disable_unused(void)
+ 	clk_prepare_unlock();
+ 
+ 	clk_pm_runtime_put_all();
++	if (p1_walleye)
++		pr_info("P1 unused complete\n");
+ 
+ 	return 0;
+ }
+diff --git a/drivers/clk/qcom/clk-alpha-pll.c b/drivers/clk/qcom/clk-alpha-pll.c
+index a84e8be..080f8ff 100644
+--- a/drivers/clk/qcom/clk-alpha-pll.c
++++ b/drivers/clk/qcom/clk-alpha-pll.c
+@@ -1407,6 +1407,7 @@ static void alpha_pll_fabia_disable(struct clk_hw *hw)
+ {
+ 	int ret;
+ 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
++	const char *name = clk_hw_get_name(hw);
+ 	u32 val;
+ 	struct regmap *regmap = pll->clkr.regmap;
+ 
+@@ -1414,6 +1415,11 @@ static void alpha_pll_fabia_disable(struct clk_hw *hw)
+ 	if (ret)
+ 		return;
+ 
++	if (system_state < SYSTEM_RUNNING &&
++	    (!strcmp(name, "gpll1") || !strcmp(name, "gpll2")))
++		printk_deferred(KERN_INFO "P1 pll %s mode=%#x action=%s\n",
++				name, val, val & PLL_FSM_ENA ? "unvote" : "standby");
++
+ 	/* If in FSM mode, just unvote it */
+ 	if (val & PLL_FSM_ENA) {
+ 		clk_disable_regmap(hw);
+diff --git a/drivers/net/wireless/ath/ath10k/qmi.c b/drivers/net/wireless/ath/ath10k/qmi.c
+index d6203d1..8921c7b 100644
+--- a/drivers/net/wireless/ath/ath10k/qmi.c
++++ b/drivers/net/wireless/ath/ath10k/qmi.c
+@@ -406,6 +406,8 @@ ath10k_qmi_mode_send_sync_msg(struct ath10k *ar, enum wlfw_driver_mode_enum_v01
+ 		ath10k_err(ar, "failed to send wlan mode %d request: %d\n", mode, ret);
+ 		goto out;
+ 	}
++	if (mode == QMI_WLFW_OFF_V01)
++		ath10k_info(ar, "P1 OFF submitted txn=%u\n", txn.id);
+ 
+ 	ret = qmi_txn_wait(&txn, ATH10K_QMI_TIMEOUT * HZ);
+ 	if (ret < 0)
+@@ -417,6 +419,8 @@ ath10k_qmi_mode_send_sync_msg(struct ath10k *ar, enum wlfw_driver_mode_enum_v01
+ 		goto out;
+ 	}
+ 
++	if (mode == QMI_WLFW_OFF_V01)
++		ath10k_info(ar, "P1 OFF acknowledged txn=%u\n", txn.id);
+ 	ath10k_dbg(ar, ATH10K_DBG_QMI, "qmi wlan mode req completed: %d\n", mode);
+ 	return 0;
+ 
+@@ -978,6 +982,7 @@ static void ath10k_qmi_fw_ready_ind(struct qmi_handle *qmi_hdl,
+ {
+ 	struct ath10k_qmi *qmi = container_of(qmi_hdl, struct ath10k_qmi, qmi_hdl);
+ 
++	ath10k_info(qmi->ar, "P1 FW_READY callback\n");
+ 	ath10k_qmi_driver_event_post(qmi, ATH10K_QMI_EVENT_FW_READY_IND, NULL);
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath10k/snoc.c b/drivers/net/wireless/ath/ath10k/snoc.c
+index 5f70623..f8ebd56 100644
+--- a/drivers/net/wireless/ath/ath10k/snoc.c
++++ b/drivers/net/wireless/ath/ath10k/snoc.c
+@@ -928,6 +928,7 @@ static void ath10k_snoc_hif_stop(struct ath10k *ar)
+ 
+ 	ath10k_core_napi_sync_disable(ar);
+ 	ath10k_snoc_buffer_cleanup(ar);
++	ath10k_info(ar, "P1 HIF buffers cleaned\n");
+ 	ath10k_dbg(ar, ATH10K_DBG_BOOT, "boot hif stop\n");
+ }
+ 

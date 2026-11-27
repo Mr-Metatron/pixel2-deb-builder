@@ -1,0 +1,21 @@
+Subject: [PATCH] iommu/arm-smmu-qcom: use identity domain for MSM8998 MDSS
+
+The MSM8998 DT uses the specific qcom,msm8998-mdss compatible, without the
+old qcom,mdss fallback. Match it like the other MDSS implementations so
+firmware scanout remains valid until the DRM driver takes over its domain.
+
+On walleye, registering MMSS while MDSS probing is held creates a translated
+default domain and causes SID 0 translation faults at 0x9d400000, the exact
+reserved boot splash address. The resulting interrupt storm makes the host
+connection unresponsive. Do not change the default for unrelated masters.
+
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -378,6 +378,7 @@
+ 	{ .compatible = "qcom,adreno-gmu" },
+ 	{ .compatible = "qcom,mdp4" },
+ 	{ .compatible = "qcom,mdss" },
++	{ .compatible = "qcom,msm8998-mdss" },
+ 	{ .compatible = "qcom,qcm2290-mdss" },
+ 	{ .compatible = "qcom,sar2130p-mdss" },
+ 	{ .compatible = "qcom,sc7180-mdss" },

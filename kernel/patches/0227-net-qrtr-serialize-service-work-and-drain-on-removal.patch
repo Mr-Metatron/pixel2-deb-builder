@@ -1,0 +1,177 @@
+Subject: [PATCH] net: qrtr: serialize service work and drain it on removal
+
+The imported QRTR bus extension queues ADD/DEL work without ordering and
+without draining it before its parent is removed. A DEL can also pass NULL
+to device_unregister() and leaks the device_find_child() reference. Allocate
+receive-side work with GFP_ATOMIC, handle repeated announcements, and own
+an ordered workqueue whose submissions stop before endpoint removal.
+
+--- a/net/qrtr/smd.c
++++ b/net/qrtr/smd.c
+@@ -8,6 +8,8 @@
+ #include <linux/skbuff.h>
+ #include <linux/rpmsg.h>
+ #include <linux/soc/qcom/qrtr.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
+ 
+ #include "qrtr.h"
+ 
+@@ -15,6 +17,9 @@
+ 	struct qrtr_endpoint ep;
+ 	struct rpmsg_endpoint *channel;
+ 	struct device *dev;
++	struct workqueue_struct *device_wq;
++	spinlock_t device_lock;
++	bool stopping;
+ };
+ 
+ struct qrtr_new_server {
+@@ -121,11 +126,19 @@
+ 	struct qrtr_new_server *new_server = container_of(work, struct qrtr_new_server, work);
+ 	struct qrtr_smd_dev *qsdev = new_server->parent;
+ 	struct qrtr_device *qdev;
++	struct device *existing;
+ 	int ret;
++
++	existing = device_find_child(qsdev->dev, &new_server->port,
++				     qcom_smd_qrtr_match_device_by_port);
++	if (existing) {
++		put_device(existing);
++		goto free_work;
++	}
+ 
+ 	qdev = kzalloc(sizeof(*qdev), GFP_KERNEL);
+ 	if (!qdev)
+-		return;
++		goto free_work;
+ 
+ 	*qdev = (struct qrtr_device) {
+ 		.node = new_server->node,
+@@ -134,8 +147,6 @@
+ 		.instance = new_server->instance
+ 	};
+ 
+-	devm_kfree(qsdev->dev, new_server);
+-
+ 	dev_set_name(&qdev->dev, "%d-%d", qdev->node, qdev->port);
+ 
+ 	qdev->dev.bus = &qrtr_bus;
+@@ -147,6 +158,8 @@
+ 		dev_err(qsdev->dev, "Failed to register QRTR device: %pe\n", ERR_PTR(ret));
+ 		put_device(&qdev->dev);
+ 	}
++free_work:
++	kfree(new_server);
+ }
+ 
+ static void qcom_smd_qrtr_del_device_worker(struct work_struct *work)
+@@ -156,7 +169,24 @@
+ 	struct device *dev = device_find_child(qsdev->dev, &del_server->port,
+ 					       qcom_smd_qrtr_match_device_by_port);
+ 
+-	device_unregister(dev);
++	if (dev) {
++		device_unregister(dev);
++		put_device(dev);
++	}
++	kfree(del_server);
++}
++
++static bool qcom_smd_qrtr_queue_work(struct qrtr_smd_dev *qsdev,
++				    struct work_struct *work)
++{
++	unsigned long flags;
++	bool queued = false;
++
++	spin_lock_irqsave(&qsdev->device_lock, flags);
++	if (!qsdev->stopping)
++		queued = queue_work(qsdev->device_wq, work);
++	spin_unlock_irqrestore(&qsdev->device_lock, flags);
++	return queued;
+ }
+ 
+ static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int node,
+@@ -165,7 +195,8 @@
+ 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
+ 	struct qrtr_new_server *new_server;
+ 
+-	new_server = devm_kzalloc(qsdev->dev, sizeof(*new_server), GFP_KERNEL);
++	/* The rpmsg receive callback can run in atomic context. */
++	new_server = kzalloc(sizeof(*new_server), GFP_ATOMIC);
+ 	if (!new_server)
+ 		return -ENOMEM;
+ 
+@@ -178,7 +209,10 @@
+ 	};
+ 
+ 	INIT_WORK(&new_server->work, qcom_smd_qrtr_add_device_worker);
+-	schedule_work(&new_server->work);
++	if (!qcom_smd_qrtr_queue_work(qsdev, &new_server->work)) {
++		kfree(new_server);
++		return -ESHUTDOWN;
++	}
+ 
+ 	return 0;
+ }
+@@ -188,7 +222,7 @@
+ 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
+ 	struct qrtr_del_server *del_server;
+ 
+-	del_server = devm_kzalloc(qsdev->dev, sizeof(*del_server), GFP_KERNEL);
++	del_server = kzalloc(sizeof(*del_server), GFP_ATOMIC);
+ 	if (!del_server)
+ 		return -ENOMEM;
+ 
+@@ -196,7 +230,10 @@
+ 	del_server->port = port;
+ 
+ 	INIT_WORK(&del_server->work, qcom_smd_qrtr_del_device_worker);
+-	schedule_work(&del_server->work);
++	if (!qcom_smd_qrtr_queue_work(qsdev, &del_server->work)) {
++		kfree(del_server);
++		return -ESHUTDOWN;
++	}
+ 
+ 	return 0;
+ }
+@@ -262,10 +299,17 @@
+ 	qsdev->ep.xmit = qcom_smd_qrtr_send;
+ 	qsdev->ep.add_device = qcom_smd_qrtr_add_device;
+ 	qsdev->ep.del_device = qcom_smd_qrtr_del_device;
++	spin_lock_init(&qsdev->device_lock);
++	qsdev->device_wq = alloc_ordered_workqueue("qrtr-%s", WQ_MEM_RECLAIM,
++						dev_name(&rpdev->dev));
++	if (!qsdev->device_wq)
++		return -ENOMEM;
+ 
+ 	rc = qrtr_endpoint_register(&qsdev->ep, QRTR_EP_NID_AUTO);
+-	if (rc)
++	if (rc) {
++		destroy_workqueue(qsdev->device_wq);
+ 		return rc;
++	}
+ 
+ 	dev_set_drvdata(&rpdev->dev, qsdev);
+ 
+@@ -277,12 +321,15 @@
+ static void qcom_smd_qrtr_remove(struct rpmsg_device *rpdev)
+ {
+ 	struct qrtr_smd_dev *qsdev = dev_get_drvdata(&rpdev->dev);
+-
++	unsigned long flags;
++
++	dev_set_drvdata(&rpdev->dev, NULL);
++	spin_lock_irqsave(&qsdev->device_lock, flags);
++	qsdev->stopping = true;
++	spin_unlock_irqrestore(&qsdev->device_lock, flags);
++	qrtr_endpoint_unregister(&qsdev->ep);
++	destroy_workqueue(qsdev->device_wq);
+ 	device_for_each_child(qsdev->dev, NULL, qcom_smd_qrtr_device_unregister);
+-
+-	qrtr_endpoint_unregister(&qsdev->ep);
+-
+-	dev_set_drvdata(&rpdev->dev, NULL);
+ }
+ 
+ static const struct rpmsg_device_id qcom_smd_qrtr_smd_match[] = {

@@ -1,0 +1,26 @@
+Subject: [PATCH] Input: rmi4 - restore the I2C sensor on system suspend failure
+
+--- a/drivers/input/rmi4/rmi_i2c.c
++++ b/drivers/input/rmi4/rmi_i2c.c
+@@ -309,11 +309,16 @@
+ 	int ret;
+ 
+ 	ret = rmi_driver_suspend(rmi_i2c->xport.rmi_dev, true);
+-	if (ret)
+-		dev_warn(dev, "Failed to resume device: %d\n", ret);
+-
+-	regulator_bulk_disable(ARRAY_SIZE(rmi_i2c->supplies),
+-			       rmi_i2c->supplies);
++	if (!ret)
++		ret = regulator_bulk_disable(ARRAY_SIZE(rmi_i2c->supplies),
++					     rmi_i2c->supplies);
++	if (ret) {
++		/* The PM core will resume only devices that suspended successfully. */
++		int err = rmi_driver_resume(rmi_i2c->xport.rmi_dev, true);
++
++		if (err)
++			dev_err(dev, "Cannot restore touch after failed suspend: %d\n", err);
++	}
+ 
+ 	return ret;
+ }

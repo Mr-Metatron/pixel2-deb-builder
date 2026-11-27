@@ -1,0 +1,40 @@
+Subject: [PATCH] cpufreq: qcom-hw: expose qualified OSM frequency and voltage pairs
+
+Read-only calibration input for the Walleye benchmark kernel.
+
+--- a/drivers/cpufreq/qcom-cpufreq-hw.c
++++ b/drivers/cpufreq/qcom-cpufreq-hw.c
+@@ -1675,7 +1675,33 @@
+ 		enable_irq(data->throttle_irq);
+ }
+ 
++/* Report qualified rows from the same OSM lookup table used by target_index.
++ * Units are kHz and microvolts. The voltage is the programmed OPP target.
++ */
++static ssize_t show_osm_opp_table(struct cpufreq_policy *policy, char *buf)
++{
++	const struct qcom_cpufreq_soc_data *soc = qcom_cpufreq.soc_data;
++	struct qcom_cpufreq_data *data = policy->driver_data;
++	struct cpufreq_frequency_table *entry;
++	ssize_t len = 0;
++
++	cpufreq_for_each_valid_entry(entry, policy->freq_table) {
++		unsigned int index = entry - policy->freq_table;
++		u32 raw = readl_relaxed(data->base + soc->reg_volt_lut +
++					index * soc->lut_row_size);
++
++		len += sysfs_emit_at(buf, len, "%u %lu\n", entry->frequency,
++				     FIELD_GET(LUT_VOLT, raw) * 1000UL);
++	}
++
++	return len;
++}
++cpufreq_freq_attr_ro_perm(osm_opp_table, 0400);
++
++static struct freq_attr *osm_attrs[] = { &osm_opp_table, NULL };
++
+ static struct cpufreq_driver cpufreq_qcom_hw_driver = {
++	.attr		= osm_attrs,
+ 	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK |
+ 			  CPUFREQ_HAVE_GOVERNOR_PER_POLICY |
+ 			  CPUFREQ_IS_COOLING_DEV,

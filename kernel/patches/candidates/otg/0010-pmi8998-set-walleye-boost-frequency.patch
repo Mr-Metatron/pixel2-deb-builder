@@ -1,0 +1,33 @@
+Subject: [PATCH] regulator: qcom-usb-vbus: set the Walleye detach boost frequency before sourcing
+
+Wahoo typec_sink_removal() restores 800 kHz on PMI8998. Set that
+pre-enumeration operating point on Walleye before enabling internal OTG.
+Use the MISC page unlock and retain the 500 mA output limit.
+
+--- a/drivers/regulator/qcom_usb_vbus-regulator.c
++++ b/drivers/regulator/qcom_usb_vbus-regulator.c
+@@ -30,6 +30,9 @@
+ #define PMI8998_DC_ENG_SSUPPLY_CFG2	0x3c1
+ #define PMI8998_OTG_SS_MASK		GENMASK(2, 0)
+ #define PMI8998_OTG_SS_SLOW		0x3
++#define PMI8998_MISC_BOOST_FREQ		0x5a1
++#define PMI8998_BOOST_FREQ_MASK		GENMASK(2, 0)
++#define PMI8998_BOOST_FREQ_800KHZ	1
+ 
+ struct qcom_usb_vbus {
+ 	struct regmap *regmap;
+@@ -60,6 +63,14 @@
+ 	struct qcom_usb_vbus *vbus = rdev_get_drvdata(rdev);
+ 	int ret, cleanup;
+ 
++	/* Walleye restores 800 kHz on detach, before the next host load. */
++	if (of_machine_is_compatible("google,walleye")) {
++		ret = pmi8998_update_protected(rdev, PMI8998_MISC_BOOST_FREQ,
++					       PMI8998_BOOST_FREQ_MASK, PMI8998_BOOST_FREQ_800KHZ);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = pmi8998_update_protected(rdev, PMI8998_DC_ENG_SSUPPLY_CFG2,
+ 				       PMI8998_OTG_SS_MASK, PMI8998_OTG_SS_SLOW);
+ 	if (ret)

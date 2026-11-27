@@ -1,0 +1,201 @@
+Subject: [PATCH] power: supply: qcom_smbx: coordinate Type-C input budgets
+
+Enable only for qcom,typec-managed boards. Separate TCPM INPUT_CURRENT_LIMIT
+from user CURRENT_MAX and ONLINE policy, suspend input at zero allowance,
+and stop APSD from overwriting the managed budget. Charge inhibition and
+hardware temperature protection remain independent. Unmanaged boards keep
+the existing property and APSD behavior.
+
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -15,6 +15,7 @@
+ #include <linux/kernel.h>
+ #include <linux/minmax.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_wakeirq.h>
+ #include <linux/of.h>
+@@ -400,6 +401,11 @@
+ 	struct iio_channel *usb_in_v_chan;
+ 
+ 	struct power_supply *chg_psy;
++	struct mutex input_lock;
++	bool typec_managed;
++	bool input_disabled;
++	unsigned int typec_current_ua;
++	unsigned int user_current_ua;
+ };
+ 
+ static enum power_supply_property smb_properties[] = {
+@@ -413,6 +419,8 @@
+ 	POWER_SUPPLY_PROP_HEALTH,
+ 	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
++	/* Keep last: omitted from the descriptor for unmanaged chargers. */
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+ };
+ 
+ static int smb_get_prop_usb_online(struct smb_chip *chip, int *val)
+@@ -546,6 +554,28 @@
+ 
+ 	return regmap_write(chip->regmap, chip->base + USBIN_CURRENT_LIMIT_CFG,
+ 			    val_raw);
++}
++
++/* Caller holds input_lock. The Type-C budget and user policy are independent. */
++static int smb_apply_input_policy_locked(struct smb_chip *chip)
++{
++	unsigned int current_ua = min(chip->typec_current_ua, chip->user_current_ua);
++	bool suspend = chip->input_disabled || !current_ua;
++	int ret;
++
++	/* Stop input before acknowledging a zero budget to the VBUS source. */
++	if (suspend) {
++		ret = regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
++					 USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
++		if (ret)
++			return ret;
++	}
++	ret = smb_set_current_limit(chip, current_ua);
++	if (ret || suspend)
++		return ret;
++	/* Program the new budget before resuming input. */
++	return regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
++				 USBIN_SUSPEND_BIT, 0);
+ }
+ 
+ static void smb_status_change_work(struct work_struct *work)
+@@ -596,7 +626,9 @@
+ 		break;
+ 	}
+ 
+-	smb_set_current_limit(chip, current_ua);
++	/* TCPM owns the connector budget when explicitly selected in DT. */
++	if (!chip->typec_managed)
++		smb_set_current_limit(chip, current_ua);
+ 	power_supply_changed(chip->chg_psy);
+ }
+ 
+@@ -679,6 +711,13 @@
+ 	}
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb_get_current_limit(chip, &val->intval);
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		if (!chip->typec_managed)
++			return -EOPNOTSUPP;
++		mutex_lock(&chip->input_lock);
++		val->intval = min(chip->typec_current_ua, chip->user_current_ua);
++		mutex_unlock(&chip->input_lock);
++		return 0;
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+ 		return smb_get_iio_chan(chip, chip->usb_in_i_chan,
+ 					 &val->intval);
+@@ -704,6 +743,7 @@
+ 			     const union power_supply_propval *val)
+ {
+ 	struct smb_chip *chip = power_supply_get_drvdata(psy);
++	int ret;
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+@@ -717,11 +757,37 @@
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		if (val->intval != 0 && val->intval != 1)
+ 			return -EINVAL;
++		if (chip->typec_managed) {
++			mutex_lock(&chip->input_lock);
++			chip->input_disabled = !val->intval;
++			ret = smb_apply_input_policy_locked(chip);
++			mutex_unlock(&chip->input_lock);
++			return ret;
++		}
+ 		return regmap_update_bits(chip->regmap,
+ 			chip->base + CMD_USBIN_SUSPEND, USBIN_SUSPEND_BIT,
+ 			val->intval ? 0 : USBIN_SUSPEND_BIT);
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
++		if (chip->typec_managed) {
++			if (val->intval < 0 || val->intval > 4800000)
++				return -EINVAL;
++			mutex_lock(&chip->input_lock);
++			chip->user_current_ua = val->intval;
++			ret = smb_apply_input_policy_locked(chip);
++			mutex_unlock(&chip->input_lock);
++			return ret;
++		}
+ 		return smb_set_current_limit(chip, val->intval);
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		if (!chip->typec_managed)
++			return -EOPNOTSUPP;
++		if (val->intval < 0 || val->intval > 4800000)
++			return -EINVAL;
++		mutex_lock(&chip->input_lock);
++		chip->typec_current_ua = val->intval;
++		ret = smb_apply_input_policy_locked(chip);
++		mutex_unlock(&chip->input_lock);
++		return ret;
+ 	default:
+ 		dev_err(chip->dev, "No setter for property: %d\n", psp);
+ 		return -EINVAL;
+@@ -731,7 +797,11 @@
+ static int smb_property_is_writable(struct power_supply *psy,
+ 				     enum power_supply_property psp)
+ {
++	struct smb_chip *chip = power_supply_get_drvdata(psy);
++
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		return chip->typec_managed;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 	case POWER_SUPPLY_PROP_ONLINE:
+@@ -968,6 +1038,9 @@
+ 
+ 	chip->dev = &pdev->dev;
+ 	chip->name = pdev->name;
++	mutex_init(&chip->input_lock);
++	chip->typec_managed = device_property_read_bool(chip->dev, "qcom,typec-managed");
++	chip->user_current_ua = 4800000;
+ 
+ 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+ 	if (!chip->regmap)
+@@ -993,6 +1066,14 @@
+ 	rc = smb_init_hw(chip);
+ 	if (rc < 0)
+ 		return rc;
++	if (chip->typec_managed) {
++		/* No connector allowance until the matching TCPM driver supplies one. */
++		mutex_lock(&chip->input_lock);
++		rc = smb_apply_input_policy_locked(chip);
++		mutex_unlock(&chip->input_lock);
++		if (rc)
++			return dev_err_probe(chip->dev, rc, "cannot suspend unowned USB input\n");
++	}
+ 
+ 	supply_config.drv_data = chip;
+ 	supply_config.fwnode = dev_fwnode(&pdev->dev);
+@@ -1001,6 +1082,8 @@
+ 	if (!desc)
+ 		return -ENOMEM;
+ 	memcpy(desc, &smb_psy_desc, sizeof(smb_psy_desc));
++	if (!chip->typec_managed)
++		desc->num_properties--;
+ 	desc->name =
+ 		devm_kasprintf(chip->dev, GFP_KERNEL, "%s-charger",
+ 			       (const char *)device_get_match_data(chip->dev));
+--- a/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
+@@ -37,6 +37,13 @@
+     items:
+       - const: usbin_i
+       - const: usbin_v
++
++  qcom,typec-managed:
++    type: boolean
++    description: |
++      A coordinated Type-C controller owns the input-current budget through
++      INPUT_CURRENT_LIMIT. Zero budget suspends USB input. CURRENT_MAX and
++      ONLINE remain independent user limits; APSD does not replace the budget.
+ 
+   monitored-battery: true
+ 

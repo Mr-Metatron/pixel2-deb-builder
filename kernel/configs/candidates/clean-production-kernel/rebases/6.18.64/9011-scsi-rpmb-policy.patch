@@ -1,0 +1,200 @@
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -2704,6 +2704,54 @@
+ 	}
+ }
+ 
++/*
++ * A passthrough buffer can be mapped into userspace, including via sg mmap.
++ * Inspect and submit the same private bytes for the lifetime of this command.
++ */
++static int ufshcd_map_rpmb_out(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
++{
++	struct scsi_cmnd *cmd = lrbp->cmd;
++	unsigned int len = scsi_bufflen(cmd), off;
++	struct ufshcd_sg_entry *prd = lrbp->ucd_prdt_ptr;
++	unsigned int entries = DIV_ROUND_UP(len, SZ_256K);
++	void *buf;
++	dma_addr_t dma;
++
++	if (!len || len % 512 || cmd->sc_data_direction != DMA_TO_DEVICE ||
++	    get_unaligned_be32(cmd->cmnd + 6) != (cmd->cmnd[4] & 0x80 ? len / 512 : len))
++		return -EINVAL;
++	buf = kmalloc(len, GFP_ATOMIC);
++	if (!buf)
++		return -ENOMEM;
++	if (scsi_sg_copy_to_buffer(cmd, buf, len) != len) {
++		kfree_sensitive(buf);
++		return -EINVAL;
++	}
++	for (off = 510; off < len; off += 512) {
++		if (get_unaligned_be16(buf + off) == 1) {
++			kfree_sensitive(buf);
++			return -EPERM;
++		}
++	}
++	dma = dma_map_single(hba->host->dma_dev, buf, len, DMA_TO_DEVICE);
++	if (dma_mapping_error(hba->host->dma_dev, dma)) {
++		kfree_sensitive(buf);
++		return -ENOMEM;
++	}
++	lrbp->rpmb_out = buf;
++	lrbp->rpmb_dma = dma;
++	for (off = 0; off < len; off += SZ_256K) {
++		prd->size = cpu_to_le32(min_t(unsigned int, len - off, SZ_256K) - 1);
++		prd->addr = cpu_to_le64(dma + off);
++		prd->reserved = 0;
++		prd = (void *)prd + ufshcd_sg_entry_size(hba);
++	}
++	if (hba->quirks & UFSHCD_QUIRK_PRDT_BYTE_GRAN)
++		entries *= ufshcd_sg_entry_size(hba);
++	lrbp->utr_descriptor_ptr->prd_table_length = cpu_to_le16(entries);
++	return 0;
++}
++
+ /**
+  * ufshcd_map_sg - Map scatter-gather list to prdt
+  * @hba: per adapter instance
+@@ -3058,7 +3106,23 @@
+ 
+ 	ufshcd_setup_scsi_cmd(hba, lrbp, cmd, ufshcd_scsi_to_upiu_lun(cmd->device->lun), tag);
+ 
+-	err = ufshcd_map_sg(hba, lrbp);
++	if (lrbp->lun == UFS_UPIU_RPMB_WLUN && cmd->cmnd[0] == SECURITY_PROTOCOL_OUT &&
++	    cmd->cmnd[1] == 0xec && get_unaligned_be16(cmd->cmnd + 2) == 1 &&
++	    of_machine_is_compatible("google,walleye")) {
++		err = ufshcd_map_rpmb_out(hba, lrbp);
++		if (err == -EPERM || err == -EINVAL) {
++			if (err == -EPERM)
++				cmd->flags |= SCMD_POLICY_DENIED;
++			scsi_build_sense(cmd, 0, err == -EPERM ? DATA_PROTECT : ILLEGAL_REQUEST,
++					 err == -EPERM ? 0x27 : 0x24, 0);
++			ufshcd_release(hba);
++			scsi_done(cmd);
++			err = 0;
++			goto out;
++		}
++	} else {
++		err = ufshcd_map_sg(hba, lrbp);
++	}
+ 	if (err) {
+ 		ufshcd_release(hba);
+ 		goto out;
+@@ -5618,7 +5682,14 @@
+ {
+ 	struct scsi_cmnd *cmd = lrbp->cmd;
+ 
+-	scsi_dma_unmap(cmd);
++	if (lrbp->rpmb_out) {
++		dma_unmap_single(hba->host->dma_dev, lrbp->rpmb_dma, scsi_bufflen(cmd),
++				 DMA_TO_DEVICE);
++		kfree_sensitive(lrbp->rpmb_out);
++		lrbp->rpmb_out = NULL;
++	} else {
++		scsi_dma_unmap(cmd);
++	}
+ 	ufshcd_crypto_clear_prdt(hba, lrbp);
+ 	ufshcd_release(hba);
+ 	ufshcd_clk_scaling_update_busy(hba);
+--- a/include/ufs/ufshcd.h
++++ b/include/ufs/ufshcd.h
+@@ -162,6 +162,8 @@
+  * @ucd_rsp_dma_addr: UPIU response dma address for debug
+  * @ucd_req_dma_addr: UPIU request dma address for debug
+  * @cmd: pointer to SCSI command
++ * @rpmb_out: Private copy of a Walleye RPMB OUT transfer until completion
++ * @rpmb_dma: DMA mapping of rpmb_out
+  * @scsi_status: SCSI status of the command
+  * @command_type: SCSI, UFS, Query.
+  * @task_tag: Task tag of the command
+@@ -187,6 +189,8 @@
+ 	dma_addr_t ucd_prdt_dma_addr;
+ 
+ 	struct scsi_cmnd *cmd;
++	void *rpmb_out;
++	dma_addr_t rpmb_dma;
+ 	int scsi_status;
+ 
+ 	int command_type;
+--- a/include/scsi/scsi_cmnd.h
++++ b/include/scsi/scsi_cmnd.h
+@@ -58,6 +58,8 @@
+  */
+ #define SCMD_FORCE_EH_SUCCESS	(1 << 3)
+ #define SCMD_FAIL_IF_RECOVERING	(1 << 4)
++#define SCMD_POLICY_DENIED	(1 << 5) /* report local policy denial to SG_IO */
++
+ /* flags preserved across unprep / reprep */
+ #define SCMD_PRESERVED_FLAGS	(SCMD_INITIALIZED | SCMD_FAIL_IF_RECOVERING)
+ 
+--- a/drivers/scsi/scsi_lib.c
++++ b/drivers/scsi/scsi_lib.c
+@@ -673,7 +673,8 @@
+ 
+ 	WARN_ON_ONCE(!blk_rq_is_passthrough(req) &&
+ 		     !(cmd->flags & SCMD_INITIALIZED));
+-	cmd->flags = 0;
++	/* SG_IO consumes policy denial in its completion handler. */
++	cmd->flags &= SCMD_POLICY_DENIED;
+ 
+ 	/*
+ 	 * Calling rcu_barrier() is not necessary here because the
+@@ -1250,6 +1251,7 @@
+ {
+ 	struct scsi_cmnd *cmd = blk_mq_rq_to_pdu(rq);
+ 
++	cmd->flags &= ~SCMD_POLICY_DENIED;
+ 	memset(cmd->cmnd, 0, sizeof(cmd->cmnd));
+ 	cmd->cmd_len = MAX_COMMAND_SIZE;
+ 	cmd->sense_len = 0;
+--- a/drivers/scsi/scsi_bsg.c
++++ b/drivers/scsi/scsi_bsg.c
+@@ -92,6 +92,8 @@
+ 	unmap_ret = blk_rq_unmap_user(bio);
+ 	if (!ret)
+ 		ret = unmap_ret;
++	if (scmd->flags & SCMD_POLICY_DENIED)
++		ret = -EPERM;
+ 
+ out_put_request:
+ 	blk_mq_free_request(rq);
+--- a/drivers/scsi/scsi_ioctl.c
++++ b/drivers/scsi/scsi_ioctl.c
+@@ -422,6 +422,8 @@
+ 	}
+ 
+ 	r = blk_rq_unmap_user(bio);
++	if (scmd->flags & SCMD_POLICY_DENIED)
++		return -EPERM;
+ 	if (!ret)
+ 		ret = r;
+ 
+--- a/drivers/scsi/sg.c
++++ b/drivers/scsi/sg.c
+@@ -127,6 +127,7 @@
+ 	Sg_scatter_hold data;	/* hold buffer, perhaps scatter list */
+ 	sg_io_hdr_t header;	/* scsi command+info, see <scsi/sg.h> */
+ 	unsigned char sense_b[SCSI_SENSE_BUFFERSIZE];
++	bool policy_denied;
+ 	char res_used;		/* 1 -> using reserve buffer, 0 -> not ... */
+ 	char orphan;		/* 1 -> drop on sight, 0 -> normal */
+ 	char sg_io_owned;	/* 1 -> packet belongs to SG_IO */
+@@ -564,6 +565,10 @@
+ 		}
+ 	} else if (count < SZ_SG_IO_HDR) {
+ 		err = -EINVAL;
++		goto err_out;
++	}
++	if (srp->policy_denied) {
++		err = -EPERM;
+ 		goto err_out;
+ 	}
+ 	hp->sb_len_wr = 0;
+@@ -1337,6 +1342,7 @@
+ 	SCSI_LOG_TIMEOUT(4, sg_printk(KERN_INFO, sdp,
+ 				      "sg_cmd_done: pack_id=%d, res=0x%x\n",
+ 				      srp->header.pack_id, result));
++	srp->policy_denied = scmd->flags & SCMD_POLICY_DENIED;
+ 	srp->header.resid = resid;
+ 	if (0 != result) {
+ 		struct scsi_sense_hdr sshdr;

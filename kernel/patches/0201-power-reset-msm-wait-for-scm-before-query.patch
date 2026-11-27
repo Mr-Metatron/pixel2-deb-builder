@@ -1,0 +1,21 @@
+From: Pixel 2 Linux project
+Subject: [PATCH] power: reset: msm-poweroff: defer until SCM is ready
+
+The imported secure-reset query dereferences the global SCM device. A
+subsys initcall alone does not guarantee successful SCM probe: dependencies
+can defer it. Do not query firmware until qcom_scm_is_available() confirms
+that the device has been published.
+
+--- a/drivers/power/reset/msm-poweroff.c
++++ b/drivers/power/reset/msm-poweroff.c
+@@ -70,6 +70,10 @@ static int msm_restart_probe(struct platform_device *pdev)
+ 	if (IS_ERR(msm_ps_hold))
+ 		return PTR_ERR(msm_ps_hold);
+ 
++	if (!qcom_scm_is_available())
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "waiting for SCM before reset service query\n");
++
+ 	scm_owns_ps_hold = qcom_scm_deassert_ps_hold_available();
+ 	dev_info(&pdev->dev, "PS_HOLD deassert: %s\n",
+ 		 scm_owns_ps_hold ? "secure world" : "register write only");

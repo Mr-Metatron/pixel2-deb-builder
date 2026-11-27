@@ -1,0 +1,144 @@
+From: Pixel 2 Linux bring-up <pixel2@localhost>
+Subject: [PATCH] watchdog: pm8916: support PM8998 PON and opt-in early arming
+
+The APSS counter in walleye does not track wall time while the CPUs idle.
+Use the separate PON watchdog instead. Stock live registers identify the
+PM8998 PON as subtype 4. Google's qpnp-power-on.c documents the shared
+0x54..0x58 watchdog control layout and the GEN2 POFF reason at 0xc5,
+selected by PON_OFF_REASON bit 7. Do not decode GEN1 fault bits on GEN2.
+
+Add an explicit arm_on_probe parameter for guarded RAM boots, with the
+watchdog core's open_timeout deadline. Check timer programming errors and
+stop the watchdog on orderly reboot before SPMI is halted. Allow boards
+to select warm reset: walleye stock uses reset type 1, including its
+original PON watchdog control register. Hard reset failed to reconnect.
+
+
+Reference: https://android.googlesource.com/kernel/msm/+/2e5334f3aeb624f5958e01de9010e013ebf6484d/drivers/platform/msm/qpnp-power-on.c
+
+--- a/drivers/watchdog/pm8916_wdt.c
++++ b/drivers/watchdog/pm8916_wdt.c
+@@ -9,6 +9,10 @@
+ #include <linux/regmap.h>
+ #include <linux/watchdog.h>
+ 
++#define PON_POFF_REASON1_GEN2	0xc5
++#define PON_OFF_REASON_GEN2	0xc7
++#define PON_OFF_REASON_POFF_SEQ	BIT(7)
++
+ #define PON_POFF_REASON1		0x0c
+ #define PON_POFF_REASON1_PMIC_WD	BIT(2)
+ #define PON_POFF_REASON2		0x0d
+@@ -35,6 +39,12 @@
+ #define PM8916_WDT_DEFAULT_TIMEOUT	32
+ #define PM8916_WDT_MIN_TIMEOUT		1
+ #define PM8916_WDT_MAX_TIMEOUT		127
++
++/* Opt-in early protection for RAM boot experiments with a tested fallback. */
++static bool arm_on_probe;
++module_param(arm_on_probe, bool, 0444);
++MODULE_PARM_DESC(arm_on_probe,
++	"Arm the PMIC watchdog at probe; pair with watchdog.open_timeout");
+ 
+ struct pm8916_wdt {
+ 	struct regmap *regmap;
+@@ -144,7 +154,7 @@
+ 	struct device *parent;
+ 	unsigned int val;
+ 	int err, irq;
+-	u8 poff[2];
++	u8 poff[2] = { 0 };
+ 
+ 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
+ 	if (!wdt)
+@@ -185,8 +195,19 @@
+ 		wdt->wdev.info = &pm8916_wdt_ident;
+ 	}
+ 
+-	err = regmap_bulk_read(wdt->regmap, wdt->baseaddr + PON_POFF_REASON1,
+-			       &poff, ARRAY_SIZE(poff));
++	/* PM8998 uses GEN2 PON reasons; the watchdog control layout is shared. */
++	if (of_device_is_compatible(dev->of_node, "qcom,pm8998-wdt")) {
++		err = regmap_read(wdt->regmap,
++				  wdt->baseaddr + PON_OFF_REASON_GEN2, &val);
++		if (!err && (val & PON_OFF_REASON_POFF_SEQ))
++			err = regmap_bulk_read(wdt->regmap,
++					       wdt->baseaddr + PON_POFF_REASON1_GEN2,
++					       &poff[0], 1);
++	} else {
++		err = regmap_bulk_read(wdt->regmap,
++				       wdt->baseaddr + PON_POFF_REASON1,
++				       &poff, ARRAY_SIZE(poff));
++	}
+ 	if (err) {
+ 		dev_err(dev, "failed to read POFF reason: %d\n", err);
+ 		return err;
+@@ -209,10 +230,11 @@
+ 	if (val & S2_RESET_EN_BIT)
+ 		set_bit(WDOG_HW_RUNNING, &wdt->wdev.status);
+ 
+-	/* Configure watchdog to hard-reset mode */
++	/* Some boards require warm reset to preserve the PMIC power sequence. */
++	val = device_property_read_bool(dev, "qcom,warm-reset") ?
++		RESET_TYPE_WARM : RESET_TYPE_HARD;
+ 	err = regmap_write(wdt->regmap,
+-			   wdt->baseaddr + PON_PMIC_WD_RESET_S2_CTL,
+-			   RESET_TYPE_HARD);
++			   wdt->baseaddr + PON_PMIC_WD_RESET_S2_CTL, val);
+ 	if (err) {
+ 		dev_err(dev, "failed configure watchdog\n");
+ 		return err;
+@@ -228,8 +250,24 @@
+ 	platform_set_drvdata(pdev, wdt);
+ 
+ 	watchdog_init_timeout(&wdt->wdev, 0, dev);
+-	pm8916_wdt_configure_timers(&wdt->wdev);
+-
++	err = pm8916_wdt_configure_timers(&wdt->wdev);
++	if (err)
++		return err;
++
++	if (arm_on_probe) {
++		err = pm8916_wdt_ping(&wdt->wdev);
++		if (err)
++			return err;
++		err = pm8916_wdt_start(&wdt->wdev);
++		if (err)
++			return err;
++		set_bit(WDOG_HW_RUNNING, &wdt->wdev.status);
++		dev_info(dev, "PMIC watchdog armed at probe, timeout %u seconds\n",
++			 wdt->wdev.timeout);
++	}
++
++	/* Stop before the reset handler halts the SPMI arbiter. */
++	watchdog_stop_on_reboot(&wdt->wdev);
+ 	return devm_watchdog_register_device(dev, &wdt->wdev);
+ }
+ 
+@@ -258,6 +296,7 @@
+ 
+ static const struct of_device_id pm8916_wdt_id_table[] = {
+ 	{ .compatible = "qcom,pm8916-wdt" },
++	{ .compatible = "qcom,pm8998-wdt" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, pm8916_wdt_id_table);
+--- a/Documentation/devicetree/bindings/watchdog/qcom,pm8916-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/qcom,pm8916-wdt.yaml
+@@ -14,7 +14,15 @@
+ 
+ properties:
+   compatible:
+-    const: qcom,pm8916-wdt
++    enum:
++      - qcom,pm8916-wdt
++      - qcom,pm8998-wdt
++
++  qcom,warm-reset:
++    type: boolean
++    description:
++      Use a warm reset when the watchdog expires. Required on boards whose
++      PMIC power sequence cannot recover using the default hard reset.
+ 
+   interrupts:
+     maxItems: 1

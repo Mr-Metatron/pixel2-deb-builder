@@ -1,0 +1,140 @@
+Subject: [PATCH] usb: typec: smb2: qualify the USB2 SDP source ceiling
+
+Distinguish a physically detected USB2 SDP from 1.5/3 A Type-C and
+BC1.2 charging ports. Carry the sink permission, source guard and
+SDP classification together when updating the companion charger.
+
+--- a/src/qcom_pmic_typec.h
++++ b/src/qcom_pmic_typec.h
+@@ -17,6 +17,7 @@
+ 	struct power_supply	*charger;
+ 
+ 	bool			pd_disabled;
++	bool			next_limit_is_sdp;
+ 	bool			pbs_wa;
+ 	bool			cc2_detach_wa;
+ 
+--- a/src/qcom_pmic_typec_smb2_main.c
++++ b/src/qcom_pmic_typec_smb2_main.c
+@@ -141,7 +141,8 @@
+ 	int ret, status;
+ 
+ 	/* Rp may have decreased while the same partner is still attached. */
+-	ret = qcom_pmic_typec_port_set_input_current(tcpm, 0);
++	tcpm->next_limit_is_sdp = false;
++	ret = qcom_pmic_typec_port_set_input_current(tcpm, 0, false);
+ 	if (ret) {
+ 		dev_err(tcpm->dev, "cannot revoke previous input allowance: %d\n", ret);
+ 		return 0;
+@@ -155,11 +156,16 @@
+ 		return 0;
+ 
+ 	switch (type.intval) {
++	case POWER_SUPPLY_USB_TYPE_SDP:
++		/* TCPM passes this USB2 ceiling to set_current_limit under its port
++		 * lock. Only the gadget can grant draw from the actual configuration.
++		 */
++		tcpm->next_limit_is_sdp = true;
++		return 500;
+ 	case POWER_SUPPLY_USB_TYPE_CDP:
+ 	case POWER_SUPPLY_USB_TYPE_DCP:
+ 		return 1500; /* BC1.2 charging port, in mA */
+ 	default:
+-		/* SDP needs the gadget's actual configuration and suspend budget. */
+ 		return 0;
+ 	}
+ }
+@@ -168,8 +174,10 @@
+ 					u32 mv)
+ {
+ 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
++	bool sdp = tcpm->next_limit_is_sdp;
+ 	int ret;
+ 
++	tcpm->next_limit_is_sdp = false;
+ 	/* A zero allowance revokes input, including while VBUS is still at 5 V. */
+ 	if (max_ma && mv != VSAFE5V) {
+ 		dev_err(tcpm->dev, "refusing unsupported %umV contract\n", mv);
+@@ -180,7 +188,7 @@
+ 		return -ERANGE;
+ 	}
+ 
+-	ret = qcom_pmic_typec_port_set_input_current(tcpm, max_ma * 1000);
++	ret = qcom_pmic_typec_port_set_input_current(tcpm, max_ma * 1000, sdp);
+ 	if (ret) {
+ 		dev_err(tcpm->dev, "failed to set charger limit to %umA: %d\n",
+ 			max_ma, ret);
+--- a/src/qcom_pmic_typec_smb2_port.c
++++ b/src/qcom_pmic_typec_smb2_port.c
+@@ -15,6 +15,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/power/qcom_smbx.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+@@ -135,6 +136,7 @@
+ 	struct regulator *vbus;
+ 	struct power_supply *charger;
+ 	u32 sink_current_ua;
++	bool sink_sdp;
+ 	bool source_guard;
+ 	bool sink_enabled;
+ 	struct mutex lock;
+@@ -164,21 +166,25 @@
+ 
+ static int smb2_apply_input_limit_locked(struct pmic_typec_port *port)
+ {
+-	union power_supply_propval value = {
+-		.intval = port->source_guard || !port->sink_enabled ? 0 : port->sink_current_ua,
+-	};
++	enum qcom_smbx_port_mode mode;
+ 
+-	return power_supply_set_property(port->charger,
+-					 POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &value);
++	if (port->source_guard)
++		mode = QCOM_SMBX_PORT_SOURCE;
++	else if (!port->sink_enabled)
++		mode = QCOM_SMBX_PORT_OFF;
++	else
++		mode = port->sink_sdp ? QCOM_SMBX_SINK_USB2_SDP : QCOM_SMBX_SINK_CHARGER;
++	return qcom_smbx_set_port(port->charger, mode, port->sink_current_ua);
+ }
+ 
+-int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua)
++int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua, bool sdp)
+ {
+ 	struct pmic_typec_port *port = tcpm->pmic_typec_port;
+ 	int ret;
+ 
+ 	mutex_lock(&port->lock);
+ 	port->sink_current_ua = ua;
++	port->sink_sdp = sdp;
+ 	ret = smb2_apply_input_limit_locked(port);
+ 	mutex_unlock(&port->lock);
+ 	return ret;
+@@ -196,9 +202,10 @@
+ 	ret = regulator_is_enabled(port->vbus);
+ 	if (ret)
+ 		return ret < 0 ? ret : -EBUSY;
++	port->source_guard = false;
+ 	ret = smb2_apply_input_limit_locked(port);
+-	if (!ret)
+-		port->source_guard = false;
++	if (ret)
++		port->source_guard = true;
+ 	return ret;
+ }
+ 
+--- a/src/qcom_pmic_typec_smb2_port.h
++++ b/src/qcom_pmic_typec_smb2_port.h
+@@ -17,7 +17,7 @@
+ 
+ extern const struct pmic_typec_port_resources smb2_port_res;
+ 
+-int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua);
++int qcom_pmic_typec_port_set_input_current(struct pmic_typec *tcpm, u32 ua, bool sdp);
+ 
+ int qcom_pmic_typec_port_probe(struct platform_device *pdev,
+ 			       struct pmic_typec *tcpm,

@@ -1,0 +1,279 @@
+Subject: [PATCH] power: supply: qcom_smbx: arbitrate USB2 SDP and Type-C input
+
+Keep the TCPM role/budget independent of gadget configuration and
+suspend. Cache gadget events in IRQ context and apply only the latest
+state from process context. A 2 mA suspend vote disables input because
+USB2 SDP mode can supply only 100 or 500 mA. Restore the previous ICL
+options for BC1.2 and Type-C advertised charging.
+
+--- /dev/null
++++ b/include/linux/power/qcom_smbx.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __LINUX_POWER_QCOM_SMBX_H
++#define __LINUX_POWER_QCOM_SMBX_H
++
++struct power_supply;
++
++enum qcom_smbx_port_mode {
++	QCOM_SMBX_PORT_OFF,
++	QCOM_SMBX_PORT_SOURCE,
++	QCOM_SMBX_SINK_CHARGER,
++	QCOM_SMBX_SINK_USB2_SDP,
++};
++
++int qcom_smbx_set_port(struct power_supply *psy, enum qcom_smbx_port_mode mode,
++		       unsigned int current_ua);
++
++#endif
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -19,8 +19,10 @@
+ #include <linux/platform_device.h>
+ #include <linux/pm_wakeirq.h>
+ #include <linux/of.h>
++#include <linux/power/qcom_smbx.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
++#include <linux/spinlock.h>
+ #include <linux/types.h>
+ #include <linux/workqueue.h>
+ 
+@@ -402,6 +404,15 @@
+ 
+ 	struct power_supply *chg_psy;
+ 	struct mutex input_lock;
++	spinlock_t gadget_lock;
++	struct work_struct gadget_work;
++	enum qcom_smbx_port_mode port_mode;
++	unsigned int gadget_current_ua;
++	unsigned int applied_current_ua;
++	unsigned int initial_icl_options;
++	bool gadget_needs_reset;
++	bool gadget_blocked;
++	bool sdp_icl_programmed;
+ 	bool typec_managed;
+ 	bool input_disabled;
+ 	unsigned int typec_current_ua;
+@@ -570,28 +581,125 @@
+ 			    val_raw);
+ }
+ 
+-/* Caller holds input_lock. The Type-C budget and user policy are independent. */
++static unsigned int smb_input_budget(struct smb_chip *chip)
++{
++	unsigned int ua = min(chip->typec_current_ua, chip->user_current_ua);
++
++	if (chip->input_disabled)
++		return 0;
++	switch (chip->port_mode) {
++	case QCOM_SMBX_SINK_USB2_SDP:
++		ua = min(ua, READ_ONCE(chip->gadget_current_ua));
++		/* PMI8998 supports the USB2 SDP modes of 100 and 500 mA. */
++		if (ua >= SDP_CURRENT_UA)
++			return SDP_CURRENT_UA;
++		return ua >= 100000 ? 100000 : 0;
++	case QCOM_SMBX_SINK_CHARGER:
++		return rounddown(ua, CURRENT_SCALE_FACTOR);
++	default:
++		return 0;
++	}
++}
++
++/* Caller holds input_lock. */
+ static int smb_apply_input_policy_locked(struct smb_chip *chip)
+ {
+-	unsigned int current_ua = min(chip->typec_current_ua, chip->user_current_ua);
+-	bool suspend = chip->input_disabled || !current_ua;
++	unsigned int current_ua = smb_input_budget(chip);
++	bool sdp = chip->port_mode == QCOM_SMBX_SINK_USB2_SDP;
++	unsigned int options;
+ 	int ret;
+ 
+-	/* Stop input before acknowledging a zero budget to the VBUS source. */
+-	if (suspend) {
++	/* Any failure while lowering a limit must leave the input suspended. */
++	if (!current_ua || current_ua < chip->applied_current_ua) {
+ 		ret = regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
+ 					 USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
+ 		if (ret)
+ 			return ret;
++		chip->applied_current_ua = 0;
++	}
++	if (sdp || chip->sdp_icl_programmed) {
++		options = chip->initial_icl_options;
++		if (sdp)
++			options = current_ua == SDP_CURRENT_UA ? USB51_MODE_BIT : 0;
++		ret = regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
++					 CFG_USB3P0_SEL_BIT | USB51_MODE_BIT | USBIN_MODE_CHG_BIT,
++					 options);
++		if (ret)
++			return ret;
++		chip->sdp_icl_programmed = sdp;
+ 	}
+ 	ret = smb_set_current_limit(chip, current_ua);
+-	if (ret || suspend)
++	if (ret || !current_ua)
+ 		return ret;
+-	/* Program the new budget before resuming input. */
+-	return regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
++	ret = regmap_update_bits(chip->regmap, chip->base + CMD_USBIN_SUSPEND,
+ 				 USBIN_SUSPEND_BIT, 0);
++	if (!ret)
++		chip->applied_current_ua = current_ua;
++	return ret;
++}
++
++static void smb_gadget_work(struct work_struct *work)
++{
++	struct smb_chip *chip = container_of(work, struct smb_chip, gadget_work);
++	int ret = 0;
++
++	mutex_lock(&chip->input_lock);
++	if (chip->port_mode == QCOM_SMBX_SINK_USB2_SDP)
++		ret = smb_apply_input_policy_locked(chip);
++	mutex_unlock(&chip->input_lock);
++	if (ret)
++		dev_err_ratelimited(chip->dev, "cannot apply USB gadget current: %d\n", ret);
++}
++
++static void smb_gadget_draw(struct power_supply *psy, unsigned int ma, bool session_change)
++{
++	struct smb_chip *chip = power_supply_get_drvdata(psy);
++	unsigned long flags;
++	unsigned int ua;
++
++	/* Gadget callbacks may run under the UDC lock. Only cache the request
++	 * here. The worker always reads the latest state under input_lock.
++	 */
++	spin_lock_irqsave(&chip->gadget_lock, flags);
++	if (session_change)
++		chip->gadget_needs_reset = !ma || chip->gadget_blocked;
++	ua = chip->gadget_needs_reset ? 0 : min(ma, SDP_CURRENT_UA / 1000U) * 1000U;
++	if (ua != chip->gadget_current_ua) {
++		WRITE_ONCE(chip->gadget_current_ua, ua);
++		queue_work(system_highpri_wq, &chip->gadget_work);
++	}
++	spin_unlock_irqrestore(&chip->gadget_lock, flags);
+ }
+ 
++int qcom_smbx_set_port(struct power_supply *psy, enum qcom_smbx_port_mode mode,
++		       unsigned int current_ua)
++{
++	struct smb_chip *chip = power_supply_get_drvdata(psy);
++	unsigned long flags;
++	int ret;
++
++	if (psy->desc->usb_gadget_draw != smb_gadget_draw)
++		return -EOPNOTSUPP;
++	if (current_ua > 4800000)
++		return -EINVAL;
++	mutex_lock(&chip->input_lock);
++	spin_lock_irqsave(&chip->gadget_lock, flags);
++	chip->gadget_blocked = mode == QCOM_SMBX_PORT_SOURCE;
++	if (chip->gadget_blocked || (mode == QCOM_SMBX_PORT_OFF &&
++	    (chip->port_mode == QCOM_SMBX_SINK_CHARGER ||
++	     chip->port_mode == QCOM_SMBX_SINK_USB2_SDP))) {
++		chip->gadget_needs_reset = true;
++		WRITE_ONCE(chip->gadget_current_ua, 0);
++	}
++	spin_unlock_irqrestore(&chip->gadget_lock, flags);
++	chip->port_mode = mode;
++	chip->typec_current_ua = current_ua;
++	ret = smb_apply_input_policy_locked(chip);
++	mutex_unlock(&chip->input_lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_smbx_set_port);
++
+ static void smb_status_change_work(struct work_struct *work)
+ {
+ 	unsigned int charger_type, current_ua;
+@@ -729,7 +837,7 @@
+ 		if (!chip->typec_managed)
+ 			return -EOPNOTSUPP;
+ 		mutex_lock(&chip->input_lock);
+-		val->intval = min(chip->typec_current_ua, chip->user_current_ua);
++		val->intval = chip->applied_current_ua;
+ 		mutex_unlock(&chip->input_lock);
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+@@ -792,16 +900,6 @@
+ 			return ret;
+ 		}
+ 		return smb_set_current_limit(chip, val->intval);
+-	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+-		if (!chip->typec_managed)
+-			return -EOPNOTSUPP;
+-		if (val->intval < 0 || val->intval > 4800000)
+-			return -EINVAL;
+-		mutex_lock(&chip->input_lock);
+-		chip->typec_current_ua = val->intval;
+-		ret = smb_apply_input_policy_locked(chip);
+-		mutex_unlock(&chip->input_lock);
+-		return ret;
+ 	default:
+ 		dev_err(chip->dev, "No setter for property: %d\n", psp);
+ 		return -EINVAL;
+@@ -811,11 +909,7 @@
+ static int smb_property_is_writable(struct power_supply *psy,
+ 				     enum power_supply_property psp)
+ {
+-	struct smb_chip *chip = power_supply_get_drvdata(psy);
+-
+ 	switch (psp) {
+-	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+-		return chip->typec_managed;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 	case POWER_SUPPLY_PROP_ONLINE:
+@@ -1053,6 +1147,8 @@
+ 	chip->dev = &pdev->dev;
+ 	chip->name = pdev->name;
+ 	mutex_init(&chip->input_lock);
++	spin_lock_init(&chip->gadget_lock);
++	chip->gadget_needs_reset = true;
+ 	chip->typec_managed = device_property_read_bool(chip->dev, "qcom,typec-managed");
+ 	chip->user_current_ua = 4800000;
+ 
+@@ -1082,6 +1178,13 @@
+ 		return rc;
+ 	if (chip->typec_managed) {
+ 		/* No connector allowance until the matching TCPM driver supplies one. */
++		rc = regmap_read(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
++				 &chip->initial_icl_options);
++		if (rc)
++			return rc;
++		rc = devm_work_autocancel(chip->dev, &chip->gadget_work, smb_gadget_work);
++		if (rc)
++			return rc;
+ 		mutex_lock(&chip->input_lock);
+ 		rc = smb_apply_input_policy_locked(chip);
+ 		mutex_unlock(&chip->input_lock);
+@@ -1096,7 +1199,9 @@
+ 	if (!desc)
+ 		return -ENOMEM;
+ 	memcpy(desc, &smb_psy_desc, sizeof(smb_psy_desc));
+-	if (!chip->typec_managed)
++	if (chip->typec_managed)
++		desc->usb_gadget_draw = smb_gadget_draw;
++	else
+ 		desc->num_properties--;
+ 	desc->name =
+ 		devm_kasprintf(chip->dev, GFP_KERNEL, "%s-charger",
+--- a/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pmi8998-charger.yaml
+@@ -41,9 +41,10 @@
+   qcom,typec-managed:
+     type: boolean
+     description: |
+-      A coordinated Type-C controller owns the input-current budget through
+-      INPUT_CURRENT_LIMIT. Zero budget suspends USB input. CURRENT_MAX and
+-      ONLINE remain independent user limits; APSD does not replace the budget.
++      The Type-C controller owns the sink role and source budget. For a USB
++      standard downstream port, input also requires an active USB gadget
++      budget. Zero usable current suspends input. INPUT_CURRENT_LIMIT reports
++      the applied limit. CURRENT_MAX and ONLINE remain independent user limits.
+ 
+   monitored-battery: true
+ 
