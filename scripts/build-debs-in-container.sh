@@ -33,10 +33,10 @@ export PATH="/usr/lib/ccache:$PATH"
 
 apt-get update
 apt-get install -y --no-install-recommends \
-  build-essential ccache ca-certificates curl dpkg-dev file git gzip \
+  build-essential ccache ca-certificates curl dpkg-dev file gettext git gzip \
   libcairo2-dev libgtk-3-dev liblzma-dev libpango1.0-dev libqrtr-dev \
-  libudev-dev libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-dev \
-  libzstd-dev linux-libc-dev meson ninja-build patch pkg-config \
+  libudev-dev libwayland-bin libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-dev \
+  libxml2-dev libzstd-dev linux-libc-dev meson ninja-build patch pkg-config \
   python3 scdoc systemd-dev unzip wayland-protocols xz-utils
 
 # badwolf's configure looks for samu or ninja; provide a shim if only ninja is installed
@@ -178,7 +178,7 @@ build_badwolf() {
     DESTDIR="$pkg" ninja install
   )
   pack_deb "badwolf" "${ver}-1" "arm64" "$pkg" \
-    "libc6, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libglib2.0-0t64 | libglib2.0-0" "" \
+    "libc6, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libxml2, libglib2.0-0t64 | libglib2.0-0" "" \
     "Minimalist and privacy-oriented WebKitGTK browser" \
     "$url"
 }
