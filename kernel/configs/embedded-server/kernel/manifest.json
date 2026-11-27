@@ -125,7 +125,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext1",
+  "deb_version": "6.18.64-1+esnext2",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
@@ -617,6 +617,21 @@
     {
       "path": "configs/candidates/clean-production-kernel/scope-fuel-gauge-helpers.patch",
       "sha256": "39b49f7dfb4bd73d9e8a087caca1ee4826376d61e4445a8a465bf71bca3424b6",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/ufs/0001-scsi-ufs-qcom-avoid-duplicate-lane-clk-enable.patch",
+      "sha256": "8c7ebc9723a3eee2ca5ef23200648c6251c3f809ff0604fd50675eb804080a45",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/ufs/0002-scsi-ufs-qcom-vote-walleye-hs-g3b-avg-bw.patch",
+      "sha256": "1a22aa3a4d76281ae45231c01b87834a5e2694812b069faaf38233f44ee0a5f1",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/ufs/0003-clk-qcom-gcc-msm8998-keep-ufs-ice-and-noc-clks-unused.patch",
+      "sha256": "c2dde0aa5417c75af8e24f8ea67e4037c5ef0cabfa2bbf4073f9fb7539bed19d",
       "stage": "kernel"
     },
     {

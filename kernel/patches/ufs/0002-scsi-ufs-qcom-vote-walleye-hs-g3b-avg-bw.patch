@@ -1,0 +1,72 @@
+Subject: [PATCH] scsi: ufs: qcom: vote Walleye HS-G3B average bandwidth
+
+Set DDR and configuration-bus average votes for the Walleye dual-lane HS-G3B link.
+Keep the upstream peak votes and clear the average votes at clock gate-off.
+
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -848,18 +848,19 @@
+ 	}
+ }
+ 
+-static int ufs_qcom_icc_set_bw(struct ufs_qcom_host *host, u32 mem_bw, u32 cfg_bw)
++static int ufs_qcom_icc_set_bw(struct ufs_qcom_host *host, u32 mem_bw, u32 cfg_bw,
++			       u32 mem_avg, u32 cfg_avg)
+ {
+ 	struct device *dev = host->hba->dev;
+ 	int ret;
+ 
+-	ret = icc_set_bw(host->icc_ddr, 0, mem_bw);
++	ret = icc_set_bw(host->icc_ddr, mem_avg, mem_bw);
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
+ 		return ret;
+ 	}
+ 
+-	ret = icc_set_bw(host->icc_cpu, 0, cfg_bw);
++	ret = icc_set_bw(host->icc_cpu, cfg_avg, cfg_bw);
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
+ 		return ret;
+@@ -896,11 +897,22 @@
+ 
+ static int ufs_qcom_icc_update_bw(struct ufs_qcom_host *host)
+ {
++	const struct ufs_pa_layer_attr *p = &host->dev_req_params;
+ 	struct __ufs_qcom_bw_table bw_table;
++	u32 mem_avg = 0, cfg_avg = 0;
+ 
+ 	bw_table = ufs_qcom_get_bw_table(host);
+ 
+-	return ufs_qcom_icc_set_bw(host, bw_table.mem_bw, bw_table.cfg_bw);
++	if (of_machine_is_compatible("google,walleye") &&
++	    p->gear_tx == UFS_HS_G3 && p->gear_rx == UFS_HS_G3 &&
++	    p->lane_tx == 2 && p->lane_rx == 2 && p->hs_rate == PA_HS_MODE_B &&
++	    p->pwr_tx == FAST_MODE && p->pwr_rx == FAST_MODE) {
++		mem_avg = 4194304;
++		cfg_avg = 204800;
++	}
++
++	return ufs_qcom_icc_set_bw(host, bw_table.mem_bw, bw_table.cfg_bw,
++				   mem_avg, cfg_avg);
+ }
+ 
+ static void ufs_qcom_set_tx_hs_equalizer(struct ufs_hba *hba, u32 gear, u32 tx_lanes)
+@@ -1243,7 +1255,7 @@
+ 				ufs_qcom_disable_lane_clks(host);
+ 
+ 			ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MIN][0][0].mem_bw,
+-					    ufs_qcom_bw_table[MODE_MIN][0][0].cfg_bw);
++					    ufs_qcom_bw_table[MODE_MIN][0][0].cfg_bw, 0, 0);
+ 		}
+ 		break;
+ 	}
+@@ -1303,7 +1315,7 @@
+ 	 * initialization, but a max vote would allow faster initialization.
+ 	 */
+ 	ret = ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MAX][0][0].mem_bw,
+-				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw);
++				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw, 0, 0);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "failed to set bandwidth request\n");
+ 
