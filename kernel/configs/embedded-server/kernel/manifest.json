@@ -129,7 +129,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext3",
+  "deb_version": "6.18.64-1+esnext4",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
@@ -636,6 +636,11 @@
     {
       "path": "patches/ufs/0003-clk-qcom-gcc-msm8998-keep-ufs-ice-and-noc-clks-unused.patch",
       "sha256": "c2dde0aa5417c75af8e24f8ea67e4037c5ef0cabfa2bbf4073f9fb7539bed19d",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0287-soc-qcom-icc-bwmon-add-msm8998-cpufreq-ddr-floor.patch",
+      "sha256": "97c935866742e4a7cacb4d1926efa3ba170d4b5dac099dc6b8ba0e672fe8b697",
       "stage": "kernel"
     },
     {

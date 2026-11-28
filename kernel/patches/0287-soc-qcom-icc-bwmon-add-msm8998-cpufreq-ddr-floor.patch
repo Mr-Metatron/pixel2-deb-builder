@@ -1,0 +1,648 @@
+Subject: [PATCH] soc: qcom: icc-bwmon: couple MSM8998 DDR floor to CPU frequency
+
+Latency-bound CPU work can stall at the minimum memory clock without
+crossing a throughput interrupt threshold. Apply the MSM8998 Silver and
+Gold CPU-to-memory steps through the existing APSS bandwidth OPP voter.
+Keep the monitor thresholds driven solely by hardware traffic.
+
+Hold downward steps for 64 ms. Sample idle time only while a CPU policy
+requests extra bandwidth, and release the floor for idle tickless CPUs.
+Keep observing a high-frequency idle policy so renewed load restores its
+vote even with a fixed-frequency governor.
+
+diff --git a/drivers/soc/qcom/icc-bwmon.c b/drivers/soc/qcom/icc-bwmon.c
+--- a/drivers/soc/qcom/icc-bwmon.c
++++ b/drivers/soc/qcom/icc-bwmon.c
+@@ -6,6 +6,8 @@
+  *         previous work of Thara Gopinath and msm-4.9 downstream sources.
+  */
+ 
++#include <linux/cpu.h>
++#include <linux/cpufreq.h>
+ #include <linux/err.h>
+ #include <linux/interconnect.h>
+ #include <linux/interrupt.h>
+@@ -17,6 +19,7 @@
+ #include <linux/pm_opp.h>
+ #include <linux/regmap.h>
+ #include <linux/sizes.h>
++#include <linux/workqueue.h>
+ #define CREATE_TRACE_POINTS
+ #include "trace_icc-bwmon.h"
+ 
+@@ -170,12 +173,36 @@
+ 	u8 zone1_thres_count;
+ 	u8 zone3_thres_count;
+ 	unsigned int quirks;
++	bool has_cpufreq_floor;
+ 
+ 	const struct regmap_config *regmap_cfg;
+ 	const struct reg_field *regmap_fields;
+ 
+ 	const struct regmap_config *global_regmap_cfg;
+ 	const struct reg_field *global_regmap_fields;
++};
++
++#define BWMON_CLUSTER_CPUS	4
++#define BWMON_CLUSTERS		2
++#define BWMON_HOLD_MS		64
++#define BWMON_IDLE_START_MS	100
++#define BWMON_IDLE_POLL_MS	120
++
++struct bwmon_cluster {
++	unsigned int freq_khz;
++	unsigned int applied_floor_kbps;
++#ifdef CONFIG_CPU_FREQ
++	cpumask_t cpus;
++	struct {
++		u64 wall, idle;
++	} sample[BWMON_CLUSTER_CPUS];
++	struct work_struct decay_poke_work;
++	unsigned long hold_until;
++	bool hold_active;
++	bool idle_clamped;
++	bool poked;
++	unsigned int epoch, poke_epoch;
++#endif
+ };
+ 
+ struct icc_bwmon {
+@@ -190,6 +217,21 @@
+ 	unsigned int min_bw_kbps;
+ 	unsigned int target_kbps;
+ 	unsigned int current_kbps;
++	unsigned int meas_kbps;
++	unsigned int vote_errors;
++	struct mutex vote_lock;
++
++	/* Both vote_lock and CPU hotplug/policy locks nest outside floor_lock. */
++	struct mutex floor_lock;
++	struct bwmon_cluster cluster[BWMON_CLUSTERS];
++	unsigned int mode;
++	bool removing;
++#ifdef CONFIG_CPU_FREQ
++	struct notifier_block transition_nb, policy_nb;
++	struct delayed_work floor_work, idle_work;
++	unsigned long floor_work_at;
++	bool seed_pending;
++#endif
+ };
+ 
+ /* BWMON v4 */
+@@ -642,6 +684,500 @@
+ 	return IRQ_WAKE_THREAD;
+ }
+ 
++/* Only the MSM8998 APSS monitor has this CPU-to-DDR mapping. */
++static DEFINE_MUTEX(bwmon_floor_ctl_lock);
++static struct icc_bwmon *active_bwmon;
++static unsigned int cpufreq_floor = 1;
++
++static unsigned int bwmon_effective_floor(struct icc_bwmon *bwmon)
++{
++	lockdep_assert_held(&bwmon->floor_lock);
++
++	if (!bwmon->data->has_cpufreq_floor || !bwmon->mode)
++		return 0;
++	if (bwmon->mode == 1)
++		return max(bwmon->cluster[0].applied_floor_kbps,
++			   bwmon->cluster[1].applied_floor_kbps);
++	return clamp(bwmon->mode, bwmon->min_bw_kbps, bwmon->max_bw_kbps);
++}
++
++/* The IRQ thread already holds the OPP covering its measured traffic. */
++static void bwmon_vote_locked(struct icc_bwmon *bwmon, struct dev_pm_opp *meas_opp)
++{
++	struct dev_pm_opp *opp = meas_opp;
++	unsigned int meas_opp_kbps = opp ? dev_pm_opp_get_bw(opp, true, 0) : 0;
++	unsigned int kbps;
++
++	lockdep_assert_held(&bwmon->vote_lock);
++	mutex_lock(&bwmon->floor_lock);
++	kbps = clamp(max(bwmon->meas_kbps, bwmon_effective_floor(bwmon)),
++		     bwmon->min_bw_kbps, bwmon->max_bw_kbps);
++	mutex_unlock(&bwmon->floor_lock);
++
++	if (!opp || kbps > meas_opp_kbps) {
++		opp = dev_pm_opp_find_bw_ceil(bwmon->dev, &kbps, 0);
++		if (IS_ERR(opp)) {
++			bwmon->vote_errors++;
++			return;
++		}
++	} else {
++		kbps = meas_opp_kbps;
++	}
++
++	if (kbps != bwmon->current_kbps) {
++		if (dev_pm_opp_set_opp(bwmon->dev, opp))
++			bwmon->vote_errors++;
++		else
++			bwmon->current_kbps = kbps;
++	}
++	if (opp != meas_opp)
++		dev_pm_opp_put(opp);
++}
++
++#ifdef CONFIG_CPU_FREQ
++static unsigned int bwmon_raw_floor(unsigned int cluster, unsigned int khz)
++{
++	static const struct {
++		unsigned int khz, kbps;
++	} ladder[BWMON_CLUSTERS][5] = {
++		{ { 1900800, 8135902 }, { 1555200, 6143607 }, { 1324800, 4375708 } },
++		{ { 2208000, 14431552 }, { 1958400, 12439258 }, { 1728000, 8135902 },
++		  { 1344000, 6143607 }, { 1132800, 4375708 } },
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(ladder[cluster]); i++)
++		if (khz >= ladder[cluster][i].khz)
++			return ladder[cluster][i].kbps;
++	return 0;
++}
++
++static int bwmon_policy_cluster(struct cpufreq_policy *policy)
++{
++	unsigned int first = cpumask_first(policy->related_cpus);
++	unsigned int last = cpumask_last(policy->related_cpus);
++
++	if (first >= nr_cpu_ids || first >= BWMON_CLUSTERS * BWMON_CLUSTER_CPUS ||
++	    first / BWMON_CLUSTER_CPUS != last / BWMON_CLUSTER_CPUS)
++		return -1;
++	return first / BWMON_CLUSTER_CPUS;
++}
++
++/* A new hold or policy seed must never postpone an earlier wakeup. */
++static void bwmon_queue_floor(struct icc_bwmon *bwmon, unsigned long delay)
++{
++	unsigned long at = jiffies + delay;
++
++	lockdep_assert_held(&bwmon->floor_lock);
++	if (!delayed_work_pending(&bwmon->floor_work) ||
++	    time_before(at, bwmon->floor_work_at)) {
++		bwmon->floor_work_at = at;
++		mod_delayed_work(system_highpri_wq, &bwmon->floor_work, delay);
++	}
++}
++
++static void bwmon_schedule_idle(struct icc_bwmon *bwmon, unsigned int delay_ms)
++{
++	int i;
++
++	for (i = 0; bwmon->mode == 1 && i < BWMON_CLUSTERS; i++)
++		if (bwmon_raw_floor(i, bwmon->cluster[i].freq_khz)) {
++			queue_delayed_work(system_unbound_wq, &bwmon->idle_work,
++					   msecs_to_jiffies(delay_ms));
++			return;
++		}
++	cancel_delayed_work(&bwmon->idle_work);
++}
++
++static void bwmon_set_freq(struct icc_bwmon *bwmon, int id, unsigned int khz,
++			   bool removed)
++{
++	struct bwmon_cluster *c = &bwmon->cluster[id];
++	unsigned int old = c->freq_khz, target = bwmon_raw_floor(id, khz);
++	bool active_changed = !!target != !!bwmon_raw_floor(id, old);
++
++	lockdep_assert_held(&bwmon->floor_lock);
++	if (bwmon->removing || (old == khz && !removed))
++		return;
++	c->freq_khz = khz;
++	c->epoch++;
++	c->poked = false;
++	if (bwmon->mode != 1)
++		return;
++
++	if (active_changed || removed) {
++		c->idle_clamped = false;
++		memset(c->sample, 0, sizeof(c->sample));
++	}
++	if (khz > old)
++		c->idle_clamped = false;
++
++	/* Keep the original hold when a rebound still needs less bandwidth. */
++	if (removed || c->idle_clamped || target >= c->applied_floor_kbps) {
++		unsigned int floor = c->idle_clamped ? 0 : target;
++
++		c->hold_active = false;
++		if (c->applied_floor_kbps != floor || (khz > old && floor)) {
++			c->applied_floor_kbps = floor;
++			bwmon_queue_floor(bwmon, 0);
++		}
++	} else if (!c->hold_active) {
++		c->hold_active = true;
++		c->hold_until = jiffies + msecs_to_jiffies(BWMON_HOLD_MS);
++		bwmon_queue_floor(bwmon, msecs_to_jiffies(BWMON_HOLD_MS));
++	}
++	if (active_changed)
++		bwmon_schedule_idle(bwmon, BWMON_IDLE_START_MS);
++}
++
++static int bwmon_transition(struct notifier_block *nb, unsigned long event, void *data)
++{
++	struct icc_bwmon *bwmon = container_of(nb, struct icc_bwmon, transition_nb);
++	struct cpufreq_freqs *freqs = data;
++	int id = bwmon_policy_cluster(freqs->policy);
++
++	if (event == CPUFREQ_POSTCHANGE && id >= 0) {
++		mutex_lock(&bwmon->floor_lock);
++		cpumask_copy(&bwmon->cluster[id].cpus, freqs->policy->related_cpus);
++		bwmon_set_freq(bwmon, id, freqs->new, false);
++		mutex_unlock(&bwmon->floor_lock);
++	}
++	return NOTIFY_OK;
++}
++
++static int bwmon_policy_event(struct notifier_block *nb, unsigned long event, void *data)
++{
++	struct icc_bwmon *bwmon = container_of(nb, struct icc_bwmon, policy_nb);
++	int id = bwmon_policy_cluster(data);
++
++	if (id < 0)
++		return NOTIFY_DONE;
++	mutex_lock(&bwmon->floor_lock);
++	if (!bwmon->removing && event == CPUFREQ_CREATE_POLICY) {
++		/* The core populates policy->cur after this notification. */
++		bwmon->seed_pending = true;
++		bwmon_queue_floor(bwmon, msecs_to_jiffies(20));
++	} else if (event == CPUFREQ_REMOVE_POLICY) {
++		bwmon_set_freq(bwmon, id, 0, true);
++	}
++	mutex_unlock(&bwmon->floor_lock);
++	return NOTIFY_OK;
++}
++
++static void bwmon_seed_cluster_freqs(struct icc_bwmon *bwmon)
++{
++	unsigned long seen = 0;
++	unsigned int cpu;
++
++	cpus_read_lock();
++	for_each_online_cpu(cpu) {
++		struct cpufreq_policy *policy = cpufreq_cpu_get(cpu);
++		int id;
++
++		if (!policy)
++			continue;
++		down_read(&policy->rwsem);
++		id = bwmon_policy_cluster(policy);
++		/* The policy reference can outlive offlining. */
++		if (id >= 0 && !(seen & BIT(id)) &&
++		    cpumask_test_cpu(cpu, policy->cpus)) {
++			seen |= BIT(id);
++			mutex_lock(&bwmon->floor_lock);
++			/* A POSTCHANGE may have supplied a newer sample already. */
++			if (!bwmon->cluster[id].freq_khz) {
++				cpumask_copy(&bwmon->cluster[id].cpus, policy->related_cpus);
++				bwmon_set_freq(bwmon, id, policy->cur, false);
++			}
++			mutex_unlock(&bwmon->floor_lock);
++		}
++		up_read(&policy->rwsem);
++		cpufreq_cpu_put(policy);
++	}
++	cpus_read_unlock();
++}
++
++static void bwmon_floor_work(struct work_struct *work)
++{
++	struct icc_bwmon *bwmon = container_of(to_delayed_work(work),
++					       struct icc_bwmon, floor_work);
++	unsigned long now;
++	bool seed;
++	int i;
++
++	mutex_lock(&bwmon->floor_lock);
++	seed = bwmon->seed_pending && !bwmon->removing;
++	bwmon->seed_pending = false;
++	mutex_unlock(&bwmon->floor_lock);
++	if (seed)
++		bwmon_seed_cluster_freqs(bwmon);
++
++	mutex_lock(&bwmon->vote_lock);
++	mutex_lock(&bwmon->floor_lock);
++	if (bwmon->removing || bwmon->mode != 1) {
++		mutex_unlock(&bwmon->floor_lock);
++		mutex_unlock(&bwmon->vote_lock);
++		return;
++	}
++	now = jiffies;
++	for (i = 0; i < BWMON_CLUSTERS; i++) {
++		struct bwmon_cluster *c = &bwmon->cluster[i];
++
++		if (!c->hold_active)
++			continue;
++		if (time_before(now, c->hold_until)) {
++			bwmon_queue_floor(bwmon, c->hold_until - now);
++		} else {
++			c->hold_active = false;
++			c->applied_floor_kbps = bwmon_raw_floor(i, c->freq_khz);
++		}
++	}
++	mutex_unlock(&bwmon->floor_lock);
++	bwmon_vote_locked(bwmon, NULL);
++	mutex_unlock(&bwmon->vote_lock);
++}
++
++static void bwmon_decay_poke(struct work_struct *work)
++{
++	/* Running a worker on the cluster gives schedutil a PELT update. */
++}
++
++static void bwmon_sample_idle(struct icc_bwmon *bwmon, int id)
++{
++	struct bwmon_cluster *c = &bwmon->cluster[id];
++	unsigned int floor = bwmon_raw_floor(id, c->freq_khz);
++	bool valid = true, busy = false;
++	unsigned int cpu;
++	cpumask_t online;
++
++	if (!floor)
++		return;
++	cpumask_and(&online, &c->cpus, cpu_online_mask);
++	for_each_cpu(cpu, &c->cpus) {
++		typeof(c->sample[0]) *prev = &c->sample[cpu % BWMON_CLUSTER_CPUS];
++		u64 wall, idle, d_wall, d_idle;
++
++		if (!cpumask_test_cpu(cpu, &online)) {
++			prev->wall = 0;
++			continue;
++		}
++		idle = get_cpu_idle_time(cpu, &wall, 1);
++		d_wall = wall - prev->wall;
++		d_idle = idle - prev->idle;
++		/* One busy core is sufficient to keep the cluster floor. */
++		if (!prev->wall || wall <= prev->wall || idle < prev->idle ||
++		    d_wall > 4 * BWMON_IDLE_POLL_MS * USEC_PER_MSEC)
++			valid = false;
++		else if ((d_wall - min(d_wall, d_idle)) * 100 >= 2 * d_wall)
++			busy = true;
++		prev->wall = wall;
++		prev->idle = idle;
++	}
++
++	if (busy) {
++		c->poked = false;
++		if (!c->idle_clamped)
++			return;
++		c->idle_clamped = false;
++		c->applied_floor_kbps = floor;
++	} else if (!valid || c->idle_clamped) {
++		c->poked = false;
++		return;
++	} else if (!cpumask_empty(&online) && (!c->poked || c->poke_epoch != c->epoch)) {
++		c->poked = schedule_work_on(cpumask_first(&online), &c->decay_poke_work);
++		c->poke_epoch = c->epoch;
++		return;
++	} else {
++		c->idle_clamped = true;
++		c->applied_floor_kbps = 0;
++	}
++	c->hold_active = false;
++	bwmon_queue_floor(bwmon, 0);
++}
++
++static void bwmon_idle_work(struct work_struct *work)
++{
++	struct icc_bwmon *bwmon = container_of(to_delayed_work(work),
++					       struct icc_bwmon, idle_work);
++	int i;
++
++	cpus_read_lock();
++	mutex_lock(&bwmon->floor_lock);
++	if (!bwmon->removing && bwmon->mode == 1) {
++		for (i = 0; i < BWMON_CLUSTERS; i++)
++			bwmon_sample_idle(bwmon, i);
++		bwmon_schedule_idle(bwmon, BWMON_IDLE_POLL_MS);
++	}
++	mutex_unlock(&bwmon->floor_lock);
++	cpus_read_unlock();
++}
++
++static void bwmon_reset_auto(struct icc_bwmon *bwmon)
++{
++	int i;
++
++	for (i = 0; i < BWMON_CLUSTERS; i++) {
++		struct bwmon_cluster *c = &bwmon->cluster[i];
++
++		c->hold_active = false;
++		c->idle_clamped = false;
++		c->poked = false;
++		memset(c->sample, 0, sizeof(c->sample));
++		c->applied_floor_kbps = bwmon->mode == 1 ? bwmon_raw_floor(i, c->freq_khz) : 0;
++	}
++	bwmon_schedule_idle(bwmon, BWMON_IDLE_START_MS);
++}
++
++static int bwmon_register_cpufreq(struct icc_bwmon *bwmon)
++{
++	int i, ret;
++
++	INIT_DELAYED_WORK(&bwmon->floor_work, bwmon_floor_work);
++	INIT_DELAYED_WORK(&bwmon->idle_work, bwmon_idle_work);
++	for (i = 0; i < BWMON_CLUSTERS; i++)
++		INIT_WORK(&bwmon->cluster[i].decay_poke_work, bwmon_decay_poke);
++
++	bwmon->transition_nb.notifier_call = bwmon_transition;
++	bwmon->policy_nb.notifier_call = bwmon_policy_event;
++	ret = cpufreq_register_notifier(&bwmon->transition_nb, CPUFREQ_TRANSITION_NOTIFIER);
++	if (ret)
++		return ret;
++	ret = cpufreq_register_notifier(&bwmon->policy_nb, CPUFREQ_POLICY_NOTIFIER);
++	if (ret) {
++		cpufreq_unregister_notifier(&bwmon->transition_nb, CPUFREQ_TRANSITION_NOTIFIER);
++		return ret;
++	}
++	mutex_lock(&bwmon->floor_lock);
++	bwmon->seed_pending = true;
++	bwmon_queue_floor(bwmon, msecs_to_jiffies(20));
++	mutex_unlock(&bwmon->floor_lock);
++	return 0;
++}
++
++static void bwmon_unregister_cpufreq(struct icc_bwmon *bwmon)
++{
++	int i;
++
++	cpufreq_unregister_notifier(&bwmon->policy_nb, CPUFREQ_POLICY_NOTIFIER);
++	cpufreq_unregister_notifier(&bwmon->transition_nb, CPUFREQ_TRANSITION_NOTIFIER);
++	cancel_delayed_work_sync(&bwmon->floor_work);
++	cancel_delayed_work_sync(&bwmon->idle_work);
++	for (i = 0; i < BWMON_CLUSTERS; i++)
++		cancel_work_sync(&bwmon->cluster[i].decay_poke_work);
++}
++#else
++static void bwmon_reset_auto(struct icc_bwmon *bwmon)
++{
++}
++
++static int bwmon_register_cpufreq(struct icc_bwmon *bwmon)
++{
++	return 0;
++}
++
++static void bwmon_unregister_cpufreq(struct icc_bwmon *bwmon)
++{
++}
++#endif
++
++static void bwmon_set_mode(struct icc_bwmon *bwmon, unsigned int mode)
++{
++	mutex_lock(&bwmon->vote_lock);
++	mutex_lock(&bwmon->floor_lock);
++	if (bwmon->mode != mode) {
++		bwmon->mode = mode;
++		bwmon_reset_auto(bwmon);
++	}
++	mutex_unlock(&bwmon->floor_lock);
++	bwmon_vote_locked(bwmon, NULL);
++	mutex_unlock(&bwmon->vote_lock);
++}
++
++static int bwmon_set_param(const char *val, const struct kernel_param *kp)
++{
++	unsigned int mode;
++	int ret = kstrtouint(val, 0, &mode);
++
++	if (ret)
++		return ret;
++	if (mode > 1 && mode < 100000)
++		return -EINVAL;
++	mutex_lock(&bwmon_floor_ctl_lock);
++	cpufreq_floor = mode;
++	if (active_bwmon)
++		bwmon_set_mode(active_bwmon, mode);
++	mutex_unlock(&bwmon_floor_ctl_lock);
++	return 0;
++}
++
++static int bwmon_status(char *buf, const struct kernel_param *kp)
++{
++	struct icc_bwmon *bwmon;
++	int len;
++
++	mutex_lock(&bwmon_floor_ctl_lock);
++	bwmon = active_bwmon;
++	if (bwmon) {
++		mutex_lock(&bwmon->vote_lock);
++		mutex_lock(&bwmon->floor_lock);
++		len = sysfs_emit(buf, "mode=%u meas_kbps=%u floor_kbps=%u voted_kbps=%u silver_khz=%u gold_khz=%u vote_errors=%u\n",
++				 bwmon->mode, bwmon->meas_kbps, bwmon_effective_floor(bwmon),
++				 bwmon->current_kbps, bwmon->cluster[0].freq_khz,
++				 bwmon->cluster[1].freq_khz, bwmon->vote_errors);
++		mutex_unlock(&bwmon->floor_lock);
++		mutex_unlock(&bwmon->vote_lock);
++	} else {
++		len = sysfs_emit(buf, "inactive\n");
++	}
++	mutex_unlock(&bwmon_floor_ctl_lock);
++	return len;
++}
++
++static const struct kernel_param_ops bwmon_mode_ops = {
++	.set = bwmon_set_param,
++	.get = param_get_uint,
++};
++module_param_cb(cpufreq_floor, &bwmon_mode_ops, &cpufreq_floor, 0644);
++MODULE_PARM_DESC(cpufreq_floor, "MSM8998 DDR floor: 0=off, 1=auto, >=100000=fixed kB/s");
++
++static const struct kernel_param_ops bwmon_status_ops = {
++	.get = bwmon_status,
++};
++module_param_cb(cpufreq_floor_status, &bwmon_status_ops, NULL, 0444);
++MODULE_PARM_DESC(cpufreq_floor_status, "MSM8998 CPU frequencies and DDR bandwidth votes");
++
++static int bwmon_cpufreq_floor_init(struct icc_bwmon *bwmon)
++{
++	int ret;
++
++	if (!bwmon->data->has_cpufreq_floor)
++		return 0;
++	mutex_lock(&bwmon_floor_ctl_lock);
++	if (active_bwmon) {
++		ret = -EBUSY;
++	} else {
++		ret = bwmon_register_cpufreq(bwmon);
++		if (!ret) {
++			bwmon_set_mode(bwmon, cpufreq_floor);
++			active_bwmon = bwmon;
++		}
++	}
++	mutex_unlock(&bwmon_floor_ctl_lock);
++	return ret;
++}
++
++static void bwmon_cpufreq_floor_exit(struct icc_bwmon *bwmon)
++{
++	if (!bwmon->data->has_cpufreq_floor)
++		return;
++	mutex_lock(&bwmon_floor_ctl_lock);
++	active_bwmon = NULL;
++	mutex_lock(&bwmon->floor_lock);
++	bwmon->removing = true;
++	mutex_unlock(&bwmon->floor_lock);
++	mutex_unlock(&bwmon_floor_ctl_lock);
++	bwmon_unregister_cpufreq(bwmon);
++}
++
+ static irqreturn_t bwmon_intr_thread(int irq, void *dev_id)
+ {
+ 	struct icc_bwmon *bwmon = dev_id;
+@@ -686,13 +1222,11 @@
+ 	bwmon_enable(bwmon, irq_enable);
+ 
+ 	trace_qcom_bwmon_update(dev_name(bwmon->dev), meas_kbps, up_kbps, down_kbps);
+-	if (bwmon->target_kbps == bwmon->current_kbps)
+-		goto out;
+-
+-	dev_pm_opp_set_opp(bwmon->dev, target_opp);
+-	bwmon->current_kbps = bwmon->target_kbps;
+-
+-out:
++	mutex_lock(&bwmon->vote_lock);
++	bwmon->meas_kbps = meas_kbps;
++	bwmon_vote_locked(bwmon, target_opp);
++	mutex_unlock(&bwmon->vote_lock);
++
+ 	dev_pm_opp_put(target_opp);
+ 	if (!IS_ERR(opp))
+ 		dev_pm_opp_put(opp);
+@@ -788,6 +1322,8 @@
+ 	dev_pm_opp_put(opp);
+ 
+ 	bwmon->dev = dev;
++	mutex_init(&bwmon->vote_lock);
++	mutex_init(&bwmon->floor_lock);
+ 
+ 	bwmon_disable(bwmon);
+ 
+@@ -804,6 +1340,13 @@
+ 	platform_set_drvdata(pdev, bwmon);
+ 	bwmon_start(bwmon);
+ 
++	ret = bwmon_cpufreq_floor_init(bwmon);
++	if (ret) {
++		bwmon_disable(bwmon);
++		free_irq(bwmon->irq, bwmon);
++		return dev_err_probe(dev, ret, "failed to initialize MSM8998 CPU-freq DDR floor\n");
++	}
++
+ 	return 0;
+ }
+ 
+@@ -811,11 +1354,13 @@
+ {
+ 	struct icc_bwmon *bwmon = platform_get_drvdata(pdev);
+ 
++	bwmon_cpufreq_floor_exit(bwmon);
+ 	bwmon_disable(bwmon);
+ 	free_irq(bwmon->irq, bwmon);
+ }
+ 
+ static const struct icc_bwmon_data msm8998_bwmon_data = {
++	.has_cpufreq_floor = true,
+ 	.sample_ms = 4,
+ 	.count_unit_kb = 1024,
+ 	.zone1_thres_count = 16,
