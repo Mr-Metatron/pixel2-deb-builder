@@ -291,7 +291,7 @@ if [ -d /run/systemd/system ]; then
 fi
 SCRIPT
   chmod 0755 "$pkg/DEBIAN/"{postinst,prerm,postrm}
-  pack_deb "pixel2-control-centerd" "1.0.0-4" "arm64" "$pkg" \
+  pack_deb "pixel2-control-centerd" "1.0.0-5" "arm64" "$pkg" \
     "libc6 (>= 2.38), libjson-c5, libsystemd0, libnl-3-200, libnl-genl-3-200, libnl-route-3-200, qbootctl, systemd" "" \
     "Pixel 2 control center telemetry and privileged actions" "pixel2-control-centerd@${BUILD_COMMIT:-local}"
 }

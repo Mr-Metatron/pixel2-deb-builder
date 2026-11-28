@@ -1215,10 +1215,13 @@ static Json *dispatch(struct daemon *daemon, Json *request)
     }
     Json *reply = json_object_new_object();
     json_object_object_add(reply, "ok", json_object_new_boolean(!error));
-    if (error)
+    if (error) {
         json_object_object_add(reply, "error", str(error));
-    else
+    } else if (is(op, "action") && json_object_get_boolean(member(request, "fast"))) {
+        json_object_object_add(reply, "sample", NULL);
+    } else {
         json_object_object_add(reply, "sample", sample(daemon));
+    }
     return reply;
 }
 
