@@ -322,35 +322,15 @@ done:
 
 enum { SSH, DOCKER, LXC, PROXY, WEB, ENDPOINTS };
 
-static Json *http_status(char *response, size_t length)
-{
-    int status;
-    char *body = strstr(response, "\r\n\r\n");
-    if (!body || sscanf(response, "HTTP/%*d.%*d %d", &status) != 1 || status != 200)
-        return NULL;
-    body += 4;
-    Json *result = parse_object(body, length - (size_t)(body - response));
-    Json *core;
-    if (result && json_object_object_get_ex(result, "active_core", &core))
-        return result;
-    json_object_put(result);
-    return NULL;
-}
-
 static void close_poll_fd(struct pollfd *fd)
 {
     close(fd->fd);
     fd->fd = -1;
 }
 
-static Json *endpoints(struct sockaddr_in backend, bool connected[ENDPOINTS])
+static void endpoints(struct sockaddr_in backend, bool connected[ENDPOINTS])
 {
     const uint16_t ports[ENDPOINTS] = {22, 8081, 0, 9090, 9091};
-    static const char request[] = "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1:9091\r\n\r\n";
-    char response[65537];
-    size_t sent = 0, received = 0;
-    bool sent_request = false;
-    Json *status = NULL;
     struct pollfd fds[ENDPOINTS];
     int64_t deadline = monotonic_ms() + 150;
 
@@ -381,50 +361,16 @@ static Json *endpoints(struct sockaddr_in backend, bool connected[ENDPOINTS])
             struct pollfd *fd = &fds[i];
             if (!fd->revents)
                 continue;
-            if (!connected[i]) {
-                int error;
-                socklen_t size = sizeof(error);
-                if (getsockopt(fd->fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0 || error) {
-                    close_poll_fd(fd);
-                    continue;
-                }
+            int error;
+            socklen_t size = sizeof(error);
+            if (getsockopt(fd->fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && !error)
                 connected[i] = true;
-                if (i != WEB) {
-                    close_poll_fd(fd);
-                    continue;
-                }
-            }
-            if (!sent_request) {
-                ssize_t bytes = send(fd->fd, request + sent, sizeof(request) - 1 - sent, MSG_NOSIGNAL);
-                if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
-                    continue;
-                if (bytes <= 0) {
-                    close_poll_fd(fd);
-                    continue;
-                }
-                sent += (size_t)bytes;
-                if (sent == sizeof(request) - 1) {
-                    sent_request = true;
-                    fd->events = POLLIN;
-                }
-                continue;
-            }
-            ssize_t bytes = recv(fd->fd, response + received, sizeof(response) - 1 - received, 0);
-            if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
-                continue;
-            if (bytes > 0)
-                received += (size_t)bytes;
-            response[received] = '\0';
-            if (bytes >= 0)
-                status = http_status(response, received);
-            if (status || bytes <= 0 || received == sizeof(response) - 1)
-                close_poll_fd(fd);
+            close_poll_fd(fd);
         }
     }
     for (size_t i = 0; i < COUNT(fds); i++)
         if (fds[i].fd >= 0)
             close_poll_fd(&fds[i]);
-    return status;
 }
 
 struct link {
@@ -641,9 +587,16 @@ struct wifi_sample {
     int stations;
 };
 
+struct wifi_query_ctx {
+    struct wifi_sample *sample;
+    int err;
+    bool dump;
+};
+
 static int wifi_message(struct nl_msg *message, void *data)
 {
-    struct wifi_sample *sample = data;
+    struct wifi_query_ctx *ctx = data;
+    struct wifi_sample *sample = ctx->sample;
     struct nlattr *attributes[NL80211_ATTR_MAX + 1] = {0};
     if (genlmsg_parse(nlmsg_hdr(message), 0, attributes, NL80211_ATTR_MAX, NULL) < 0)
         return NL_SKIP;
@@ -678,6 +631,10 @@ static int wifi_message(struct nl_msg *message, void *data)
                 sample->rssi = (int8_t)nla_get_u8(sig);
             }
         }
+    }
+    if (!ctx->dump && !(nlmsg_hdr(message)->nlmsg_flags & NLM_F_MULTI)) {
+        ctx->err = 0;
+        return NL_STOP;
     }
     return NL_OK;
 }
@@ -715,28 +672,29 @@ static bool wifi_query(struct nl_sock *socket, int family, int command,
         nl_cb_put(cb);
         return false;
     }
-    int flags = command == NL80211_CMD_GET_STATION ? NLM_F_DUMP : 0;
-    int err = 1;
-    nl_cb_err(cb, NL_CB_CUSTOM, wifi_error_cb, &err);
-    nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, wifi_finish_cb, &err);
-    nl_cb_set(cb, NL_CB_ACK, NL_CB_CUSTOM, wifi_ack_cb, &err);
-    nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, wifi_message, sample);
+    bool dump = command == NL80211_CMD_GET_STATION;
+    int flags = dump ? NLM_F_DUMP : 0;
+    struct wifi_query_ctx ctx = {.sample = sample, .err = 1, .dump = dump};
+    nl_cb_err(cb, NL_CB_CUSTOM, wifi_error_cb, &ctx.err);
+    nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, wifi_finish_cb, &ctx.err);
+    nl_cb_set(cb, NL_CB_ACK, NL_CB_CUSTOM, wifi_ack_cb, &ctx.err);
+    nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, wifi_message, &ctx);
     if (genlmsg_put(message, NL_AUTO_PORT, NL_AUTO_SEQ, family, 0, flags, command, 0) &&
         nla_put_u32(message, NL80211_ATTR_IFINDEX, index) == 0 &&
         nl_send_auto(socket, message) >= 0) {
-        while (err > 0) {
+        while (ctx.err > 0) {
             int rc = nl_recvmsgs(socket, cb);
             if (rc < 0) {
-                err = rc;
+                ctx.err = rc;
                 break;
             }
         }
     } else {
-        err = -1;
+        ctx.err = -1;
     }
     nl_cb_put(cb);
     nlmsg_free(message);
-    return err == 0;
+    return ctx.err == 0;
 }
 
 static void collect_wifi(const struct daemon *daemon, Json *network)
@@ -853,18 +811,26 @@ static Json *network_sample(const struct daemon *daemon, sd_bus *bus)
     json_object_object_add(network, "radios", radios);
 
     bool connected[ENDPOINTS] = {0};
-    Json *status = daemon->live ? endpoints(lxc_backend(bus), connected) : NULL;
-    const char *core = string_value(member(status, "active_core"));
+    if (daemon->live)
+        endpoints(lxc_backend(bus), connected);
+    const char *core = NULL;
+    if (daemon->live) {
+        if (unit_active(bus, "pixel2-proxy-mihomo.service"))
+            core = "mihomo";
+        else if (unit_active(bus, "pixel2-proxy-sing-box.service"))
+            core = "sing-box";
+        else if (connected[WEB])
+            core = "off";
+    }
     json_object_object_add(network, "core", str(core));
     Json *services = json_object_new_object();
     json_object_object_add(services, "SSH :22", json_object_new_boolean(connected[SSH]));
     json_object_object_add(services, "Docker :8081", json_object_new_boolean(connected[DOCKER]));
     json_object_object_add(services, "LXC :8082", json_object_new_boolean(connected[LXC]));
-    json_object_object_add(services, "WebUI :9091", json_object_new_boolean(status != NULL));
+    json_object_object_add(services, "WebUI :9091", json_object_new_boolean(connected[WEB]));
     json_object_object_add(services, "Proxy :9090", is(core, "mihomo") || is(core, "sing-box") ?
                            json_object_new_boolean(connected[PROXY]) : NULL);
     json_object_object_add(network, "services", services);
-    json_object_put(status);
     return network;
 }
 
