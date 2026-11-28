@@ -1269,7 +1269,7 @@ static void send_reply(int fd, Json *reply)
     free(line);
 }
 
-static void serve(struct daemon *daemon, int listener, uid_t mobile_uid)
+static void serve(struct daemon *daemon, int listener, uid_t allowed_uid)
 {
     struct pollfd waiting = {.fd = listener, .events = POLLIN};
     for (;;) {
@@ -1289,7 +1289,7 @@ static void serve(struct daemon *daemon, int listener, uid_t mobile_uid)
         struct ucred peer;
         socklen_t size = sizeof(peer);
         if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
-            size == sizeof(peer) && (peer.uid == 0 || peer.uid == mobile_uid)) {
+            size == sizeof(peer) && (peer.uid == 0 || peer.uid == allowed_uid)) {
             Json *request = read_request(client);
             Json *reply = dispatch(daemon, request);
             send_reply(client, reply);
@@ -1329,8 +1329,8 @@ static int make_listener(const char *path)
 
 int main(int argc, char *argv[])
 {
-    struct passwd *mobile = getpwnam("mobile");
-    uid_t mobile_uid = mobile ? mobile->pw_uid : 10000;
+    struct passwd *account = getpwnam("user");
+    uid_t allowed_uid = account ? account->pw_uid : 10000;
     const char *root = "/", *socket_path = getenv("PIXEL2_CC_SOCKET");
     if (!socket_path || !*socket_path)
         socket_path = SOCKET_PATH;
@@ -1350,7 +1350,7 @@ int main(int argc, char *argv[])
                 fprintf(stderr, "Invalid UID: %s\n", arg);
                 return EXIT_FAILURE;
             }
-            mobile_uid = (uid_t)value;
+            allowed_uid = (uid_t)value;
         } else {
             fprintf(stderr, "Usage: %s [--socket PATH] [--root DIR] [--allow-uid UID]\n", argv[0]);
             return EXIT_FAILURE;
@@ -1372,7 +1372,7 @@ int main(int argc, char *argv[])
         perror(socket_path);
         return EXIT_FAILURE;
     }
-    serve(&daemon, listener, mobile_uid);
+    serve(&daemon, listener, allowed_uid);
     close(listener);
     unlink(socket_path);
     return EXIT_FAILURE;
