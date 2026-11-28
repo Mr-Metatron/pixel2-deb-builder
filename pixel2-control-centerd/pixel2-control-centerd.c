@@ -346,7 +346,7 @@ static void close_poll_fd(struct pollfd *fd)
 static Json *endpoints(struct sockaddr_in backend, bool connected[ENDPOINTS])
 {
     const uint16_t ports[ENDPOINTS] = {22, 8081, 0, 9090, 9091};
-    static const char request[] = "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+    static const char request[] = "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1:9091\r\n\r\n";
     char response[65537];
     size_t sent = 0, received = 0;
     bool sent_request = false;
@@ -669,13 +669,38 @@ static int wifi_message(struct nl_msg *message, void *data)
         struct nlattr *fields[NL80211_STA_INFO_MAX + 1] = {0};
         sample->stations++;
         if (nla_parse_nested(fields, NL80211_STA_INFO_MAX,
-                             attributes[NL80211_ATTR_STA_INFO], NULL) >= 0 &&
-            fields[NL80211_STA_INFO_SIGNAL] && nla_len(fields[NL80211_STA_INFO_SIGNAL]) == 1) {
-            sample->have_rssi = true;
-            sample->rssi = (int8_t)nla_get_u8(fields[NL80211_STA_INFO_SIGNAL]);
+                             attributes[NL80211_ATTR_STA_INFO], NULL) >= 0) {
+            struct nlattr *sig = fields[NL80211_STA_INFO_SIGNAL];
+            if (!sig || nla_len(sig) != 1)
+                sig = fields[NL80211_STA_INFO_SIGNAL_AVG];
+            if (sig && nla_len(sig) == 1) {
+                sample->have_rssi = true;
+                sample->rssi = (int8_t)nla_get_u8(sig);
+            }
         }
     }
     return NL_OK;
+}
+
+static int wifi_error_cb(struct sockaddr_nl *nla, struct nlmsgerr *err, void *arg)
+{
+    (void)nla;
+    *(int *)arg = err->error;
+    return NL_STOP;
+}
+
+static int wifi_finish_cb(struct nl_msg *msg, void *arg)
+{
+    (void)msg;
+    *(int *)arg = 0;
+    return NL_SKIP;
+}
+
+static int wifi_ack_cb(struct nl_msg *msg, void *arg)
+{
+    (void)msg;
+    *(int *)arg = 0;
+    return NL_STOP;
 }
 
 static bool wifi_query(struct nl_sock *socket, int family, int command,
@@ -684,17 +709,34 @@ static bool wifi_query(struct nl_sock *socket, int family, int command,
     if (!index)
         return false;
     struct nl_msg *message = nlmsg_alloc();
-    if (!message)
+    struct nl_cb *cb = nl_cb_alloc(NL_CB_DEFAULT);
+    if (!message || !cb) {
+        nlmsg_free(message);
+        nl_cb_put(cb);
         return false;
+    }
     int flags = command == NL80211_CMD_GET_STATION ? NLM_F_DUMP : 0;
-    int result = -1;
+    int err = 1;
+    nl_cb_err(cb, NL_CB_CUSTOM, wifi_error_cb, &err);
+    nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, wifi_finish_cb, &err);
+    nl_cb_set(cb, NL_CB_ACK, NL_CB_CUSTOM, wifi_ack_cb, &err);
+    nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, wifi_message, sample);
     if (genlmsg_put(message, NL_AUTO_PORT, NL_AUTO_SEQ, family, 0, flags, command, 0) &&
         nla_put_u32(message, NL80211_ATTR_IFINDEX, index) == 0 &&
-        nl_socket_modify_cb(socket, NL_CB_VALID, NL_CB_CUSTOM, wifi_message, sample) == 0 &&
-        nl_send_auto(socket, message) >= 0)
-        result = nl_recvmsgs_default(socket);
+        nl_send_auto(socket, message) >= 0) {
+        while (err > 0) {
+            int rc = nl_recvmsgs(socket, cb);
+            if (rc < 0) {
+                err = rc;
+                break;
+            }
+        }
+    } else {
+        err = -1;
+    }
+    nl_cb_put(cb);
     nlmsg_free(message);
-    return result >= 0;
+    return err == 0;
 }
 
 static void collect_wifi(const struct daemon *daemon, Json *network)
