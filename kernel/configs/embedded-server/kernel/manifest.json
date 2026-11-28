@@ -121,11 +121,15 @@
       "sha256": "7bb483b262fae9119bba7941a3d2f486c8fed2e8599f254f90b400c09feb6a8d"
     },
     {
+      "path": "configs/embedded-server/kernel/es-walleye-hardware.fragment",
+      "sha256": "e76a016c2bbd3d670110f7b5883a16d9da898a453aba90107997ca85b9b831da"
+    },
+    {
       "path": "configs/embedded-server/kernel/es-server-delta.fragment",
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext2",
+  "deb_version": "6.18.64-1+esnext3",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
