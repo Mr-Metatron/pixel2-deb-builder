@@ -8,6 +8,8 @@
 enum layout_id {
     Full,
     Special,
+    Login,
+    LoginSpecial,
     Index, // wvkbd reserves the final slot for its internal Compose index.
     NumLayouts,
 };
@@ -117,11 +119,15 @@ static struct key keys_special[] = {
     {.type = Last},
 };
 
+#include "login-keys.h"
+
 static struct key no_compose_index[] = {{.type = Last}};
 
 static struct layout layouts[NumLayouts] = {
     [Full] = {keys_full, "latin", "full", true},
     [Special] = {keys_special, "latin", "special", false},
+    [Login] = {keys_login, "latin", "login", true},
+    [LoginSpecial] = {keys_login_special, "latin", "login_special", false},
     [Index] = {no_compose_index, "latin", NULL, false},
 };
 

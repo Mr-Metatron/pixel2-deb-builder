@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+artifacts="$(realpath "$1")"
+pages="$(realpath -m "$2")"
+keyring="$(realpath "$3")"
+dist="$pages/dists/trixie"
+index="$dist/main/binary-arm64"
+
+(cd "$artifacts" && sha256sum --strict --check SHA256SUMS.txt)
+mkdir -p "$pages/pool/main" "$index"
+for deb in "$artifacts"/*.deb; do
+  case "$(basename "$deb")" in
+    badwolf_*) continue ;;
+  esac
+  install -m 0644 "$deb" "$pages/pool/main/"
+done
+
+(
+  cd "$pages"
+  dpkg-scanpackages --arch arm64 --multiversion pool/main > "$index/Packages"
+)
+test -s "$index/Packages"
+gzip -n -9 -c "$index/Packages" > "$index/Packages.gz"
+apt-ftparchive \
+  -o APT::FTPArchive::Release::Origin="Pixel 2 Debian Builder" \
+  -o APT::FTPArchive::Release::Label="Pixel 2 Debian Builder" \
+  -o APT::FTPArchive::Release::Suite=trixie \
+  -o APT::FTPArchive::Release::Codename=trixie \
+  -o APT::FTPArchive::Release::Architectures=arm64 \
+  -o APT::FTPArchive::Release::Components=main \
+  release "$dist" > "$pages/Release.tmp"
+mv "$pages/Release.tmp" "$dist/Release"
+
+fingerprint="$(gpg --batch --with-colons --show-keys "$keyring" | awk -F: '$1=="fpr" && !fpr {fpr=$10} END {print fpr}')"
+[[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]]
+gpg --batch --yes --digest-algo SHA256 --local-user "$fingerprint!" \
+  --armor --detach-sign --output "$dist/Release.gpg" "$dist/Release"
+gpg --batch --yes --digest-algo SHA256 --local-user "$fingerprint!" \
+  --clearsign --output "$dist/InRelease" "$dist/Release"
+gpg --batch --yes --dearmor --output "$GNUPGHOME/repo-public.gpg" "$keyring"
+gpgv --keyring "$GNUPGHOME/repo-public.gpg" "$dist/Release.gpg" "$dist/Release"
+gpgv --keyring "$GNUPGHOME/repo-public.gpg" "$dist/InRelease"
+
+install -m 0644 "$keyring" "$pages/pixel2-deb-builder.asc"
+install -m 0644 "$(dirname "$0")/index.html" "$pages/index.html"

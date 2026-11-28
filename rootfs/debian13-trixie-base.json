@@ -3,11 +3,15 @@
   "suite": "trixie",
   "arch": "arm64",
   "variant": "minbase",
-  "components": ["main"],
+  "components": [
+    "main"
+  ],
   "packages": [
     "systemd",
     "systemd-sysv",
     "systemd-timesyncd",
+    "systemd-resolved",
+    "libnss-resolve",
     "udev",
     "dbus",
     "polkitd",
@@ -38,8 +42,6 @@
     "cryptsetup-bin",
     "qrtr-tools",
     "rmtfs",
-    "docker.io",
-    "docker-cli",
     "lxc",
     "uidmap",
     "libgl1-mesa-dri",
@@ -71,6 +73,9 @@
     "fonts-font-awesome",
     "fonts-dejavu-core",
     "fonts-noto-core",
+    "fonts-noto-cjk",
+    "fonts-noto-color-emoji",
+    "fonts-symbola",
     "epiphany-browser",
     "libwebkit2gtk-4.1-0"
   ]

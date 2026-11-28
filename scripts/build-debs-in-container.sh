@@ -4,7 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 SRC="/src"
 OUT="/out"
-WORK="/tmp/deb-work"
+WORK="$(mktemp -d /tmp/deb-work.XXXXXXXX)"
 BUILD_PACKAGES="${BUILD_PACKAGES:-all}"
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date +%s)}"
 export SOURCE_DATE_EPOCH
@@ -14,9 +14,10 @@ ALL_PACKAGES=(
   diag-router
   tqftpserv
   swclock-offset
-  badwolf
   wvkbd
   gtklock-virtkb-module
+  pixel2-control-centerd
+  fonts-jetbrains-mono-nerd
   mihomo
   sing-box
   zashboard
@@ -35,7 +36,8 @@ export PATH="/usr/lib/ccache:$PATH"
 apt-get update
 apt-get install -y --no-install-recommends \
   build-essential ccache ca-certificates curl dpkg-dev file gettext git gzip \
-  libcairo2-dev libgtk-3-dev liblzma-dev libpango1.0-dev libqrtr-dev \
+  libcairo2-dev libgtk-3-dev libjson-c-dev liblzma-dev libnl-genl-3-dev libnl-route-3-dev \
+  libpango1.0-dev libqrtr-dev libsystemd-dev \
   libudev-dev libwayland-bin libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-dev \
   libxml2-dev libzstd-dev linux-libc-dev meson ninja-build patch pkg-config \
   python3 scdoc systemd-dev unzip wayland-protocols xz-utils
@@ -94,7 +96,6 @@ pack_deb() {
 
 clone_pinned() {
   local repo="$1" commit="$2" dest="$3"
-  rm -rf "$dest"
   git clone --filter=blob:none "$repo" "$dest"
   git -C "$dest" checkout --detach "$commit"
 }
@@ -104,7 +105,6 @@ build_qbootctl() {
   local ver="0.2.0+git20250101.${commit:0:7}-1"
   local dir="$WORK/qbootctl"
   local pkg="$WORK/pkg-qbootctl"
-  rm -rf "$pkg"
   clone_pinned "https://github.com/linux-msm/qbootctl.git" "$commit" "$dir"
   meson setup "$dir/build" "$dir" --prefix=/usr --buildtype=release
   ninja -C "$dir/build"
@@ -119,7 +119,6 @@ build_diag_router() {
   local ver="0.4.0+git.${commit:0:7}-1"
   local dir="$WORK/diag"
   local pkg="$WORK/pkg-diag-router"
-  rm -rf "$pkg"
   clone_pinned "https://github.com/linux-msm/diag.git" "$commit" "$dir"
   make -C "$dir" -j"$(nproc)" prefix=/usr
   make -C "$dir" prefix=/usr DESTDIR="$pkg" install
@@ -133,7 +132,6 @@ build_tqftpserv() {
   local ver="1.1.1+walleye1-1"
   local dir="$WORK/tqftpserv"
   local pkg="$WORK/pkg-tqftpserv"
-  rm -rf "$pkg"
   clone_pinned "https://github.com/linux-msm/tqftpserv.git" "$commit" "$dir"
   patch -d "$dir" -p1 < "$SRC/patches/tqftpserv-readonly-mcfg.patch"
   meson setup "$dir/build" "$dir" --prefix=/usr --buildtype=release -Dsystemd-unit-prefix=/usr/lib/systemd/system
@@ -150,7 +148,6 @@ build_swclock_offset() {
   local url="https://gitlab.postmarketos.org/postmarketOS/swclock-offset/-/archive/${ver}/swclock-offset-${ver}.tar.gz"
   local dir="$WORK/swclock-offset"
   local pkg="$WORK/pkg-swclock-offset"
-  rm -rf "$dir" "$pkg"
   mkdir -p "$dir"
   curl -fsSL "$url" -o "$WORK/swclock-offset.tar.gz"
   tar -xzf "$WORK/swclock-offset.tar.gz" -C "$dir" --strip-components=1
@@ -167,7 +164,6 @@ build_badwolf() {
   local expected_sha512="5528572fab02b36727b90dce5ec758862c684777bef291c70b99bae0941debd20f717a7d50942152e3f7017c900a5c8fec8e825c86a18f499e7f35bb37c02d0c"
   local dir="$WORK/badwolf"
   local pkg="$WORK/pkg-badwolf"
-  rm -rf "$dir" "$pkg"
   mkdir -p "$dir"
   curl -fsSL "$url" -o "$WORK/badwolf.tar.gz"
   printf '%s  %s\n' "$expected_sha512" "$WORK/badwolf.tar.gz" | sha512sum -c -
@@ -186,15 +182,14 @@ build_badwolf() {
 
 build_wvkbd() {
   local tag="v0.21"
-  local ver="0.21-2"
+  local ver="0.21-3"
   local url="https://github.com/jjsullivan5196/wvkbd/archive/refs/tags/${tag}.tar.gz"
   local dir="$WORK/wvkbd"
   local pkg="$WORK/pkg-wvkbd"
-  rm -rf "$dir" "$pkg"
   mkdir -p "$dir"
   curl -fsSL "$url" -o "$WORK/wvkbd.tar.gz"
   tar -xzf "$WORK/wvkbd.tar.gz" -C "$dir" --strip-components=1
-  install -m 0644 "$SRC"/wvkbd/{config,layout}.pixel2.h "$dir/"
+  install -m 0644 "$SRC"/wvkbd/{config.pixel2.h,layout.pixel2.h,login-keys.h} "$dir/"
   # The desktop Latin keymap uses standard US shifted punctuation.
   cp "$dir/keymap.deskintl.h" "$dir/keymap.pixel2.h"
   patch -d "$dir" -p1 < "$SRC/patches/wvkbd-pixel2.patch"
@@ -204,6 +199,8 @@ build_wvkbd() {
   make -C "$dir" -j"$(nproc)" LAYOUT=pixel2 PREFIX=/usr DESTDIR="$pkg" install
 
   local pixel2="$pkg/usr/bin/wvkbd-pixel2"
+  test "$("$pixel2" -l login,login_special --list-layers)" = $'login\nlogin_special'
+  test "$("$pixel2" -l full,special --list-layers)" = $'full\nspecial'
   test "$("$pixel2" -l full,special --layers full,special \
     --landscape-layers full,special -H 250 -L 150 --hidden --no-popup \
     --bg 000000 --fg 222222 --fg-sp 333333 --press 444444 --press-sp 555555 \
@@ -213,18 +210,20 @@ build_wvkbd() {
   pack_deb "wvkbd" "$ver" "arm64" "$pkg" \
     "libc6, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libwayland-client0, libxkbcommon0" \
     $'Provides: wvkbd\nReplaces: wvkbd' \
-    "Wayland on-screen keyboard with mobintl and Pixel 2 terminal layouts" \
+    "Wayland on-screen keyboard with mobintl, terminal and login layouts" \
     "$url+pixel2-layout+wvkbd-pixel2.patch"
 }
 
 build_gtklock_virtkb_module() {
   local commit="fafbef742c582be361306ccf2d0b45cc1a09136d"
-  local ver="4.0.0+git20251029.${commit:0:7}-1"
+  local ver="4.0.0+git20251029.${commit:0:7}-2"
   local repo="https://github.com/progandy/gtklock-virtkb-module"
   local dir="$WORK/gtklock-virtkb-module"
   local pkg="$WORK/pkg-gtklock-virtkb-module"
   local libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
   clone_pinned "$repo.git" "$commit" "$dir"
+  install -m 0644 "$SRC/wvkbd/login-keys.h" "$dir/"
+  patch -d "$dir" -p1 < "$SRC/patches/gtklock-virtkb-pixel2.patch"
   make -C "$dir" -j"$(nproc)" LDFLAGS="-Wl,-z,defs" \
     LDLIBS="$(pkg-config --libs gtk+-3.0 gmodule-export-2.0) -lm"
   make -C "$dir" PREFIX=/usr LIBDIR="$libdir" DESTDIR="$pkg" install
@@ -241,14 +240,91 @@ build_gtklock_virtkb_module() {
   pack_deb "gtklock-virtkb-module" "$ver" "arm64" "$pkg" \
     "gtklock (>= 4.0.0), gtklock (<< 4.1~), libc6, libglib2.0-0t64, libgtk-3-0t64" "" \
     "On-screen password keyboard module for gtklock 4.0" \
-    "$repo@${commit}"
+    "$repo@${commit}+gtklock-virtkb-pixel2.patch"
+}
+
+build_control_centerd() {
+  local dir="$WORK/pixel2-control-centerd"
+  local pkg="$WORK/pkg-pixel2-control-centerd"
+  cp -a "$SRC/pixel2-control-centerd" "$dir"
+  make -C "$dir" -j"$(nproc)" CFLAGS="$(dpkg-buildflags --get CFLAGS)" \
+    LDFLAGS="$(dpkg-buildflags --get LDFLAGS)"
+  make -C "$dir" DESTDIR="$pkg" install
+  install -Dm0644 "$SRC/LICENSE" "$pkg/usr/share/doc/pixel2-control-centerd/copyright"
+  install -d "$pkg/DEBIAN"
+
+  cat > "$pkg/DEBIAN/postinst" <<'SCRIPT'
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+  unit=pixel2-control-centerd.service
+  if deb-systemd-helper was-enabled "$unit"; then
+    deb-systemd-helper enable "$unit" >/dev/null
+  else
+    deb-systemd-helper update-state "$unit" >/dev/null
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -n "${2:-}" ]; then
+      deb-systemd-invoke restart "$unit"
+    else
+      deb-systemd-invoke start "$unit"
+    fi
+  fi
+fi
+SCRIPT
+  cat > "$pkg/DEBIAN/prerm" <<'SCRIPT'
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  deb-systemd-invoke stop pixel2-control-centerd.service
+fi
+SCRIPT
+  cat > "$pkg/DEBIAN/postrm" <<'SCRIPT'
+#!/bin/sh
+set -eu
+if [ "$1" = purge ]; then
+  deb-systemd-helper purge pixel2-control-centerd.service >/dev/null
+fi
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+fi
+SCRIPT
+  chmod 0755 "$pkg/DEBIAN/"{postinst,prerm,postrm}
+  pack_deb "pixel2-control-centerd" "1.0.0-1" "arm64" "$pkg" \
+    "libc6 (>= 2.38), libjson-c5, libsystemd0, libnl-3-200, libnl-genl-3-200, libnl-route-3-200, qbootctl, systemd" "" \
+    "Pixel 2 control center telemetry and privileged actions" "pixel2-control-centerd@${BUILD_COMMIT:-local}"
+}
+
+build_jetbrains_mono_nerd() {
+  local ver="3.5.1"
+  local url="https://github.com/ryanoasis/nerd-fonts/releases/download/v${ver}/JetBrainsMono.tar.xz"
+  local sha256="04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf"
+  local archive="$WORK/JetBrainsMono.tar.xz"
+  local dir="$WORK/jetbrains-mono-nerd"
+  local pkg="$WORK/pkg-fonts-jetbrains-mono-nerd"
+  curl -fsSL "$url" -o "$archive"
+  printf '%s  %s\n' "$sha256" "$archive" | sha256sum --strict --check -
+  mkdir -p "$dir" "$pkg/usr/share/fonts/truetype/jetbrains-mono-nerd" "$pkg/DEBIAN"
+  tar -xJf "$archive" -C "$dir" --wildcards 'JetBrainsMonoNerdFontMono-*.ttf' OFL.txt
+  install -m 0644 "$dir"/JetBrainsMonoNerdFontMono-*.ttf "$pkg/usr/share/fonts/truetype/jetbrains-mono-nerd/"
+  install -Dm0644 "$dir/OFL.txt" "$pkg/usr/share/doc/fonts-jetbrains-mono-nerd/copyright"
+  cat > "$pkg/DEBIAN/postinst" <<'SCRIPT'
+#!/bin/sh
+set -eu
+if [ "$1" = configure ] && command -v fc-cache >/dev/null; then
+  fc-cache /usr/share/fonts/truetype/jetbrains-mono-nerd
+fi
+SCRIPT
+  chmod 0755 "$pkg/DEBIAN/postinst"
+  pack_deb "fonts-jetbrains-mono-nerd" "${ver}-1" "all" "$pkg" "" "" \
+    "Monospaced JetBrains Mono Nerd Font for terminals" "$url"
 }
 
 build_mihomo() {
   local ver="1.19.34"
   local url="https://github.com/MetaCubeX/mihomo/releases/download/v${ver}/mihomo-linux-arm64-v${ver}.gz"
   local pkg="$WORK/pkg-mihomo"
-  rm -rf "$pkg"
   mkdir -p "$pkg/usr/bin"
   curl -fsSL "$url" -o "$WORK/mihomo.gz"
   gzip -dc "$WORK/mihomo.gz" > "$pkg/usr/bin/mihomo"
@@ -264,7 +340,6 @@ build_sing_box() {
   local url="https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-linux-arm64-glibc.tar.gz"
   local dir="$WORK/sing-box"
   local pkg="$WORK/pkg-sing-box"
-  rm -rf "$dir" "$pkg"
   mkdir -p "$dir" "$pkg/usr/bin"
   curl -fsSL "$url" -o "$WORK/sing-box.tar.gz"
   tar -xzf "$WORK/sing-box.tar.gz" -C "$dir" --strip-components=1
@@ -279,7 +354,6 @@ build_zashboard() {
   local ver="3.30.0"
   local url="https://github.com/Zephyruso/zashboard/releases/download/v${ver}/dist.zip"
   local pkg="$WORK/pkg-zashboard"
-  rm -rf "$pkg"
   mkdir -p "$pkg/usr/share/pixel2-proxy/zashboard"
   curl -fsSL "$url" -o "$WORK/zashboard.zip"
   unzip -q "$WORK/zashboard.zip" -d "$WORK/zashboard-unzip"
@@ -304,6 +378,8 @@ for pkg_name in "${SELECTED[@]}"; do
     badwolf)        build_badwolf ;;
     wvkbd)          build_wvkbd ;;
     gtklock-virtkb-module) build_gtklock_virtkb_module ;;
+    pixel2-control-centerd) build_control_centerd ;;
+    fonts-jetbrains-mono-nerd) build_jetbrains_mono_nerd ;;
     mihomo)         build_mihomo ;;
     sing-box)       build_sing_box ;;
     zashboard)      build_zashboard ;;

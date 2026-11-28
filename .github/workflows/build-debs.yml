@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: Comma-separated package list or 'all' (qbootctl,diag-router,tqftpserv,swclock-offset,badwolf,wvkbd,gtklock-virtkb-module,mihomo,sing-box,zashboard)
+        description: Comma-separated package list or 'all' (qbootctl,diag-router,tqftpserv,swclock-offset,badwolf,wvkbd,gtklock-virtkb-module,pixel2-control-centerd,fonts-jetbrains-mono-nerd,mihomo,sing-box,zashboard)
         required: true
         type: string
         default: all
@@ -99,3 +99,52 @@ jobs:
               printf '| `%s` | `%s` |\n' "$file" "$digest"
             done < out/SHA256SUMS.txt
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-apt:
+    if: github.ref == 'refs/heads/main' && inputs.packages == 'all'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-debs
+          path: artifacts
+
+      - name: Install APT repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg
+
+      - name: Assemble and verify the signed APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          trap 'gpgconf --kill gpg-agent; python3 -c "import os, shutil; shutil.rmtree(os.environ[\"GNUPGHOME\"])"' EXIT
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          unset APT_GPG_PRIVATE_KEY
+          apt/build-pages.sh artifacts pages apt/pixel2-deb-builder.asc
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - uses: actions/deploy-pages@v4
+        id: deploy

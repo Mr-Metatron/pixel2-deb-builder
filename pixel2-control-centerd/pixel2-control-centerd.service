@@ -1,0 +1,14 @@
+[Unit]
+Description=Pixel 2 control center daemon
+After=dbus.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/pixel2-control-centerd
+RuntimeDirectory=pixel2-control-center
+RuntimeDirectoryMode=0755
+Restart=on-failure
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

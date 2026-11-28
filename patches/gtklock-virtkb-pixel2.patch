@@ -1,0 +1,224 @@
+--- a/source.c
++++ b/source.c
+@@ -1,7 +1,14 @@
+ #include <linux/input-event-codes.h>
+ #include "gtklock-module.h"
+ #include "keyboard.h"
+-#include "layout.mobintl.h"
++#include "login-keys.h"
++
++enum layout_id { Login, LoginSpecial };
++
++static struct layout layouts[] = {
++  [Login] = {.keys = keys_login, .name = "login", .abc = true},
++  [LoginSpecial] = {.keys = keys_login_special, .name = "login_special"},
++};
+ #include <gtk/gtk.h>
+ #include <math.h>
+ #include <stdbool.h>
+@@ -23,9 +30,6 @@
+ struct keyboard {
+   GtkWidget *revealer;
+   GtkWidget *keyboard_grid;
+-  GtkWidget *layout_button;
+-  GtkWidget *mode_button;
+-  gboolean compose;
+   gboolean shift;
+   struct layout *current_layout;
+ };
+@@ -34,92 +38,37 @@
+
+ static void gtk_grid_remove_all(GtkGrid *grid) {
+   GList *children = gtk_container_get_children(GTK_CONTAINER(grid));
+-  while (children != NULL) {
+-    gtk_container_remove(GTK_CONTAINER(grid), children->data);
+-    children = g_list_next(children);
+-  }
++  for (GList *child = children; child != NULL; child = child->next)
++    gtk_container_remove(GTK_CONTAINER(grid), child->data);
++  g_list_free(children);
+ }
+
+ static void key_pressed(GtkWidget *button, gpointer user_data) {
+   struct Window *win = (struct Window *)user_data;
+   struct key *key_data =
+       (struct key *)g_object_get_data(G_OBJECT(button), "key_data");
+-  if (key_data->type == Code || key_data->type == Copy) {
++  struct keyboard *keyboard = VIRTUAL_KEYBOARD(win);
++  GtkEntry *entry = GTK_ENTRY(win->input_field);
+
+-    if (VIRTUAL_KEYBOARD(win)->compose) {
+-      VIRTUAL_KEYBOARD(win)->compose = FALSE;
+-      if (key_data->layout) {
+-        create_keys(user_data, key_data->layout);
+-      } else {
+-        create_keys(user_data, &layouts[Landscape]);
+-      }
+-    } else {
+-      if (key_data->code == KEY_BACKSPACE) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "backspace");
+-      } else if (key_data->code == KEY_ENTER) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "activate");
+-      } else if (key_data->code == KEY_TAB) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "insert-at-cursor",
+-                              "\t");
+-      } else if (key_data->code == KEY_ESC) {
+-      } else if (key_data->code == KEY_UP) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_DISPLAY_LINES, -1, FALSE);
+-      } else if (key_data->code == KEY_DOWN) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_DISPLAY_LINES, 1, FALSE);
+-      } else if (key_data->code == KEY_LEFT) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_LOGICAL_POSITIONS, -1, FALSE);
+-      } else if (key_data->code == KEY_RIGHT) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_LOGICAL_POSITIONS, 1, FALSE);
+-      } else if (key_data->code == KEY_HOME) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_DISPLAY_LINE_ENDS, -1, FALSE);
+-      } else if (key_data->code == KEY_END) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_DISPLAY_LINE_ENDS, 1, FALSE);
+-      } else if (key_data->code == KEY_PAGEUP) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_PAGES, -1, FALSE);
+-      } else if (key_data->code == KEY_PAGEDOWN) {
+-        g_signal_emit_by_name((GTK_ENTRY(win->input_field)), "move-cursor",
+-                              GTK_MOVEMENT_PAGES, 1, FALSE);
+-      } else if (VIRTUAL_KEYBOARD(win)->shift) {
+-        VIRTUAL_KEYBOARD(win)->shift = false;
+-        if (key_data->code == KEY_SPACE) {
+-          g_signal_emit_by_name((GTK_ENTRY(win->input_field)),
+-                                "insert-at-cursor", "\t");
+-        } else {
+-          g_signal_emit_by_name((GTK_ENTRY(win->input_field)),
+-                                "insert-at-cursor", key_data->shift_label);
+-        }
+-        create_keys(win, VIRTUAL_KEYBOARD(win)->current_layout);
+-      } else {
+-        if (key_data->code == KEY_SPACE) {
+-          g_signal_emit_by_name((GTK_ENTRY(win->input_field)),
+-                "insert-at-cursor", " ");
+-        } else {
+-          g_signal_emit_by_name((GTK_ENTRY(win->input_field)),
+-                "insert-at-cursor", key_data->label);
+-        }
+-      }
++  if (key_data->type == BackLayer || key_data->type == NextLayer) {
++    keyboard->shift = FALSE;
++    create_keys(win, &layouts[key_data->type == BackLayer ? Login : LoginSpecial]);
++  } else if (key_data->type == Mod && key_data->code == Shift) {
++    keyboard->shift = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button));
++    create_keys(win, keyboard->current_layout);
++  } else if (key_data->code == KEY_BACKSPACE) {
++    g_signal_emit_by_name(entry, "backspace");
++  } else if (key_data->code == KEY_ENTER) {
++    g_signal_emit_by_name(entry, "activate");
++  } else {
++    const char *value = keyboard->shift ? key_data->shift_label : key_data->label;
++    if (key_data->code == KEY_SPACE)
++      value = " ";
++    g_signal_emit_by_name(entry, "insert-at-cursor", value);
++    if (keyboard->shift) {
++      keyboard->shift = FALSE;
++      create_keys(win, keyboard->current_layout);
+     }
+-  } else if (key_data->type == BackLayer) {
+-    create_keys(user_data, &layouts[Landscape]);
+-  } else if (key_data->type == NextLayer) {
+-    create_keys(user_data, &layouts[LandscapeSpecial]);
+-  } else if (key_data->type == Layout) {
+-    create_keys(user_data, key_data->layout);
+-  } else if (key_data->type == Compose) {
+-    VIRTUAL_KEYBOARD(win)->compose =
+-        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button));
+-
+-  } else if (key_data->type == Mod && key_data->code == Shift) {
+-    VIRTUAL_KEYBOARD(win)->shift =
+-        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button));
+-    create_keys(win, VIRTUAL_KEYBOARD(win)->current_layout);
+   }
+ }
+
+@@ -142,15 +91,9 @@
+       col += (int)(k->width * 4);
+     } else {
+       GtkWidget *button;
+-      if (k->type == Compose || k->type == Mod) {
++      if (k->type == Mod && k->code == Shift) {
+         button = gtk_toggle_button_new_with_label(k->label);
+-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), false);
+-        if (k->code == Shift) {
+-          gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button),
+-                                       VIRTUAL_KEYBOARD(ctx)->shift);
+-        } else if (k->type == Mod) {
+-          gtk_widget_set_sensitive(button, false);
+-        }
++        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), VIRTUAL_KEYBOARD(ctx)->shift);
+       } else {
+         const gchar *lbl = k->label;
+         if (VIRTUAL_KEYBOARD(ctx)->shift) {
+@@ -158,6 +101,8 @@
+         }
+         button = gtk_button_new_with_label(lbl);
+       }
++      if (k->scheme)
++        gtk_style_context_add_class(gtk_widget_get_style_context(button), "special");
+       g_object_set_data(G_OBJECT(button), "key_data", k);
+       g_signal_connect(button, "clicked", G_CALLBACK(key_pressed), ctx);
+       gtk_widget_set_can_focus(button, false);
+@@ -182,9 +127,9 @@
+
+   VIRTUAL_KEYBOARD(ctx)->revealer = gtk_revealer_new();
+   VIRTUAL_KEYBOARD(ctx)->shift = false;
+-  VIRTUAL_KEYBOARD(ctx)->compose = false;
+   g_object_set(VIRTUAL_KEYBOARD(ctx)->revealer, "margin", 5, NULL);
+-  gtk_widget_set_halign(VIRTUAL_KEYBOARD(ctx)->revealer, GTK_ALIGN_CENTER);
++  gtk_widget_set_hexpand(VIRTUAL_KEYBOARD(ctx)->revealer, TRUE);
++  gtk_widget_set_halign(VIRTUAL_KEYBOARD(ctx)->revealer, GTK_ALIGN_FILL);
+   gtk_widget_set_valign(VIRTUAL_KEYBOARD(ctx)->revealer, GTK_ALIGN_END);
+   gtk_revealer_set_transition_type(
+       GTK_REVEALER(VIRTUAL_KEYBOARD(ctx)->revealer),
+@@ -197,11 +142,15 @@
+
+   VIRTUAL_KEYBOARD(ctx)->keyboard_grid = gtk_grid_new();
+   gtk_widget_set_name(VIRTUAL_KEYBOARD(ctx)->keyboard_grid, "kbgrid");
++  gtk_widget_set_hexpand(VIRTUAL_KEYBOARD(ctx)->keyboard_grid, TRUE);
++  gtk_widget_set_halign(VIRTUAL_KEYBOARD(ctx)->keyboard_grid, GTK_ALIGN_FILL);
++  gtk_grid_set_column_homogeneous(GTK_GRID(VIRTUAL_KEYBOARD(ctx)->keyboard_grid), TRUE);
++  gtk_grid_set_row_homogeneous(GTK_GRID(VIRTUAL_KEYBOARD(ctx)->keyboard_grid), TRUE);
+   gtk_grid_set_row_spacing(GTK_GRID(VIRTUAL_KEYBOARD(ctx)->keyboard_grid), 5);
+   gtk_grid_set_column_spacing(GTK_GRID(VIRTUAL_KEYBOARD(ctx)->keyboard_grid),
+                               5);
+
+-  create_keys(ctx, &layouts[Landscape]);
++  create_keys(ctx, &layouts[Login]);
+
+   gtk_container_add(GTK_CONTAINER(VIRTUAL_KEYBOARD(ctx)->revealer),
+                     VIRTUAL_KEYBOARD(ctx)->keyboard_grid);
+@@ -210,22 +159,8 @@
+
+ // Handle the activation of the module
+ void on_activation(struct GtkLock *gtklock, int id) {
++  (void)gtklock;
+   self_id = id;
+-
+-  GtkCssProvider *provider = gtk_css_provider_new();
+-  gtk_css_provider_load_from_data(provider,
+-                                  "#kbgrid button {"
+-                                  "   font-size: 200%;"
+-                                  "}"
+-                                  "#kbgrid button label {"
+-                                  "   padding: 0.25em;"
+-                                  "}",
+-                                  -1, NULL);
+-
+-  GdkDisplay *display = gdk_display_get_default();
+-  GdkScreen *screen = gdk_display_get_default_screen(display);
+-  gtk_style_context_add_provider_for_screen(
+-      screen, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
+ }
+
+ // Handle focus change to setup the keyboard for the newly focused window

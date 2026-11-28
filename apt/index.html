@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel 2 Debian Builder APT Repository</title>
+<style>
+  body { margin: 3rem auto; max-width: 46rem; padding: 0 1.25rem; font: 1rem/1.6 system-ui; }
+  pre { padding: 1rem; border: 1px solid #8888; border-radius: .4rem; overflow: auto; }
+  a { color: #5978bf; }
+  :root { color-scheme: light dark; }
+</style>
+<h1>Pixel 2 Debian Builder</h1>
+<p>Signed packages for Debian 13 (trixie) on ARM64.</p>
+<h2>Add to APT</h2>
+<p>Save the <a href="pixel2-deb-builder.asc">public signing key</a> as
+<code>/etc/apt/keyrings/pixel2-deb-builder.asc</code>. Create
+<code>/etc/apt/sources.list.d/pixel2-deb-builder.sources</code> with:</p>
+<pre>Types: deb
+URIs: https://mr-metatron.github.io/pixel2-deb-builder
+Suites: trixie
+Components: main
+Architectures: arm64
+Signed-By: /etc/apt/keyrings/pixel2-deb-builder.asc</pre>
+<p>Run <code>sudo apt update</code> to fetch the index.</p>
+<h2>Packages</h2>
+<p>qbootctl, diag-router, tqftpserv, swclock-offset, wvkbd, gtklock-virtkb-module,
+pixel2-control-centerd, fonts-jetbrains-mono-nerd, mihomo, sing-box, and zashboard-static.</p>
+<p><a href="dists/trixie/main/binary-arm64/Packages">Package versions and checksums</a> ·
+<a href="dists/trixie/InRelease">Signed release metadata</a> ·
+<a href="https://github.com/Mr-Metatron/pixel2-deb-builder">Build recipes</a></p>
