@@ -1,0 +1,71 @@
+Subject: [PATCH] power: supply: qcom_fg: expose Gen3 battery temperature to OF thermal
+
+Allow boards with a Gen3 gauge to bind a thermal zone to the same
+calibrated register reading as the battery power supply. Convert tenths
+of a degree Celsius to millidegrees for the thermal core. The temperature
+read uses a single regmap bulk transfer and needs no SRAM transaction.
+
+Register the zone after gauge setup so managed cleanup stops polling
+before releasing the gauge. Keep power supply and JEITA behavior if
+the board has no thermal zone or the thermal zone cannot register.
+
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -15,6 +15,7 @@
+ #include <linux/math64.h>
+ #include <linux/of_irq.h>
+ #include <linux/interrupt.h>
++#include <linux/thermal.h>
+ 
+ #include "qcom_fg.h"
+ 
+@@ -930,6 +931,24 @@
+ 	.get_health_status = qcom_fg_get_prop_health_status,
+ 	.get_temp_threshold = qcom_fg_gen3_get_temp_threshold,
+ 	.set_temp_threshold = qcom_fg_gen3_set_temp_threshold,
++};
++
++static int qcom_fg_thermal_get_temp(struct thermal_zone_device *tz, int *temp)
++{
++	struct qcom_fg_chip *chip = thermal_zone_device_priv(tz);
++	int ret;
++
++	ret = chip->ops->get_temperature(chip, temp);
++	if (ret)
++		return ret;
++
++	/* The power supply reports tenths of a degree Celsius. */
++	*temp *= 100;
++	return 0;
++}
++
++static const struct thermal_zone_device_ops qcom_fg_thermal_ops = {
++	.get_temp = qcom_fg_thermal_get_temp,
+ };
+ 
+ static int qcom_fg_probe(struct platform_device *pdev)
+@@ -1134,9 +1153,22 @@
+ 		break;
+ 	}
+ 
+-	/* Keep the boot firmware's board-specific Gen3 JEITA thresholds. */
+-	if (chip->ops == &ops_fg_gen3)
++	/* Gen3 already has its board-specific JEITA thresholds. */
++	if (chip->ops == &ops_fg_gen3) {
++		struct thermal_zone_device *tz;
++
++		if (!IS_ENABLED(CONFIG_THERMAL_OF) ||
++		    !of_property_present(chip->dev->of_node, "#thermal-sensor-cells"))
++			return 0;
++
++		tz = devm_thermal_of_zone_register(chip->dev, 0, chip,
++						   &qcom_fg_thermal_ops);
++		if (IS_ERR(tz) && PTR_ERR(tz) != -ENODEV)
++			dev_err(chip->dev,
++				"failed to register battery thermal zone: %pe\n", tz);
++
+ 		return 0;
++	}
+ 
+ 	// Set default temperature thresholds
+ 	rc = chip->ops->set_temp_threshold(chip,

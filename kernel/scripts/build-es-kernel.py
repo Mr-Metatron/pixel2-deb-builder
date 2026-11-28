@@ -34,8 +34,8 @@ def require(condition, message):
 def read_manifest():
     recipe = json.loads(RECIPE.read_text())
     patches = recipe['patches']
-    require(len(patches) == len({p['path'] for p in patches}) == 121, 'Expected 121 distinct patch inputs')
-    require(Counter(p['stage'] for p in patches) == {'kernel': 100, 'board': 1, 'soc': 13, 'smb2': 7},
+    require(len(patches) == len({p['path'] for p in patches}) == 122, 'Expected 122 distinct patch inputs')
+    require(Counter(p['stage'] for p in patches) == {'kernel': 101, 'board': 1, 'soc': 13, 'smb2': 7},
             'Unexpected patch stages')
     inputs = [*patches, recipe['board'], *recipe['board_includes'], recipe['gfx_regulator'],
               *recipe['touch_boost'], *recipe['config_fragments']]

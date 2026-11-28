@@ -46,6 +46,11 @@
 	#cooling-cells = <2>;
 };
 
+&cpu0_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
+};
+
 &{/thermal-zones/cpu0-thermal} {
 	cooling-maps {
 		map0 {
@@ -56,6 +61,11 @@
 					 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 		};
 	};
+};
+
+&cpu1_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
 };
 
 &{/thermal-zones/cpu1-thermal} {
@@ -70,6 +80,11 @@
 	};
 };
 
+&cpu2_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
+};
+
 &{/thermal-zones/cpu2-thermal} {
 	cooling-maps {
 		map0 {
@@ -80,6 +95,11 @@
 					 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 		};
 	};
+};
+
+&cpu3_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
 };
 
 &{/thermal-zones/cpu3-thermal} {
@@ -94,6 +114,11 @@
 	};
 };
 
+&cpu4_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
+};
+
 &{/thermal-zones/cpu4-thermal} {
 	cooling-maps {
 		map0 {
@@ -104,6 +129,11 @@
 					 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 		};
 	};
+};
+
+&cpu5_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
 };
 
 &{/thermal-zones/cpu5-thermal} {
@@ -118,6 +148,11 @@
 	};
 };
 
+&cpu6_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
+};
+
 &{/thermal-zones/cpu6-thermal} {
 	cooling-maps {
 		map0 {
@@ -130,6 +165,11 @@
 	};
 };
 
+&cpu7_alert0 {
+	temperature = <90000>;
+	hysteresis = <3000>;
+};
+
 &{/thermal-zones/cpu7-thermal} {
 	cooling-maps {
 		map0 {
@@ -138,6 +178,37 @@
 					 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 					 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 					 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones} {
+	battery-thermal {
+		thermal-sensors = <&pmi8998_fg>;
+		polling-delay-passive = <2000>;
+		polling-delay = <15000>;
+
+		trips {
+			battery_passive: trip-point0 {
+				temperature = <44000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&battery_passive>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&adreno_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			};
 		};
 	};
 };

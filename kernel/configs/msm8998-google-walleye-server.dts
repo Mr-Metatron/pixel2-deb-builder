@@ -163,8 +163,9 @@
 };
 
 &pmi8998_lsid0 {
-	fuel-gauge@4000 {
+	pmi8998_fg: fuel-gauge@4000 {
 		compatible = "qcom,pmi8998-fg";
+		#thermal-sensor-cells = <0>;
 		/* The driver reads charger status at CHG + 0x06, not BATT + 0x06. */
 		reg = <0x4000>, <0x1000>;
 		qcom,min-voltage-uv = <3400000>;

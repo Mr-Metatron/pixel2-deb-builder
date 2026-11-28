@@ -11,7 +11,7 @@
   },
   "board": {
     "path": "configs/msm8998-google-walleye-server.dts",
-    "sha256": "289b007db41d5fb6053c796b4b941885886e0bc8abab98cc957bfe33310aac62"
+    "sha256": "a03fd3c4ea474d59121e91270a8de344738d4da79b699606f0b74064092e6844"
   },
   "board_includes": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "path": "configs/msm8998-google-walleye-cpufreq.dtsi",
-      "sha256": "9dec3862a5c0c0239df69a080f8625662d153956eb42f4eeccfc719468ca611f"
+      "sha256": "4689e5f795e75ec11e520dd8871f3f6e32882bbe8299165c0bae29842ce7bf5a"
     },
     {
       "path": "configs/msm8998-google-walleye-bluetooth.dtsi",
@@ -129,7 +129,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext4",
+  "deb_version": "6.18.64-1+esnext5",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
@@ -641,6 +641,11 @@
     {
       "path": "patches/0287-soc-qcom-icc-bwmon-add-msm8998-cpufreq-ddr-floor.patch",
       "sha256": "97c935866742e4a7cacb4d1926efa3ba170d4b5dac099dc6b8ba0e672fe8b697",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0288-power-supply-qcom-fg-register-of-thermal-sensor.patch",
+      "sha256": "f7b1692b440537875c2f868399d34ad53b1ba349799c716c8caf552145ffd038",
       "stage": "kernel"
     },
     {
