@@ -706,6 +706,7 @@ static void collect_wifi(const struct daemon *daemon, Json *network)
     if (wifi_index || ap_index) {
         struct nl_sock *socket = nl_socket_alloc();
         if (socket && genl_connect(socket) == 0) {
+            nl_socket_disable_auto_ack(socket);
             socket_timeout(socket);
             int family = genl_ctrl_resolve(socket, "nl80211");
             if (family >= 0) {
