@@ -11,7 +11,7 @@
   },
   "board": {
     "path": "configs/msm8998-google-walleye-server.dts",
-    "sha256": "a03fd3c4ea474d59121e91270a8de344738d4da79b699606f0b74064092e6844"
+    "sha256": "dd11cd9ce34de087d5951f23a38c2f25fcd0d26a6807199492e8ea9370b51a32"
   },
   "board_includes": [
     {
@@ -28,7 +28,7 @@
     },
     {
       "path": "configs/msm8998-google-walleye-bluetooth.dtsi",
-      "sha256": "6abf1fd5ec97007a5f792880433fa3e7b8dd0748f2d624d17ae10d2835006dd5"
+      "sha256": "2cfa1d16a041385c0e4a30e538083d8d74e75ce7210cd430f227d4b11fc3a94f"
     },
     {
       "path": "configs/msm8998-google-walleye-cellular.dtsi",
@@ -129,7 +129,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext5",
+  "deb_version": "6.18.64-1+esnext5.1",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"

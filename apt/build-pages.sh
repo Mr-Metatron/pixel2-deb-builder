@@ -8,13 +8,26 @@ dist="$pages/dists/trixie"
 index="$dist/main/binary-arm64"
 
 (cd "$artifacts" && sha256sum --strict --check SHA256SUMS.txt)
+mkdir -p "$pages"
+if [[ -n "$(find "$pages" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  echo "Use an empty output directory for the public repository" >&2
+  exit 1
+fi
 mkdir -p "$pages/pool/main" "$index"
-for deb in "$artifacts"/*.deb; do
-  case "$(basename "$deb")" in
-    badwolf_*) continue ;;
+while read -r _ filename; do
+  [[ "$filename" == *.deb ]] || continue
+  [[ "$filename" != */* ]] || { echo "Expected a flat package filename" >&2; exit 1; }
+  deb="$artifacts/$filename"
+  identity=$(dpkg-deb --show --showformat="\${Package}_\${Version}_\${Architecture}.deb" "$deb")
+  [[ "$filename" == "$identity" ]] || { echo "Package filename and control fields disagree" >&2; exit 1; }
+  case "${identity%%_*}" in
+    qbootctl|diag-router|tqftpserv|swclock-offset|wvkbd|gtklock-virtkb-module) ;;
+    pixel2-control-centerd|fonts-jetbrains-mono-nerd|mihomo|sing-box|zashboard-static) ;;
+    *) continue ;;
   esac
+  [[ "$identity" == *_arm64.deb || "$identity" == *_all.deb ]] || { echo "Unexpected architecture" >&2; exit 1; }
   install -m 0644 "$deb" "$pages/pool/main/"
-done
+done < "$artifacts/SHA256SUMS.txt"
 
 (
   cd "$pages"

@@ -325,8 +325,7 @@
 &remoteproc_slpi { status = "disabled"; };
 &wifi {
 	status = "okay";
-	/* Stable local address for this lab device; firmware supplies all zeros. */
-	local-mac-address = [02 e2 18 b0 3c f7];
+	/* Provision a persistent Wi-Fi address per device at runtime. */
 	/delete-property/ qcom,no-msa-ready-indicator;
 	ieee80211-freq-limit = <2400000 2500000>, <5150000 5835000>;
 	vdd-0.8-cx-mx-supply = <&vreg_l5a>;

@@ -99,8 +99,23 @@ def write_kernel_deb(recipe, stage, deb, result):
                        'verified_config_settings', 'stock_memory_ranges_covered', 'modules', 'files')}
     public_manifest['archives'] = recipe['archives']
     manifest.write_text(json.dumps(public_manifest, indent=2) + '\n')
+    notice = manifest.with_name('copyright')
+    linux = recipe['archives']['linux']['name']
+    smb2 = recipe['archives']['smb2']['name'].removeprefix('qcom-pmic-typec-smb2-').removesuffix('.tar.gz')
+    public_repo = 'Mr-Metatron/pixel2-deb-builder'
+    ref = os.environ['GITHUB_SHA'] if os.environ.get('GITHUB_REPOSITORY') == public_repo else 'main'
+    notice.write_text(
+        'Linux is copyright Linus Torvalds and the respective kernel contributors.\n'
+        'SMB2 includes contributions by The Linux Foundation, Linaro and Sam Day.\n'
+        'Linux is distributed under GPL-2.0-only with the Linux syscall exception for UAPI.\n'
+        'Individual files retain their SPDX licenses and copyright notices.\n'
+        'The full GPL version 2 is in /usr/share/common-licenses/GPL-2 on Debian.\n\n'
+        f'Linux source: https://cdn.kernel.org/pub/linux/kernel/v6.x/{linux}\n'
+        f'SMB2 source: https://github.com/samcday/qcom-pmic-typec-smb2/archive/{smb2}.tar.gz\n'
+        f'Board, modules, patches and build scripts: https://github.com/{public_repo}/tree/{ref}/kernel\n'
+        'See the adjacent build-manifest.json for the hashes of the recipe and source archives.\n')
     allowed = {f'boot/Image.gz-{release}', f'boot/config-{release}', f'boot/dtbs/{release}/{DTB}',
-               manifest.relative_to(stage).as_posix()}
+               manifest.relative_to(stage).as_posix(), notice.relative_to(stage).as_posix()}
     modules = stage / 'usr/lib/modules' / release
     indexes = {'modules.' + name for name in ('alias', 'alias.bin', 'builtin', 'builtin.alias.bin',
                'builtin.bin', 'builtin.modinfo', 'dep', 'dep.bin', 'devname', 'order', 'softdep',

@@ -37,7 +37,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   build-essential ccache ca-certificates curl dpkg-dev file gettext git gzip \
   libcairo2-dev libgtk-3-dev libjson-c-dev liblzma-dev libnl-genl-3-dev libnl-route-3-dev \
-  libpango1.0-dev libqrtr-dev libsystemd-dev \
+  libpango1.0-dev libqrtr-dev libsystemd-dev licensecheck \
   libudev-dev libwayland-bin libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-dev \
   libxml2-dev libzstd-dev linux-libc-dev meson ninja-build patch pkg-config \
   python3 scdoc systemd-dev unzip wayland-protocols xz-utils
@@ -67,8 +67,55 @@ print(json.dumps({
 PY
 }
 
+# Keep the pinned source's own license terms, attribution and bundled notices.
+install_source_copyright() (
+  local pkg="$1" name="$2" source="$3" dir="$4"
+  shift 4
+  local dest="$pkg/usr/share/doc/$name/copyright" f
+  mkdir -p "$(dirname "$dest")"
+  cd "$dir"
+  shopt -s nullglob
+  local licenses=() notices=()
+  for f in LICENSE LICENCE COPYING LICENSE.* LICENCE.* COPYING.* LICENSES/* COPYING/*; do
+    if [[ -f "$f" ]]; then licenses+=("$f"); fi
+  done
+  if (( ${#licenses[@]} == 0 )); then
+    echo "Missing upstream license text for $name" >&2
+    exit 1
+  fi
+  for f in NOTICE NOTICE.* AUTHORS AUTHORS.* .reuse/dep5 REUSE.toml; do
+    if [[ -f "$f" ]]; then notices+=("$f"); fi
+  done
+  {
+    printf 'Upstream source: %s\n\n' "$source"
+    licensecheck --copyright --recursive .
+    # REUSE sidecars carry separate notices for binary assets such as icons.
+    find . -name '*.license' -type f -exec cat {} +
+    for f in "${licenses[@]}" "${notices[@]}" "$@"; do
+      test -s "$f"
+      printf '\n---- %s ----\n' "${f##*/}"
+      cat "$f"
+    done
+  } > "$dest"
+)
+
+# Release binaries and web assets use the license from the matching source tag.
+install_release_copyright() {
+  local pkg="$1" name="$2" repo="$3" tag="$4"
+  shift 4
+  local source="https://github.com/$repo/archive/refs/tags/$tag.tar.gz"
+  local dir="$WORK/$name-source"
+  mkdir "$dir"
+  curl -fsSL "$source" | tar -xz -C "$dir" --strip-components=1
+  install_source_copyright "$pkg" "$name" "$source" "$dir" "$@"
+}
+
 pack_deb() {
   local pkg_name="$1" version="$2" arch="$3" pkgdir="$4" depends="$5" extra_control="$6" desc="$7" source_ref="$8"
+  if [[ ! -s "$pkgdir/usr/share/doc/$pkg_name/copyright" ]]; then
+    echo "Missing copyright for $pkg_name" >&2
+    return 1
+  fi
   mkdir -p "$pkgdir/DEBIAN"
   local installed_kb
   installed_kb="$(du -sk "$pkgdir" | awk '{print $1}')"
@@ -102,10 +149,18 @@ clone_pinned() {
 
 build_qbootctl() {
   local commit="39a6e6daaf029fb0a083777679a15ea2c18f72de"
-  local ver="0.2.0+git20250101.${commit:0:7}-1"
+  local ver="0.2.2-1"
   local dir="$WORK/qbootctl"
   local pkg="$WORK/pkg-qbootctl"
   clone_pinned "https://github.com/linux-msm/qbootctl.git" "$commit" "$dir"
+  # Retain the original BSD variants and the permission notice on the CRC table.
+  local file
+  for file in bootctrl_impl.c gpt-utils.c ufs-bsg.c crc32.c; do
+    printf '\n%s\n' "$file"
+    sed '/^#include/,$d' "$dir/$file"
+  done > "$WORK/qbootctl-notices.txt"
+  install_source_copyright "$pkg" qbootctl "https://github.com/linux-msm/qbootctl/tree/$commit" \
+    "$dir" "$WORK/qbootctl-notices.txt" /usr/share/common-licenses/Apache-2.0 /usr/share/common-licenses/GPL-2
   meson setup "$dir/build" "$dir" --prefix=/usr --buildtype=release
   ninja -C "$dir/build"
   DESTDIR="$pkg" ninja -C "$dir/build" install
@@ -116,10 +171,11 @@ build_qbootctl() {
 
 build_diag_router() {
   local commit="23c12c167e93215853af4e59c021551767f6fec8"
-  local ver="0.4.0+git.${commit:0:7}-1"
+  local ver="0.4.0+git.${commit:0:7}-2"
   local dir="$WORK/diag"
   local pkg="$WORK/pkg-diag-router"
   clone_pinned "https://github.com/linux-msm/diag.git" "$commit" "$dir"
+  install_source_copyright "$pkg" diag-router "https://github.com/linux-msm/diag/tree/$commit" "$dir"
   make -C "$dir" -j"$(nproc)" prefix=/usr
   make -C "$dir" prefix=/usr DESTDIR="$pkg" install
   pack_deb "diag-router" "$ver" "arm64" "$pkg" "libc6, libudev1, libqrtr1" "" \
@@ -129,11 +185,14 @@ build_diag_router() {
 
 build_tqftpserv() {
   local commit="0bf5b98c24229b0042554d99bb1509d813219f36"
-  local ver="1.1.1+walleye1-1"
+  local ver="1.1.1+walleye1-2"
   local dir="$WORK/tqftpserv"
   local pkg="$WORK/pkg-tqftpserv"
   clone_pinned "https://github.com/linux-msm/tqftpserv.git" "$commit" "$dir"
   patch -d "$dir" -p1 < "$SRC/patches/tqftpserv-readonly-mcfg.patch"
+  install_source_copyright "$pkg" tqftpserv "https://github.com/linux-msm/tqftpserv/tree/$commit" "$dir"
+  printf '\nPackaging patch: https://github.com/Mr-Metatron/pixel2-deb-builder/blob/%s/patches/tqftpserv-readonly-mcfg.patch\n' \
+    "${BUILD_COMMIT:-main}" >> "$pkg/usr/share/doc/tqftpserv/copyright"
   meson setup "$dir/build" "$dir" --prefix=/usr --buildtype=release -Dsystemd-unit-prefix=/usr/lib/systemd/system
   ninja -C "$dir/build"
   DESTDIR="$pkg" ninja -C "$dir/build" install
@@ -153,7 +212,14 @@ build_swclock_offset() {
   tar -xzf "$WORK/swclock-offset.tar.gz" -C "$dir" --strip-components=1
   make -C "$dir" bin systemd DESTDIR="$pkg"
   mkdir -p "$pkg/var/cache/swclock-offset"
-  pack_deb "swclock-offset" "${ver}-1" "all" "$pkg" "systemd" "" \
+  mkdir -p "$pkg/usr/share/doc/swclock-offset"
+  {
+    printf 'Upstream source: %s\n\n' "$url"
+    grep -h '^# SPDX-' "$pkg/usr/bin/swclock-offset-"{boot,shutdown} | LC_ALL=C sort -u
+    printf '\n'
+    cat /usr/share/common-licenses/GPL-3
+  } > "$pkg/usr/share/doc/swclock-offset/copyright"
+  pack_deb "swclock-offset" "${ver}-2" "all" "$pkg" "systemd" "" \
     "Software RTC offset persistence for read-only hardware RTCs" \
     "$url"
 }
@@ -168,13 +234,14 @@ build_badwolf() {
   curl -fsSL "$url" -o "$WORK/badwolf.tar.gz"
   printf '%s  %s\n' "$expected_sha512" "$WORK/badwolf.tar.gz" | sha512sum -c -
   tar -xzf "$WORK/badwolf.tar.gz" -C "$dir" --strip-components=1
+  install_source_copyright "$pkg" badwolf "$url" "$dir"
   (
     cd "$dir"
     PREFIX=/usr WITH_WEBKITGTK=4.1 ./configure
     ninja
     DESTDIR="$pkg" ninja install
   )
-  pack_deb "badwolf" "${ver}-1" "arm64" "$pkg" \
+  pack_deb "badwolf" "${ver}-2" "arm64" "$pkg" \
     "libc6, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libxml2, libglib2.0-0t64 | libglib2.0-0" "" \
     "Minimalist and privacy-oriented WebKitGTK browser" \
     "$url"
@@ -220,7 +287,8 @@ build_gtklock_virtkb_module() {
   local repo="https://github.com/progandy/gtklock-virtkb-module"
   local dir="$WORK/gtklock-virtkb-module"
   local pkg="$WORK/pkg-gtklock-virtkb-module"
-  local libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+  local libdir
+  libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
   clone_pinned "$repo.git" "$commit" "$dir"
   install -m 0644 "$SRC/wvkbd/login-keys.h" "$dir/"
   patch -d "$dir" -p1 < "$SRC/patches/gtklock-virtkb-pixel2.patch"
@@ -330,7 +398,8 @@ build_mihomo() {
   gzip -dc "$WORK/mihomo.gz" > "$pkg/usr/bin/mihomo"
   chmod 0755 "$pkg/usr/bin/mihomo"
   "$pkg/usr/bin/mihomo" -v
-  pack_deb "mihomo" "${ver}-1" "arm64" "$pkg" "ca-certificates" "" \
+  install_release_copyright "$pkg" mihomo MetaCubeX/mihomo "v$ver"
+  pack_deb "mihomo" "${ver}-2" "arm64" "$pkg" "ca-certificates" "" \
     "mihomo rule-based proxy core (no auto-enabled service)" \
     "$url"
 }
@@ -345,7 +414,8 @@ build_sing_box() {
   tar -xzf "$WORK/sing-box.tar.gz" -C "$dir" --strip-components=1
   install -Dm 0755 "$dir/sing-box" "$pkg/usr/bin/sing-box"
   "$pkg/usr/bin/sing-box" version
-  pack_deb "sing-box" "${ver}-1" "arm64" "$pkg" "libc6, ca-certificates" "" \
+  install_release_copyright "$pkg" sing-box SagerNet/sing-box "v$ver"
+  pack_deb "sing-box" "${ver}-2" "arm64" "$pkg" "libc6, ca-certificates" "" \
     "sing-box universal proxy platform binary (no auto-enabled service)" \
     "$url"
 }
@@ -363,7 +433,9 @@ build_zashboard() {
     cp -a "$WORK/zashboard-unzip/." "$pkg/usr/share/pixel2-proxy/zashboard/"
   fi
   test -f "$pkg/usr/share/pixel2-proxy/zashboard/index.html"
-  pack_deb "zashboard-static" "${ver}-1" "all" "$pkg" "" "" \
+  install_release_copyright "$pkg" zashboard-static Zephyruso/zashboard "v$ver" \
+    "$pkg/usr/share/pixel2-proxy/zashboard/THIRD_PARTY_NOTICES.md"
+  pack_deb "zashboard-static" "${ver}-2" "all" "$pkg" "" "" \
     "Static Zashboard WebUI bundle for mihomo and sing-box" \
     "$url"
 }
@@ -390,13 +462,6 @@ for pkg_name in "${SELECTED[@]}"; do
   esac
 done
 
-(
-  cd "$OUT"
-  dpkg-scanpackages --multiversion . > Packages
-  gzip -knf -9 Packages
-  sha256sum *.deb Packages Packages.gz > SHA256SUMS.txt
-)
-
 python3 - "$MANIFEST_RECORDS" "$OUT/build-manifest.json" <<'PY'
 import json, os, pathlib, sys
 records = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
@@ -411,6 +476,14 @@ manifest = {
 }
 pathlib.Path(sys.argv[2]).write_text(json.dumps(manifest, indent=2) + "\n")
 PY
+
+(
+  cd "$OUT"
+  dpkg-scanpackages --multiversion . > Packages
+  gzip -knf -9 Packages
+  sha256sum -- *.deb Packages Packages.gz build-manifest.json > SHA256SUMS.txt
+  sha256sum --strict --check SHA256SUMS.txt
+)
 
 if [[ -n "${BUILD_UID:-}" ]]; then
   chown -R "${BUILD_UID}:${BUILD_UID}" "$OUT" /ccache || true

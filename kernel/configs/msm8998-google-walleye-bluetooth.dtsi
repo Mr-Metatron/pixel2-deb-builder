@@ -11,8 +11,7 @@
 	status = "okay";
 	bluetooth {
 		compatible = "qcom,wcn3990-bt";
-		/* Locally assigned for this installation; see bluetooth-device.json. */
-		local-bd-address = [ae 86 df 0b 8f fe];
+		/* Provision the Bluetooth controller address locally for each device. */
 		vddio-supply = <&vreg_s4a>;
 		vddxo-supply = <&vreg_l7a>;
 		vddrf-supply = <&vreg_l17a>;
