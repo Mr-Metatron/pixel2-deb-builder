@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check one walleye in the bootloader, boot from RAM and locate the USB receiver."""
+from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import shutil
@@ -20,11 +21,14 @@ do {
         $parent = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Parent).Data
         if ($parent -ne 'USB\VID_1D6B&PID_0104\walleye-livecd') { continue }
         $ready = Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
-            $_.InterfaceIndex -eq $nic.InterfaceIndex -and $_.AddressState -eq 'Preferred'
+            $_.InterfaceIndex -eq $nic.InterfaceIndex -and $_.AddressState -eq 'Preferred' -and
+                $_.IPAddress -like '169.254.*'
         }
         if (-not $ready) { continue }
-        $route = Find-NetRoute -RemoteIPAddress $args[0] | Where-Object { $_.NextHop -eq '0.0.0.0' }
-        if ($route.InterfaceIndex -eq $nic.InterfaceIndex) {
+        $selected = Find-NetRoute -RemoteIPAddress $args[0]
+        $route = $selected | Where-Object { $_.NextHop -eq '0.0.0.0' }
+        $source = $selected | Where-Object { $_.IPAddress }
+        if ($route.InterfaceIndex -eq $nic.InterfaceIndex -and $ready.IPAddress -contains $source.IPAddress) {
             [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             exit 0
         }
@@ -108,7 +112,10 @@ def linux_link(host):
         result = subprocess.run(["ip", "-j", "-4", "route", "get", host], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             route, = json.loads(result.stdout)
-            if "gateway" not in route and livecd_interface(route["dev"]):
+            # The RAM receiver has only a directly attached 169.254.0.0/16 route.
+            source = route.get("prefsrc")
+            if ("gateway" not in route and source and IPv4Address(source).is_link_local
+                    and livecd_interface(route["dev"])):
                 return True
         time.sleep(1)
     return False

@@ -121,7 +121,7 @@ fastboot boot download/walleye-livecd-boot.img
 
 The phone appears as a USB network adapter. The default build uses NCM. The device tests used Windows with WSL 2. Native Linux USB networking still needs a hardware test. Keep an existing working link-local address. Do not probe port 8099. The wizard needs the first connection.
 
-**Linux** — find the phone's new adapter with `ip -br link` and check `ip -4 route get 169.254.77.2`. A working route names the phone's adapter and has no `via` gateway. If the adapter has no IPv4 address, open a second terminal. Set `nic` to the actual USB adapter name. Leave your usual network alone.
+**Linux** — find the new USB adapter with `ip -br link`. In a second terminal, use `ip -br -4 address show dev NAME` with its actual name. Check `ip -4 route get 169.254.77.2`. It should name that adapter, show a `src` address starting with `169.254.` and have no `via` gateway. The phone can reply only within that subnet. If the adapter has no IPv4 address, set `nic` below to its name. Leave your usual network alone.
 
 When NetworkManager manages this adapter, `nmcli device status` lists it without the state `unmanaged`. Use a [temporary profile](https://networkmanager.dev/docs/api/latest/nmcli.html) so the computer stops waiting for DHCP on this cable. Keep the terminal open for cleanup.
 
@@ -137,9 +137,9 @@ ip -4 route get 169.254.77.2
 
 After saving your work and leaving the trial, remove this profile from the same terminal with `sudo nmcli connection delete id "$link"`.
 
-For an **unmanaged** adapter, use `sudo ip link set dev NAME up` and `sudo ip address add 169.254.77.1/16 dev NAME` with its real name, then check the route again. If the adapter is still present after use, remove only the address you added with `sudo ip address del 169.254.77.1/16 dev NAME`.
+For an **unmanaged** adapter, check the flags in `ip link show dev NAME` with its real name. If the flags lack `UP`, run `sudo ip link set dev NAME up`. Add the address with `sudo ip address add 169.254.77.1/16 dev NAME`, then check the route again. If the same adapter is still present after use, remove only the address you added with `sudo ip address del 169.254.77.1/16 dev NAME`. Use `sudo ip link set dev NAME down` only if you brought it up.
 
-**WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). The selected interface must be the phone's adapter with next hop `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
+**WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). Look for the phone's adapter, an `IPAddress` starting with `169.254.` and a `NextHop` of `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
 
 If `start` is still waiting, fix the address in a second terminal and let it continue. If it stopped with **USB route not verified** before sending anything, confirm the direct route, then use the command below while the phone is still waiting. A manual boot uses the same command. The 300-second window begins at boot. Do not run two senders. If the phone has returned to Fastboot, begin again with `start`.
 
@@ -282,9 +282,11 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 **原生 Linux 提示 `no permissions` 时**，参考 [Android 的 USB 访问规则](https://developer.android.com/studio/run/device)。Ubuntu 或 Debian 可以安装 `android-sdk-platform-tools-common`，用 `id -nG` 查看当前用户是否属于 `plugdev` 组。调整用户组后需要重新登录。重新连接手机，用原来的普通账号运行 `start --check`。
 
-**USB 网络没有就绪时**，实测环境为 Windows 管理 USB、WSL 2 运行向导。Windows 用户请在 PowerShell 中用 `Find-NetRoute -RemoteIPAddress 169.254.77.2` 核对路由，设备应是手机网卡，下一跳为 `0.0.0.0`。请保持 WSL 虚拟网卡原样。
+**USB 网络没有就绪时**，Windows 用户请在 PowerShell 中运行 `Find-NetRoute -RemoteIPAddress 169.254.77.2`。设备应是手机网卡，`IPAddress` 以 `169.254.` 开头，`NextHop` 为 `0.0.0.0`。实测使用 Windows 管理 USB、WSL 2 运行向导。请保持 WSL 虚拟网卡原样。
 
-原生 Linux 联机仍待实测。在第二个终端用 `ip -br link` 找到新出现的手机 USB 网卡，用 `ip -4 route get 169.254.77.2` 查看路由。若已直接走手机网卡且没有 `via`，保留原设置。若手机网卡没有 IPv4 地址，用 `nmcli device status` 确认它由 NetworkManager 管理，然后将[上方命令](#check-the-usb-route)中的 `NAME` 改成这张网卡的名称，创建临时连接。退出试用后在同一终端用 `sudo nmcli connection delete id "$link"` 移除它。标为 `unmanaged` 的网卡请看该段的 `ip` 命令。
+原生 Linux 联机仍待实测。在第二个终端用 `ip -br link` 找到新出现的手机 USB 网卡，把 `ip -br -4 address show dev NAME` 里的 `NAME` 换成网卡名，查看它的地址。再运行 `ip -4 route get 169.254.77.2`。如果结果指向手机网卡、`src` 以 `169.254.` 开头且没有 `via`，保留原设置。手机只能在这个网段内回复电脑。
+
+若手机网卡没有 IPv4 地址，用 `nmcli device status` 确认它由 NetworkManager 管理，再把[上方命令](#check-the-usb-route)中的 `NAME` 换成该网卡名，创建临时连接。退出试用后在同一终端用 `sudo nmcli connection delete id "$link"` 移除它。标为 `unmanaged` 的网卡请看该段的 `ip` 命令。只撤销这次添加的地址和启用操作。
 
 向导仍在等待时，交给它继续。若 `start` 已因无法确认 USB 直连而停止，且尚未发送文件，请先确认路由直接通往试用手机。在手机启动起算的 300 秒内，可以用 `python3 walleye/pixel2-linux-wizard.py --lang zh send` 接着发送。自定义过 `--work-dir` 时请沿用同一目录。已经回到 Fastboot 时，重新执行 `start`。
 
