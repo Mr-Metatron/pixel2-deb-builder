@@ -14,7 +14,7 @@
 2. Follow `walleye/wizard/README.md` in the ZIP. Prepare your own [Google factory image](https://developers.google.com/android/images#walleye) and choose a password. The wizard can use the original ZIP or its extracted folder. It can fetch the extra Wi-Fi file and generate a new SSH key pair. Keep `session/` private.
 3. Enter Fastboot. Connect only the intended phone using a trusted data cable. The initial transfer is unencrypted. The `start` command verifies the phone and boots from RAM. Use `start --check` for a read-only device check.
 4. Sign in as `user` with your chosen password. Open Control Center at the top right. Short-press Power to toggle the screen. Volume Up toggles the keyboard and Volume Down rotates the display. Docker CE, LXC and key-only SSH run independently of the desktop.
-5. [Save your files and volumes](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#save-your-work) before choosing **Power → Restart → Restart**. Restarting clears the trial. If you reach Fastboot, choose **Start** to boot the original slot.
+5. Check the SSH fingerprint under **Network** using `connect --check`. Use [save](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#save-your-work) to copy files, images or volumes before choosing **Power → Restart → Restart**. Restarting clears the trial. If you reach Fastboot, choose **Start** to boot the original slot.
 
 The startup transfer has a 300-second limit. The desktop has no scheduled reboot. The screen locks after three minutes and the server stays awake.
 
@@ -30,7 +30,7 @@ The startup transfer has a 300-second limit. The desktop has no scheduled reboot
 2. 打开包里的 `walleye/wizard/README.md`，按[中文步骤](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#中文说明)准备自己的 [Google 原厂包](https://developers.google.com/android/images#walleye)和登录密码。原厂包已经解压也可以使用。向导可自动下载 Wi-Fi 固件并创建 SSH 密钥。请将私人目录 `session/` 留在电脑上。
 3. 手机进入 Fastboot 后，用可信的数据线只连接这一台。首次传输未经加密。`start --check` 只读取手机状态。运行 `start` 会检查机型、解锁状态、版本、电量和当前启动槽，再启动并发送文件。
 4. 用 `user` 和自选密码登录。右上角可以打开控制中心。短按电源键熄屏或亮屏，音量加控制键盘，音量减旋转屏幕。锁屏后 Docker、LXC 和 SSH 服务继续工作。
-5. **重启会清除试用期间的改动。** 先导出需要的文件和容器数据，再选择 **Power → Restart → Restart**。若停留在 Fastboot，选择 **Start** 启动原来的系统。
+5. **重启会清除试用期间的改动。** 保存前在控制中心的 **Network** 页查看 SSH 指纹，电脑向导用 `connect --check` 核对身份。用 `save` 取回文件、镜像或数据卷，确认内容后再选择 **Power → Restart → Restart**。若停留在 Fastboot，选择 **Start** 启动原来的系统。
 
 ## Sources
 

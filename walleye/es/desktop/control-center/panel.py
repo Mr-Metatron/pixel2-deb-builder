@@ -47,7 +47,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, Pango
 
 from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard, wifi_choices
-from telemetry import BACKING, DOCKER, LIVECD, Collector, Disk
+from telemetry import BACKING, DOCKER, LIVECD, Collector, Disk, execute
 
 MISSING = "—"
 ICONS = {"network": "", "power": "", "cellular": "", "hotspot": "",
@@ -320,6 +320,8 @@ class Panel(Gtk.ApplicationWindow):
         usb.append(self.field("usb-details"))
         if LIVECD:
             usb.append(label("USB settings are read-only during a live session.", "caption", True))
+            self.fingerprint = button("SSH fingerprint", self.show_fingerprint)
+            usb.append(self.fingerprint)
         else:
             self.usb_controls(usb)
         for key, name in (("cell", "4G Cellular   ·   rmnet_ipa0"), ("ap", "5 GHz Hotspot   ·   ap0")):
@@ -337,6 +339,25 @@ class Panel(Gtk.ApplicationWindow):
             self.indicators[name] = dot
         services.append(strip)
         services.append(self.field("proxy", "caption"))
+
+    def show_fingerprint(self):
+        self.fingerprint.set_sensitive(False)
+        self.fingerprint.set_label("Reading host key…")
+
+        def read():
+            return execute("/usr/bin/ssh-keygen", "-E", "sha256", "-lf",
+                           "/etc/ssh/ssh_host_ed25519_key.pub").split()[1]
+
+        def show(future):
+            if future.exception():
+                self.fingerprint.set_label("Retry SSH fingerprint")
+                self.show_error("Could not read the SSH host key.")
+            else:
+                self.show_error()
+                self.fingerprint.set_child(label(future.result(), "reading", True))
+            self.fingerprint.set_sensitive(True)
+
+        self.submit(self.reader, read, show)
 
     def usb_controls(self, usb):
         for action, options in (("usb", {"rndis": "Win (RNDIS)", "ncm": "Mac (NCM)"}), ("usb_net", USB_NET_MODES)):

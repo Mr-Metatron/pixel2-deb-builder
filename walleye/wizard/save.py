@@ -8,17 +8,8 @@ import shlex
 import subprocess
 import tarfile
 import tempfile
-import uuid
 
-PHONE = "user@169.254.77.2"
-
-VERIFY_SESSION = r"""
-if [ "$(cat /run/walleye-livecd)" != 1 ] || [ "$(cat /etc/walleye/ram-trial-id)" != "$1" ]; then
-    echo 'Wrong LiveCD session. 试用会话不匹配。' >&2
-    exit 1
-fi
-shift
-"""
+from .connection import PHONE, VERIFY_SESSION, add_options, session
 
 # Keep the SSH channel open during SCP. Closing its input also releases the
 # private RAM directory if the transfer fails. Only positional parameters vary.
@@ -74,8 +65,7 @@ read -r reply
 def add_parser(actions):
     cmd = actions.add_parser("save", help="Copy one item before restarting · 重启前保存一项数据",
                              description="Stop writes until the copy finishes. 保存完成前请暂停写入。")
-    cmd.add_argument("--work-dir", type=Path, default=Path("session"), help="Private session · 私有试用目录")
-    cmd.add_argument("--identity", type=Path, help="Private key matching --authorized-key · 自备 SSH 私钥")
+    add_options(cmd)
     cmd.add_argument("--output", type=Path, required=True, help="New file on this computer · 本机新文件路径")
     source = cmd.add_mutually_exclusive_group(required=True)
     source.add_argument("--file", help="Regular file relative to the phone user's home · 手机主目录内的普通文件")
@@ -105,26 +95,6 @@ def selection(args, tr):
             raise ValueError(tr("Specify one local volume name.", "请指定一个本地卷名。"))
         return "volume", args.volume, args.tar_image
     return "image", args.image
-
-
-def session(args, tr):
-    """Return the trial ID and OpenSSH options for commands run in the session directory."""
-    work = args.work_dir
-    trial = json.loads((work / "session.json").read_text(encoding="ascii"))["trial_id"]
-    if not isinstance(trial, str) or str(uuid.UUID(trial)) != trial:
-        raise ValueError(tr("Invalid trial ID.", "试用标识无效。"))
-    hosts = work / "known_hosts"
-    if hosts.is_symlink() or not hosts.is_file() or not hosts.stat().st_size:
-        raise ValueError(tr("Verify the phone's host key in this session first.",
-                            "请先核对手机的 SSH 主机指纹，保存到本次试用目录。"))
-    key = args.identity or work / "es-key"
-    if not key.is_file():
-        raise ValueError(tr("Supply the matching private key with --identity.", "请用 --identity 指定对应私钥。"))
-    return trial, ["-F", "/dev/null", "-i", str(key.absolute()), "-o", "IdentitiesOnly=yes",
-                   "-o", "PreferredAuthentications=publickey", "-o", "StrictHostKeyChecking=yes",
-                   "-o", "UpdateHostKeys=no", "-o", "GlobalKnownHostsFile=/dev/null",
-                   "-o", "UserKnownHostsFile=known_hosts", "-o", "ConnectTimeout=10",
-                   "-o", "ServerAliveInterval=15"]
 
 
 def download(args, item, local, tr):
@@ -191,7 +161,7 @@ def save(args, tr):
     item = selection(args, tr)
     output = args.output
     if output.exists() or output.is_symlink() or not output.parent.is_dir():
-        raise ValueError(tr("Choose a new file in an existing directory.", "请在已有目录内指定一个新文件名。"))
+        raise SystemExit(tr("Choose a new file in an existing directory.", "请在已有目录内指定一个新文件名。"))
     print(tr("Keep writes stopped until the copy finishes…", "保存完成前请暂停写入…"), flush=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         local = Path(folder).absolute() / "item"

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Prepare a walleye ES session and start the USB transfer."""
+"""Prepare, start and use a walleye ES RAM session."""
 import argparse
 from functools import partial
 from getpass import GetPassWarning, getpass
@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import warnings
 
-from . import android, release
+from . import android, connection, release, save
 
 KIT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KIT / "public-provisioning"), str(KIT / "byof-firmware-extractor")]
@@ -90,8 +90,8 @@ def prepare(args, tr):
     if not args.authorized_key:
         print(tr(f"Your new SSH private key stays on this computer in {work / 'es-key'}.",
                  f"新建的 SSH 私钥保存在本机的 {work / 'es-key'}。"))
-    print(tr("Check the device requirements in wizard/README.md before booting.",
-             "启动前请先核对 wizard/README.md 中的机型和版本要求。"))
+    print(tr("Check the device requirements in walleye/wizard/README.md before booting.",
+             "启动前请先核对 walleye/wizard/README.md 中的机型和版本要求。"))
     print(tr("Charge before entering Fastboot. The desktop needs at least 30% charge and a battery at 0 to under 42 °C.",
              "进入 Fastboot 前请先充好电。桌面启动时，电量需至少 30%，电池温度需在 0 ℃ 至 42 ℃ 之间（不含 42 ℃）。"))
 
@@ -129,17 +129,23 @@ def send(args, tr):
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
+        print(tr("Restarting clears the trial. Before you leave, use connect --check and save to keep your work.",
+                 "重启后试用数据会消失。退出前可以用 connect --check 核对身份，再用 save 把文件保存到电脑。"))
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Pixel 2 ES LiveCD · Prepare and send an in-memory session. 准备并发送内存试用包。")
+        description="Pixel 2 ES LiveCD · Try Debian from RAM and keep your work. 从内存试用 Debian，保存所需文件。")
     language = os.environ.get("LC_ALL") or os.environ.get("LANG", "")
     parser.add_argument("--lang", choices=["en", "zh"], default="zh" if language.startswith("zh") else "en")
     actions = parser.add_subparsers(dest="action", required=True)
     prepare_cmd = actions.add_parser("prepare", help="Prepare locally without a phone · 在电脑上准备，不连接手机")
     start_cmd = actions.add_parser("start", help="Check an unlocked Pixel 2 and boot from RAM · 检查手机并从内存启动")
     send_cmd = actions.add_parser("send", help="Send to the USB receiver · 发送到已启动的 USB 接收器")
+    connect_cmd = actions.add_parser("connect", help="Verify the session and open SSH · 核对试用身份并登录手机终端")
+    connection.add_options(connect_cmd)
+    connect_cmd.add_argument("--check", action="store_true", help="Verify without opening a shell · 只核对身份")
+    save.add_parser(actions)
     for cmd in (prepare_cmd, start_cmd, send_cmd):
         cmd.add_argument("--release-dir", default=KIT.parent / "download", type=Path, help="Release files · 发行文件目录")
         cmd.add_argument("--work-dir", default=Path("session"), type=Path, help="Private session · 私有试用目录")
@@ -168,6 +174,10 @@ def main():
     def tr(en, zh):
         return zh if args.lang == "zh" else en
 
+    if args.action == "connect":
+        return connection.connect(args, tr)
+    if args.action == "save":
+        return save.save(args, tr)
     if args.action == "prepare":
         if bool(args.modem_dir) != bool(args.vendor_dir):
             parser.error(tr("Use --modem-dir and --vendor-dir together.",

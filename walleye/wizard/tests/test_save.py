@@ -16,7 +16,7 @@ import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from wizard import save
+from wizard import connection, save
 
 
 def english(en, zh):
@@ -60,9 +60,27 @@ class SaveTests(unittest.TestCase):
         (self.work / "session.json").write_text(json.dumps({"trial_id": str(uuid.uuid4())}))
         hosts = self.work / "known_hosts"
         hosts.touch()
-        with self.assertRaisesRegex(ValueError, "host key"):
-            save.session(self.args("--file", "notes.txt"), english)
+        with self.assertRaisesRegex(SystemExit, "host key"):
+            connection.session(self.args("--file", "notes.txt"), english)
         self.assertEqual(hosts.read_bytes(), b"")
+
+    def test_openssh_requires_the_pinned_key_after_first_use(self):
+        args = self.args("--file", "notes.txt")
+        trial = str(uuid.uuid4())
+        (self.work / "session.json").write_text(json.dumps({"trial_id": trial}))
+        hosts = self.work / "known_hosts"
+        hosts.touch(mode=0o600)
+        for key in ("es-key", "host"):
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.work / key], check=True)
+        for policy in ("ask", "yes"):
+            actual, options = connection.session(args, english, enroll=True)
+            self.assertEqual(actual, trial)
+            result = subprocess.check_output(["ssh", "-G", "-T", *options, connection.PHONE],
+                                             cwd=self.work, text=True)
+            self.assertIn("stricthostkeychecking " + ("true" if policy == "yes" else "ask"), result)
+            if policy == "ask":
+                hosts.write_text(connection.PHONE.split("@")[1] + " " + (self.work / "host.pub").read_text())
+        self.assertEqual(connection.session(args, english)[1], options)
 
     def test_stage_regular_file_and_clean_up_on_success_or_disconnect(self):
         name = "notes '1' $(date).txt"
@@ -93,12 +111,12 @@ class SaveTests(unittest.TestCase):
     def test_existing_destination_or_dangling_link_stops_before_login(self):
         args = self.args("--file", "notes.txt")
         self.output.write_text("keep")
-        with self.assertRaisesRegex(ValueError, "new file"):
+        with self.assertRaisesRegex(SystemExit, "new file"):
             save.save(args, english)
         self.assertEqual(self.output.read_text(), "keep")
         self.output.unlink()
         self.output.symlink_to(self.local)
-        with self.assertRaisesRegex(ValueError, "new file"):
+        with self.assertRaisesRegex(SystemExit, "new file"):
             save.save(args, english)
         self.assertTrue(self.output.is_symlink())
         self.assertFalse(self.local.exists())

@@ -542,6 +542,7 @@ def verify_tools(directory, kit):
     """The downloadable wizard must be an exact subset of the reviewed source archive."""
     required = {"walleye/pixel2-linux-wizard.py", "walleye/LICENSE", "walleye/README.md",
                 "walleye/wizard/cli.py", "walleye/wizard/release.py", "walleye/wizard/README.md",
+                "walleye/wizard/android.py", "walleye/wizard/connection.py", "walleye/wizard/save.py",
                 "walleye/byof-firmware-extractor/walleye-files.json",
                 "walleye/byof-firmware-extractor/walleye_firmware.py",
                 "walleye/public-provisioning/owner_overlay.py", "walleye/livecd/send-livecd-over-usb.py"}

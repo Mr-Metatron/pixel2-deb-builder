@@ -22,7 +22,7 @@ python3 walleye/pixel2-linux-wizard.py prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
 ```
 
-Check that all five files report `OK`. Set the password for local login and sudo. The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only its public key goes to the phone. If you need another session, choose a new `--work-dir` for both commands.
+Check that all five files report `OK`. Choose a password you can type on the phone's keyboard using English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only its public key goes to the phone. For another trial, use a new `--work-dir` throughout.
 
 - Already extracted the Google download? Replace `--factory-zip` and its path with `--factory-dir ./walleye-rp1a.201005.004.a1`. Leave the image ZIP inside intact.
 - For offline preparation, use `--atheros-firmware` with the [local file](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
@@ -45,6 +45,8 @@ python3 walleye/pixel2-linux-wizard.py start --fastboot /mnt/c/platform-tools/fa
 ```
 
 Add `--check` for a read-only check in Fastboot. Run without `--check` to start. The wizard checks the release, phone model, unlock state, bootloader, radio, current slot and battery status. It boots from RAM and checks that the direct USB route points to the LiveCD before sending the system and owner files. Keep the cable attached. Do not use `send` while `start` is running.
+
+If Windows does not detect the phone in Fastboot, check Device Manager for **Android Bootloader Interface**. Install the [Google USB Driver](https://developer.android.com/studio/run/win-usb) if needed. Repeat the check with the same Fastboot program.
 
 At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
@@ -86,7 +88,7 @@ If `start` is still waiting, fix the address in a second terminal and let it con
 python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir session
 ```
 
-`OK SWITCH_ROOT` marks the handoff to Debian. Wait for the phone's login page, then sign in as `user` with your chosen password. Press Power briefly to turn the display off or on. The public image has no automatic desktop reboot timer. If the first stage stops in Fastboot, verify the original slot before restarting it normally. Do not switch slots to retry a transfer.
+`send` checks the USB adapter and the route before transferring your files. `OK SWITCH_ROOT` marks the handoff to Debian. Wait for the phone's login page, then sign in as `user` with your chosen password. Press Power briefly to turn the display off or on. The public image has no automatic desktop reboot timer. If the first stage stops in Fastboot, verify the original slot before restarting it normally. Do not switch slots to retry a transfer.
 
 ### Reading Control Center
 
@@ -96,39 +98,41 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 
 ## Connect after login
 
-On the phone, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the terminal. On the computer, the following Bash commands use the trial's own host-key file. Compare the fingerprint with the phone before accepting it. Stop if the fingerprint or trial identifier differs. The final optional command sets the RAM session's clock from the computer. It prompts for the phone's sudo password.
+On the phone, open **Control Center → Network → SSH fingerprint**. On the computer, use the ZIP's wizard to check the phone and the trial. Keep the USB cable connected.
 
-```bash
-link=(-F /dev/null -i ./session/es-key -o IdentitiesOnly=yes -o UpdateHostKeys=no
-      -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$PWD/session/known_hosts")
-phone=user@169.254.77.2
-trial=$(python3 -c 'import json; print(json.load(open("session/session.json"))["trial_id"])')
-ssh "${link[@]}" -o StrictHostKeyChecking=ask "$phone" 'cat /etc/walleye/ram-trial-id'
-link+=(-o StrictHostKeyChecking=yes)
-actual=$(ssh "${link[@]}" "$phone" 'test -f /run/walleye-livecd && cat /etc/walleye/ram-trial-id')
-test -n "$trial" && test "$actual" = "$trial" && ssh "${link[@]}" -t "$phone" sudo date -u -s "@$(date +%s)"
+```sh
+python3 walleye/pixel2-linux-wizard.py connect --check
 ```
+
+Compare the full `SHA256:` fingerprint on both screens. Only type `yes` if they match. The wizard checks the trial identifier before starting a shell or copying files. If a host key changes unexpectedly, stop. A new boot creates a different host key. For a new trial, use a fresh directory at `prepare` and keep the old record.
+
+- Run `python3 walleye/pixel2-linux-wizard.py connect` to work in the phone's terminal. Run `exit` to return to your computer.
+- If you chose `--work-dir session2`, add that option to every command for this trial, including `connect` and `save`.
+- If you prepared with `--authorized-key`, include `--identity /path/to/private-key` with `connect` and `save`. The private key stays on your computer.
 
 ## Save your work
 
-After verifying the trial identifier, keep the same Bash window open. Run only the examples you need. Replace the sample names with your own. The phone needs enough free space in RAM to hold each archive. Stop writes to a volume before saving it. Choose an existing local image with `tar` for `tools:local`.
+**Restarting clears the trial.** After [checking the phone](#connect-after-login), run only the commands you need on your computer. Use your own names and a new output file each time. Stop writes first. Keep enough free space on the phone for one temporary copy or archive.
 
-```bash
-out=$(mktemp -d "$HOME/pixel2.XXXXXXXX")
-scp "${link[@]}" "$phone:notes.txt" "$out/"
-ssh "${link[@]}" "$phone" 'umask 077 && mkdir -m 700 ~/export'
-ssh "${link[@]}" "$phone" 'docker image save -o ~/export/image.tar app:1'
-ssh "${link[@]}" "$phone" 'docker volume inspect appdata >/dev/null &&
-  docker run --rm --pull=never --network=none \
-    --mount type=volume,src=appdata,dst=/data,readonly,volume-nocopy \
-    --entrypoint tar tools:local -cf - -C /data . > ~/export/data.tar'
-scp "${link[@]}" -r "$phone:export" "$out/"
-tar -tf "$out/export/image.tar" >/dev/null
-tar -tf "$out/export/data.tar"
-echo "$out"
+```sh
+python3 walleye/pixel2-linux-wizard.py save --file notes.txt --output notes.txt
 ```
 
-Open the files on your computer and check the archive listings before restarting. [Saving an image](https://docs.docker.com/reference/cli/docker/image/save/) excludes a running container's writable layer and [mounted volumes](https://docs.docker.com/engine/storage/volumes/). Copy any important container files separately. To return to your usual system, open Control Center and select **Power → Restart → Restart**.
+The file path is relative to the phone user's home folder. Use a regular file outside hidden folders. Links and hidden files are excluded.
+
+For a tagged Docker image, run the following command. [Saving an image](https://docs.docker.com/reference/cli/docker/image/save/) excludes changes to a running container and its mounted volumes.
+
+```sh
+python3 walleye/pixel2-linux-wizard.py save --image app:1 --output image.tar
+```
+
+For a local volume, stop all containers using it. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only.
+
+```sh
+python3 walleye/pixel2-linux-wizard.py save --volume appdata --tar-image tools:local --output data.tar
+```
+
+Wait for **Saved** and open the file on your computer. For an archive, inspect it with `tar -tf image.tar` or `tar -tf data.tar`. If a step fails, leave the phone running and correct the problem before restarting. When everything you need is safe, choose **Power → Restart → Restart** in Control Center.
 
 ## 中文说明
 
@@ -152,7 +156,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip --timezone Asia/Shanghai
 ```
 
-确认五项校验均通过。按提示输入两次自己设置的密码。向导会从上游获取 Wi-Fi 固件，生成本次 SSH 密钥，并将私人文件保存在 `session/`。电脑上的私钥请妥善保管。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
+确认五项校验均通过。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会获取 Wi-Fi 固件，生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
 
 原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。没有网络时，可用 `--atheros-firmware` 指定[已经备好的 Wi-Fi 固件](../byof-firmware-extractor/README.md)代替 `--fetch-wifi`。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
 
@@ -178,6 +182,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 **USB 网络没有就绪时。** 实测使用 Windows 管理 USB、WSL 2 运行向导，原生 Linux 联机仍待实测。若 Linux 没有给手机网卡分配 IPv4 地址，在另一个终端按[USB 步骤](#check-the-usb-route)给对应网卡临时配置地址。向导仍在等待时，交给它继续。若 `start` 已因无法确认 USB 直连而停止，且尚未发送文件，请先确认路由直接通往试用手机。在手机启动起算的 300 秒内，可以用 `python3 walleye/pixel2-linux-wizard.py --lang zh send` 接着发送。自定义过 `--work-dir` 时请沿用同一目录。已经回到 Fastboot 时，重新执行 `start`。
 
+如果 Windows 没有检测到手机，请在设备管理器里查找 **Android Bootloader Interface**。缺少驱动时安装 [Google USB 驱动](https://developer.android.com/studio/run/win-usb)，再用同一个 Fastboot 程序检查。手动执行 `send` 时，向导也会核对 USB 设备和直连网络。
+
 ### 登录和退出
 
 看到 `OK SWITCH_ROOT` 后等待登录页，输入 `user` 和刚才设置的密码。短按电源键可以熄屏或亮屏，音量加控制屏幕键盘，音量减旋转屏幕。右上角的控制中心提供亮度、锁屏和重启等操作。桌面闲置三分钟后会锁屏，后台服务继续工作。
@@ -191,6 +197,40 @@ nmcli device wifi list ifname wlan0
 sudo nmcli --ask device wifi connect "你的 Wi-Fi 名称" ifname wlan0
 ```
 
-**重启会清除试用期间的文件、容器和数据卷。** 请先[导出需要的内容](#save-your-work)。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
+**重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
 
-需要远程连接时，按[SSH 步骤](#connect-after-login)核对主机指纹和本次试用标识。使用自己的 `--authorized-key` 时，请把 SSH 示例中 `session/es-key` 换成对应私钥路径。默认时区为 UTC，可在准备时指定 `--timezone Asia/Shanghai`。
+### 用电脑连接手机
+
+保持 USB 连接。在手机上打开 **控制中心 → Network → SSH fingerprint**。在电脑的解压目录中运行下面的命令。
+
+```sh
+python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
+```
+
+逐字核对两块屏幕上的 `SHA256:` 指纹。完全相同时才输入 `yes`。向导还会核对这次试用的身份。若指纹意外改变，请停止操作。手机每次启动都会生成新密钥，下一次试用请用新目录重新准备，保留旧记录。
+
+去掉 `--check` 就可以在电脑上使用手机终端。输入 `exit` 返回电脑。自选过 `--work-dir session2` 时，准备、启动、连接和保存都请加上同样的参数。如果使用自备公钥，连接和保存时请加上 `--identity 私钥文件路径`。私钥留在电脑上。
+
+### 把试用数据保存到电脑
+
+先核对手机身份，暂停写入，确认手机内存能临时容纳一份副本。下面三条命令按需选用。请替换成自己的名称，每次指定一个还不存在的输出文件。
+
+**保存普通文件。** 路径从手机用户的主目录开始，支持子目录。隐藏文件、隐藏目录和链接不在范围内。
+
+```sh
+python3 walleye/pixel2-linux-wizard.py --lang zh save --file notes.txt --output notes.txt
+```
+
+**保存 Docker 镜像。** 镜像不包含容器运行期间写入的文件和挂载卷，请另行保存。
+
+```sh
+python3 walleye/pixel2-linux-wizard.py --lang zh save --image app:1 --output image.tar
+```
+
+**保存 Docker 数据卷。** 先停止使用这个本地卷的所有容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导会禁用工具容器的网络，以只读方式访问卷里的文件。
+
+```sh
+python3 walleye/pixel2-linux-wizard.py --lang zh save --volume appdata --tar-image tools:local --output data.tar
+```
+
+看到“已保存到”后，在电脑上打开文件确认内容。归档可用 `tar -tf image.tar` 或 `tar -tf data.tar` 查看。保存失败时请保持手机运行，确认文件已取回再退出试用。
