@@ -192,7 +192,7 @@ def build_dtbo(work, dts, base, dest):
 
 
 def build_squashfs(root, dest, budget_mib):
-    subprocess.run(["mksquashfs", root, dest, "-comp", "gzip", "-noappend", "-no-progress",
+    subprocess.run(["mksquashfs", root, dest, "-comp", "gzip", "-no-xattrs", "-noappend", "-no-progress",
                     "-one-file-system", "-exit-on-error", "-processors", "2"], check=True, stdout=sys.stderr)
     if dest.stat().st_size > budget_mib * MIB:
         raise ValueError(f"SquashFS is {dest.stat().st_size} bytes, exceeds {budget_mib} MiB RAM budget")

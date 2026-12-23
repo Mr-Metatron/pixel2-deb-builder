@@ -8,11 +8,12 @@ The [LiveCD wizard](../wizard/README.md) reads firmware locally. Supply one of t
 
 The stock inputs provide 50 installed paths, including the board data alias and the Adreno, Bluetooth, IPA and modem firmware. They also provide 29 files for read-only carrier profile lookup. The mainline Wi-Fi driver additionally requires `ath10k/WCN3990/hw1.0/firmware-5.bin`. The [Debian 13 firmware-atheros file list](https://packages.debian.org/trixie/all/firmware-atheros/filelist) identifies this file. Use the exact WCN3990 hw1.0 path. The tool checks its content against the ES version.
 
-On Debian 13 with `non-free-firmware` enabled, download and unpack a local copy in an empty directory.
+On Debian 13 with `non-free-firmware` enabled, open the extracted release folder containing `download/`. These commands put the package in a new directory and extract it next to `download/`.
 
 ```sh
-apt download firmware-atheros
-dpkg-deb --extract firmware-atheros_*_all.deb ./atheros
+mkdir wifi-package
+(cd wifi-package && apt download firmware-atheros)
+dpkg-deb --extract wifi-package/firmware-atheros_*_all.deb ./atheros
 ```
 
 Pass `--atheros-firmware ./atheros/usr/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin` alongside the factory ZIP or extracted partition directories. With a complete tree the wizard takes this file from the tree.
@@ -25,4 +26,4 @@ Pass `--atheros-firmware ./atheros/usr/lib/firmware/ath10k/WCN3990/hw1.0/firmwar
 2. **已经解开的分区目录。** 提供同版本的 `--vendor-dir`、`--modem-dir` 和 Wi-Fi 固件。前者需要包含 `firmware/` 与 `mbn/`，后者需要包含 `image/`。
 3. **完整固件目录。** 将 `--firmware-dir` 指向包含 `usr/` 的上级目录。需要按清单放齐 `usr/lib/firmware/` 下的固件和 `usr/share/pixel2/modem-mcfg/` 下的运营商配置，共 80 个文件。清单以外的文件不会打包。
 
-原厂镜像提供 50 个固件安装路径和 29 个只读运营商配置文件。剩余的 Wi-Fi 固件可以从 [Debian 13 的 firmware-atheros 包](https://packages.debian.org/trixie/all/firmware-atheros/filelist)获取。在已启用 `non-free-firmware` 的 Debian 13 上，新建空目录并运行上面的两条命令。原厂压缩包和分区目录两种方式都需要加上 `--atheros-firmware ./atheros/usr/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin`。完整固件目录自带该文件。
+原厂镜像提供 50 个固件安装路径和 29 个只读运营商配置文件。剩余的 Wi-Fi 固件可以从 [Debian 13 的 firmware-atheros 包](https://packages.debian.org/trixie/all/firmware-atheros/filelist)获取。在已启用 `non-free-firmware` 的 Debian 13 上，进入解压后能看到 `download/` 的目录，执行上方三条命令。生成的 `atheros/` 与 `download/` 并列。原厂压缩包和分区目录两种方式都需要加上 `--atheros-firmware ./atheros/usr/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin`。完整固件目录自带该文件。

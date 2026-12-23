@@ -51,7 +51,8 @@ python3 -B "$kit/livecd/build-livecd-artifacts.py" --output-dir "$work/livecd" \
     --mkbootimg "$work/project/mkbootimg/mkbootimg.py" --usb-mode "$USB_MODE"
 mv "$work/livecd"/walleye-{livecd-boot,mainline-dtbo}.img "$release/"
 dest="$release/walleye-debian13-console-base.squashfs"
-env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$dest" -comp gzip -noappend -no-progress \
+# The ES kernel mounts SquashFS without CONFIG_SQUASHFS_XATTR.
+env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$dest" -comp gzip -no-xattrs -noappend -no-progress \
     -all-time "$SOURCE_DATE_EPOCH" -mkfs-time "$SOURCE_DATE_EPOCH"
 [[ $(stat -c %s "$dest") -le 1610612736 ]]
 bash "$ci/check-first-boot.sh" "$root"

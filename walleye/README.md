@@ -6,9 +6,17 @@ Start with the original touch terminal, keyboard and status bar. Open the browse
 
 ## Try it
 
-**Download `pixel2-es-v1.0-livecd.zip`** and extract it on a Linux filesystem. It contains the ready-to-run wizard in `walleye/` and all six required files in `download/`. Run the checksum and help commands below, skipping the tar extraction. The system image runs from RAM. Keep several GiB of disk space available on the host for firmware preparation.
+**Download `pixel2-es-v1.0-livecd.zip`** and extract it on a Linux filesystem. It contains the ready-to-run wizard in `walleye/` and all six required files in `download/`. The system image runs from RAM. Keep several GiB of disk space available on the host for firmware preparation. From the extracted folder, check that all five assets report `OK`, then open [the guide](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md).
 
-For separate downloads, collect these six files from the same release into `download/`.
+```sh
+(cd download && sha256sum --check --strict SHA256SUMS.txt)
+python3 walleye/pixel2-linux-wizard.py --help
+```
+
+<details>
+<summary>Using separate downloads</summary>
+
+Collect these six files from the same release into `download/`.
 
 - `walleye-livecd-tools.tar.gz`
 - `walleye-livecd-boot.img`
@@ -25,11 +33,13 @@ tar -xzf download/walleye-livecd-tools.tar.gz
 python3 walleye/pixel2-linux-wizard.py --help
 ```
 
+</details>
+
 Follow `walleye/wizard/README.md` for the English and Chinese instructions. Have your own [factory image](https://developers.google.com/android/images#walleye), Wi-Fi firmware, SSH public key and a trusted USB connection ready. The wizard prepares a local session with your own password, firmware and radio addresses. Keep the private session directory on your computer. The initial USB transfer is unencrypted. Do not send an owner archive to anyone.
 
 The account is `user`. Use the password you chose on the phone. SSH requires your key. The screen locks after three minutes. The server stays awake. The USB protocol is read-only during a session so the management link stays connected.
 
-**Restarting clears the session**, including new files, containers and volumes. Export your work first. Choose **Power → Reboot** in Control Center to return to the existing system on the selected slot. The 300-second startup limit covers the USB transfer. The desktop has no scheduled reboot.
+**Restarting clears the session**, including new files, containers and volumes. Export your work first. Choose **Power → Restart → Restart** in Control Center to return to the existing system on the selected slot. The 300-second startup limit covers the USB transfer. The desktop has no scheduled reboot.
 
 ## 中文说明
 
@@ -37,7 +47,7 @@ The account is `user`. Use the password you chose on the phone. SSH requires you
 
 建议只下载 `pixel2-es-v1.0-livecd.zip`，在 Linux 或 WSL 的主目录下解压。里面已经有 `walleye/` 和 `download/` 两个目录，无需单独下载其他附件或再次解压工具包。打开 `walleye/wizard/README.md` 查看中文步骤。固件、登录密码和密钥由你在自己的电脑上准备。首次传输未经加密，请使用可信的 USB 直连。登录名为 `user`，密码由你自己设置。
 
-短按电源键亮屏或熄屏，音量加切换屏幕键盘，音量减旋转屏幕。闲置三分钟后自动锁屏，后台服务继续运行。退出前请导出文件和容器数据。打开控制中心，选择 **Power → Reboot** 并确认。重启会清除试用期间的所有改动。
+短按电源键亮屏或熄屏，音量加切换屏幕键盘，音量减旋转屏幕。闲置三分钟后自动锁屏，后台服务继续运行。退出前请先[将文件和容器数据保存到电脑](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#save-your-work)。打开控制中心，选择 **Power → Restart → Restart**。重启会清除试用期间的所有改动。
 
 ## Sources
 
