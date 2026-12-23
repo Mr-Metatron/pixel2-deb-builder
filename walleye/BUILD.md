@@ -22,6 +22,8 @@ The [binding source](livecd/walleye-android11.dts) uses the paths from the [MSM8
 
 Use one release for both the RAM boot image and the sender. Protocol `WALLEYE-LIVE/2` includes the computer's UTC timestamp in the fixed-length header. The phone reports receipt, verification and startup separately. Before starting Debian, it adds elapsed boot time since receiving the header and updates systemd's clock epoch in the RAM overlay. This sets an initial offline time. Network time synchronization remains independent.
 
+When Windows owns the USB adapter, the wizard reads Windows UTC at the end of the route check and adds the raw elapsed time until the socket connects. This avoids clock adjustments inside WSL. With native Linux USB it reads Linux UTC at the time of sending.
+
 The boot image contains Debian's ARM64 GNU `sha256sum` and its runtime libraries, taken from the same pinned packages as the console. The receiver checks both files before mounting the USB payload. The release audit compares the embedded binaries with the corresponding files from Debian, and the native build starts the verifier with only the unpacked initial filesystem available.
 
 ## Verify an entire release

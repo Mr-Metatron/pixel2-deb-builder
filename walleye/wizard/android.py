@@ -24,7 +24,10 @@ do {
         }
         if (-not $ready) { continue }
         $route = Find-NetRoute -RemoteIPAddress $args[0] | Where-Object { $_.NextHop -eq '0.0.0.0' }
-        if ($route.InterfaceIndex -eq $nic.InterfaceIndex) { exit 0 }
+        if ($route.InterfaceIndex -eq $nic.InterfaceIndex) {
+            [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            exit 0
+        }
     }
     Start-Sleep -Seconds 1
 } while ([DateTime]::UtcNow -lt $deadline)
@@ -117,7 +120,7 @@ def require_ip(tr):
 
 
 def require_usb(host, tr, *, windows=None):
-    """Manual send has no Fastboot command. Under WSL the adapter belongs to Windows."""
+    """Return the USB host's clock only after verifying the direct route."""
     if windows is None:
         windows = POWERSHELL.is_file()
         if not windows:
@@ -126,15 +129,19 @@ def require_usb(host, tr, *, windows=None):
              "正在核对 LiveCD 的 USB 网卡和直连网络…"), flush=True)
     if windows:
         script = "& { " + WINDOWS_LINK + " } '" + host + "'"
-        result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script], timeout=140)
-        connected = result.returncode == 0
-    else:
-        connected = linux_link(host)
-    if not connected:
-        raise SystemExit(tr("USB route not verified. No private files sent. Check the USB guide in wizard/README.md. "
-                            "Once the direct link is ready, use send within the 300-second startup window.",
-                            "未确认 USB 直连，未发送私人文件。请按 wizard/README.md 检查 USB 网卡。"
-                            "确认直连后，在启动起算的 300 秒内用 send 继续。"))
+        result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
+                                timeout=140, stdout=subprocess.PIPE)
+        if result.returncode == 0:
+            # WSL can adjust both wall time and CLOCK_MONOTONIC while USB is coming up.
+            utc = int(result.stdout) / 1000
+            start = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+            return lambda: utc + (time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - start)
+    elif linux_link(host):
+        return time.time
+    raise SystemExit(tr("USB route not verified. No private files sent. Check the USB guide in wizard/README.md. "
+                        "Once the direct link is ready, use send within the 300-second startup window.",
+                        "未确认 USB 直连，未发送私人文件。请按 wizard/README.md 检查 USB 网卡。"
+                        "确认直连后，在启动起算的 300 秒内用 send 继续。"))
 
 
 def start(program, image, host, check_only, tr):
@@ -157,4 +164,4 @@ def start(program, image, host, check_only, tr):
     print(tr("Booting from RAM. Keep the USB cable connected.",
              "正在从内存启动，请保持 USB 连接。"), flush=True)
     subprocess.run([*target, "boot", image], check=True, timeout=45)
-    require_usb(host, tr, windows=windows)
+    return require_usb(host, tr, windows=windows)

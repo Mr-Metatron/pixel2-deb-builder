@@ -77,25 +77,37 @@ def read_password(path, tr):
 def prepare(args, tr):
     work = args.work_dir
     if work.exists() or work.is_symlink():
-        raise ValueError(tr("Choose a new, unused --work-dir.", "请为这次试用指定新的 --work-dir 目录。"))
+        raise SystemExit(tr(f"{work} already exists. Pick a new folder, e.g. --work-dir session2, for every step.",
+                            f"{work} 已存在。请在本次命令和后续步骤中指定新目录，例如 --work-dir session2。"))
     tools = prepare_tools(args, tr)
+    if args.factory_zip and not args.factory_zip.is_file():
+        raise SystemExit(tr(f"Cannot find the Google factory ZIP at {args.factory_zip.absolute()}. "
+                            "Set --factory-zip to the path of the original download.",
+                            f"找不到 Google 原厂包 {args.factory_zip.absolute()}。"
+                            "请把原厂 ZIP 放到与 download 并列的位置，或把 --factory-zip 改为实际文件路径。"))
+    if args.atheros_firmware and not args.atheros_firmware.is_file():
+        raise SystemExit(tr(f"Cannot find the Wi-Fi firmware at {args.atheros_firmware.absolute()}.",
+                            f"找不到 Wi-Fi 固件 {args.atheros_firmware.absolute()}。"))
     print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
     revision, usb_mode, _ = release.verify(args.release_dir, timezone=args.timezone)
-    hashed = password_hash(read_password(args.password_file, tr))
-    print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
     work.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work.parent) as folder:
         scratch = Path(folder)
         root = scratch / "root"
         result = scratch / "session"
         result.mkdir(mode=0o700)
+        if result.stat().st_mode & 0o077:
+            raise SystemExit(tr("Use --work-dir under your Linux home folder to keep SSH keys private.",
+                                "这里无法限制 SSH 私钥的访问权限，请使用 Linux 主目录下的新目录，例如 --work-dir ~/pixel2-session。"))
+        print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
+        stage_firmware(args, root, scratch, tools)
+        hashed = password_hash(read_password(args.password_file, tr))
         if args.authorized_key:
             key = public_key(args.authorized_key)
         else:
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "walleye-livecd",
                             "-f", result / "es-key"], check=True)
             key = public_key(result / "es-key.pub")
-        stage_firmware(args, root, scratch, tools)
         trial_id = write_livecd_overlay(root, hashed, key, usb_mode, args.timezone)
         release.pack(root, result / release.OVERLAY)
         record = dict(release_sha256=revision, trial_id=trial_id, usb_mode=usb_mode)

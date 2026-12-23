@@ -85,7 +85,8 @@ case "$1" in
         fi
         active=$(local_docker ps --quiet --filter "volume=$2")
         if [ -n "$active" ]; then
-            echo 'Stop all containers using the volume. 请先停止使用该卷的所有容器。' >&2
+            echo 'Volume in use. Check before stopping containers. With --rm, stopping can delete anonymous volumes. Back up in the app first.' >&2
+            echo '卷正在使用。先别停容器。带 --rm 的容器退出时可能删除匿名卷，请先用应用自身的备份功能导出。' >&2
             exit 1
         fi
         tool=$(local_docker image inspect --format '{{if not .Config.Volumes}}{{.ID}}{{end}}' -- "$3")

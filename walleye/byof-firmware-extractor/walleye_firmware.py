@@ -120,13 +120,14 @@ def factory_images(args, catalog, work):
         images = args.factory_dir / inner_name
         radio = args.factory_dir / radio_name
         if not images.is_file() or not radio.is_file():
-            raise ValueError(f"Select the folder containing {inner_name} and {radio_name}. "
+            raise SystemExit(f"Select the folder containing {inner_name} and {radio_name}. "
                              "请选择包含这两个文件的原厂镜像目录。")
         return images, radio
 
     with args.factory_zip.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != catalog["factory_sha256"]:
-            raise ValueError(f"Use the official walleye {catalog['build']} factory ZIP.")
+            raise SystemExit(f"Check the Google ZIP for walleye {catalog['build']} and let the download finish.\n"
+                             f"请确认选中了小屏 Pixel 2（walleye）的 {catalog['build']} 原厂 ZIP，且文件已下载完整。")
     images = work / "images.zip"
     radio = work / "radio.img"
     with ZipFile(args.factory_zip) as outer:
@@ -180,12 +181,6 @@ def stage_firmware(args, root, scratch, tools):
             stage_file(root, item, path.read_bytes())
         return
 
-    if args.fetch_wifi:
-        with urlopen(WIFI_URL, timeout=30) as response:
-            wifi = base64.b64decode(response.read(), validate=True)
-    else:
-        wifi = args.atheros_firmware.read_bytes()
-    stage_file(root, catalog["atheros"], wifi)
     if args.factory_zip or args.factory_dir:
         read = factory_reader(args, catalog, scratch, tools)
     else:
@@ -196,3 +191,10 @@ def stage_firmware(args, root, scratch, tools):
 
     for item in catalog["files"]:
         stage_file(root, item, read(item["partition"], item["source"]))
+
+    if args.fetch_wifi:
+        with urlopen(WIFI_URL, timeout=30) as response:
+            wifi = base64.b64decode(response.read(), validate=True)
+    else:
+        wifi = args.atheros_firmware.read_bytes()
+    stage_file(root, catalog["atheros"], wifi)

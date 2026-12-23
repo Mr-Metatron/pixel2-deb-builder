@@ -47,8 +47,8 @@ def inspect_payload(name, stream):
     return Payload(name, stream, info.st_size, digest.hexdigest())
 
 
-def offer(payloads):
-    fields = ["WALLEYE-LIVE/2", f"utc={int(time.time())}"]
+def offer(payloads, clock=time.time):
+    fields = ["WALLEYE-LIVE/2", f"utc={int(clock())}"]
     for part in payloads:
         fields.extend((f"{part.name}_bytes={part.size}", f"{part.name}_sha256={part.digest}"))
     line = " ".join(fields).encode("ascii")
@@ -92,11 +92,11 @@ def send_file(conn, part):
             last_report = now
 
 
-def upload(args, payloads, tr):
+def upload(args, payloads, tr, clock):
     print(f"Waiting for {args.host}:{args.port}", file=sys.stderr)
     with connect(args.host, args.port, args.wait_seconds) as conn, conn.makefile("rb") as reader:
         conn.settimeout(args.wait_seconds)
-        conn.sendall(offer(payloads))
+        conn.sendall(offer(payloads, clock))
         expect(reader, b"READY")
         for part in payloads:
             send_file(conn, part)
@@ -138,12 +138,11 @@ def main(argv=None, *, before_transfer=None, tr=lambda en, zh: en):
         if sum((p.size + 4095) // 4096 * 4096 for p in payloads) > MAX_TRANSFER:
             raise ValueError("Combined payload exceeds the 1536 MiB RAM budget")
         # Complete all file checks before the wizard starts the USB deadline.
-        if before_transfer:
-            before_transfer(args.host)
+        clock = before_transfer(args.host) if before_transfer else time.time
         if args.dry_run and not before_transfer:
             print(f"Dry run: {args.host}:{args.port}, wait {args.wait_seconds}s, no connection")
         elif not args.dry_run:
-            upload(args, payloads, tr)
+            upload(args, payloads, tr, clock)
 
 
 if __name__ == "__main__":
