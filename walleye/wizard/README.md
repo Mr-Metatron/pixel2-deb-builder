@@ -10,7 +10,7 @@ The desktop, USB SSH service and containers run in RAM. A reboot discards your c
 
 Use Linux or WSL with a Linux filesystem for the private directory. You need Python 3.11 or newer, OpenSSL, OpenSSH and time-zone data. For a factory ZIP on Debian 13 also install `android-sdk-libsparse-utils`, `e2fsprogs` and `mtools`. Use a Fastboot executable on the host that actually sees the phone. Only Fastboot needs access to the bootloader. Preparing the files works with the phone disconnected.
 
-Download these six files from the same trusted release into a new `download/` directory. The source volumes are optional for running the system.
+Extract `pixel2-es-v1.0-livecd.zip` in a new directory. It includes the unpacked tools and all six files below. For individual downloads, place the six files from one trusted release in `download/`. The source volumes are optional for running the system.
 
 - `walleye-livecd-tools.tar.gz`
 - `walleye-livecd-boot.img`
@@ -19,7 +19,7 @@ Download these six files from the same trusted release into a new `download/` di
 - `release-manifest.json`
 - `SHA256SUMS.txt`
 
-Run these commands from the parent of `download/`. Confirm that all five downloaded assets report `OK`. Keep the computer's private key to yourself. The wizard accepts the matching public key file. If you need a new pair, use `ssh-keygen -t ed25519 -f ./es-key` and keep both files in a private location.
+Run these commands from the parent of `download/`. Confirm that all five downloaded assets report `OK`. Skip the `tar` command when using the ZIP. Keep the computer's private key to yourself. The wizard accepts the matching public key file. If you need a new pair, use `ssh-keygen -t ed25519 -f ./es-key` and keep both files in a private location.
 
 ```sh
 (cd download && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
@@ -74,8 +74,8 @@ test -n "$trial" && test "$actual" = "$trial" && ssh "${link[@]}" -t "$phone" su
 
 **仅适用于已经解锁、当前启动槽已配置匹配 Linux 设备树的小屏 Pixel 2（`walleye`）。** 如果手机仍是原厂 Android、型号为 Pixel 2 XL，或不确定当前槽位的设备树能否使用，请在这里停止。向导没有解锁、写入分区、切换槽位或安装系统的操作。附带的 DTBO 可用来核对现有配置。
 
-1. 在电脑端准备 Linux 或 WSL、Python 3.11 及以上版本、OpenSSL、OpenSSH 和时区数据。把上面列出的六个文件放在 `download/`，按[固件说明](../byof-firmware-extractor/README.md)备齐机主自己的文件。使用原厂 ZIP 时还需要 `android-sdk-libsparse-utils`、`e2fsprogs` 和 `mtools`。
-2. 在 `download/` 的上级目录执行第一组命令，确认五个下载文件全部校验通过。参数 `--authorized-key` 指向自己的 SSH 公钥。需要创建密钥时执行 `ssh-keygen -t ed25519 -f ./es-key`。私钥请留在电脑上。可在 `prepare` 或 `send` 前加入 `--lang zh`，将时区设为 `--timezone Asia/Shanghai`。
+1. 在电脑端准备 Linux 或 WSL、Python 3.11 及以上版本、OpenSSL、OpenSSH 和时区数据。解压 `pixel2-es-v1.0-livecd.zip` 即可得到 `walleye/` 和 `download/`，按[固件说明](../byof-firmware-extractor/README.md)备齐机主自己的文件。使用原厂 ZIP 时还需要 `android-sdk-libsparse-utils`、`e2fsprogs` 和 `mtools`。
+2. 在 `download/` 的上级目录执行第一组命令，确认五个下载文件全部校验通过。使用 ZIP 时跳过 `tar` 命令。参数 `--authorized-key` 指向自己的 SSH 公钥。需要创建密钥时执行 `ssh-keygen -t ed25519 -f ./es-key`。私钥请留在电脑上。可在 `prepare` 或 `send` 前加入 `--lang zh`，将时区设为 `--timezone Asia/Shanghai`。
 3. 输入两次自选密码，供手机本地登录和管理员操作使用。也可以用 `--password-file` 指定权限为 600 的单行密码文件。远程登录只用密钥。`session/` 包含密码摘要和固件，请保存在 Linux 私有目录中，每次试用使用新目录。`prepare` 和 `send --dry-run` 都不会连接手机。
 4. 只连接目标手机，进入 Fastboot 后执行第二组命令。核对型号、解锁状态和已知可启动的槽位。槽位名称本身无法判断设备树是否匹配。确认后执行第三组命令，从内存启动并立即发送。最初的传输不加密，请使用可信的直连 USB，并确认 `169.254.77.2` 经过手机的 USB 网卡。第一阶段共限时 300 秒。
 5. 看到 `OK SWITCH_ROOT` 后等待手机出现登录页。账户名为 `user`，使用刚才设置的密码。短按电源键控制亮屏和熄屏。连接 SSH 时，先在手机终端执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，再参照上面的 Bash 命令逐项核对主机指纹和试用标识。核对一致后可通过最后一条命令校时。

@@ -6,7 +6,9 @@ Start with the original touch terminal, keyboard and status bar. Open the browse
 
 ## Try it
 
-Download these six files from a single release into a directory named `download`.
+**Download `pixel2-es-v1.0-livecd.zip`** and extract it on a Linux filesystem. It contains the ready-to-run wizard in `walleye/` and all six required files in `download/`. Run the checksum and help commands below, skipping the tar extraction. The system image runs from RAM. Keep several GiB of disk space available on the host for firmware preparation.
+
+For separate downloads, collect these six files from the same release into `download/`.
 
 - `walleye-livecd-tools.tar.gz`
 - `walleye-livecd-boot.img`
@@ -33,7 +35,7 @@ The account is `user`. Use the password you chose on the phone. SSH requires you
 
 仅适用于已解锁、当前启动槽具备匹配 Linux 设备树的小屏 Pixel 2。原厂 Android 手机和 Pixel 2 XL 请勿直接使用。工具只准备和发送试用文件，不提供刷写或切槽功能。
 
-下载上面列出的六个文件，核对后解压工具包。打开 `walleye/wizard/README.md` 查看中文步骤。固件、登录密码和密钥由你在自己的电脑上准备。首次传输未经加密，请使用可信的 USB 直连。登录名为 `user`，密码由你自己设置。
+建议只下载 `pixel2-es-v1.0-livecd.zip`，在 Linux 或 WSL 的主目录下解压。里面已经有 `walleye/` 和 `download/` 两个目录，无需单独下载其他附件或再次解压工具包。打开 `walleye/wizard/README.md` 查看中文步骤。固件、登录密码和密钥由你在自己的电脑上准备。首次传输未经加密，请使用可信的 USB 直连。登录名为 `user`，密码由你自己设置。
 
 短按电源键亮屏或熄屏，音量加切换屏幕键盘，音量减旋转屏幕。闲置三分钟后自动锁屏，后台服务继续运行。退出前请导出文件和容器数据。打开控制中心，选择 **Power → Reboot** 并确认。重启会清除试用期间的所有改动。
 

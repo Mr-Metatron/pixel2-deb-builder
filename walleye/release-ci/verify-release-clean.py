@@ -14,15 +14,18 @@ from pathlib import Path, PurePosixPath
 import re
 import runpy
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from urllib.parse import unquote
 
 INPUTS = runpy.run_path(str(Path(__file__).with_name("release_inputs.py")))
 PROFILES = ("console",)
 ARCHIVED_PROFILES = ("core", "console")
 TOOLS = "walleye-livecd-tools.tar.gz"
+BUNDLE = "pixel2-es-v1.0-livecd.zip"
 BOOT = "walleye-livecd-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 # The six entries point at the same identity-only overlay from the kit's DTS.
@@ -435,6 +438,52 @@ def release_names(schema, bundles):
     return {BOOT, DTBO, *SQUASH.values(), *bundles}
 
 
+def bundle_entries(directory, manifest):
+    """Keep the runnable download independent of the much larger source volumes."""
+    files = {name: manifest["assets"][name] for name in (BOOT, DTBO, SQUASH["console"], TOOLS)}
+    files.update(records(directory, [MANIFEST]))
+    for name, record in files.items():
+        yield "download/" + name, directory / name, record["sha256"]
+    yield "download/" + SUMS, checksum_text(files).encode(), None
+    with tarfile.open(directory / TOOLS, "r:gz") as package:
+        for entry in package:
+            if entry.isfile():
+                data = package.extractfile(entry).read()
+                yield entry.name, data, None
+                if entry.name == "walleye/README.md":
+                    yield "README.md", data, None
+
+
+def write_bundle(directory, manifest):
+    # The inner checksum list covers the five runnable assets. The outer
+    # list additionally covers this ZIP and all the source volumes.
+    with zipfile.ZipFile(directory / BUNDLE, "x") as target:
+        for name, data, _ in bundle_entries(directory, manifest):
+            info = zipfile.ZipInfo(name)
+            info.external_attr = 0o100644 << 16
+            if isinstance(data, bytes):
+                target.writestr(info, data)
+            else:
+                with data.open("rb") as src, target.open(info, "w") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+    with (directory / SUMS).open("a", encoding="ascii") as out:
+        out.write(checksum_text(records(directory, [BUNDLE])))
+
+
+def verify_bundle(directory, manifest):
+    with zipfile.ZipFile(directory / BUNDLE) as package:
+        names = []
+        for name, data, digest in bundle_entries(directory, manifest):
+            names.append(name)
+            if digest:
+                with package.open(name) as stream:
+                    require(hashlib.file_digest(stream, "sha256").hexdigest() == digest,
+                            "Incorrect runnable asset: " + name)
+            else:
+                require(package.read(name) == data, "Incorrect bundled file: " + name)
+        require(package.namelist() == names, "Missing or extra files in the runnable ZIP")
+
+
 def seal(directory, work, usb_mode):
     names = {p.name for p in directory.iterdir()}
     bundles = read_json(work / "source-bundles.json")
@@ -458,6 +507,7 @@ def seal(directory, work, usb_mode):
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
                     build_tool_packages=(work / "build-tools.tsv").read_text().splitlines())
     write_metadata(directory, manifest)
+    write_bundle(directory, manifest)
 
 
 def verify_checksums(directory):
@@ -467,11 +517,17 @@ def verify_checksums(directory):
     names = release_names(manifest["schema"], manifest["source_bundles"])
     require(manifest["source_bundles"] and all(map(payload_name, names)) and set(manifest["assets"]) == names,
             "Unexpected release asset list")
-    require({p.name for p in directory.iterdir()} == names | {SUMS, MANIFEST}, "Unexpected or missing release entry")
+    extra = {BUNDLE} if manifest["schema"] == 2 else set()
+    require({p.name for p in directory.iterdir()} == names | {SUMS, MANIFEST} | extra,
+            "Unexpected or missing release entry")
     actual = records(directory, names)
     require(actual == manifest["assets"], "Release asset size or digest differs from manifest")
-    require((directory / SUMS).read_text() == checksum_text({**actual, **records(directory, [MANIFEST])}),
-            "SHA256SUMS.txt does not cover the exact release")
+    checksums = checksum_text({**actual, **records(directory, [MANIFEST])})
+    if extra:
+        checksums += checksum_text(records(directory, extra))
+    require((directory / SUMS).read_text() == checksums, "SHA256SUMS.txt does not cover the exact release")
+    if extra:
+        verify_bundle(directory, manifest)
     return manifest
 
 
@@ -480,7 +536,7 @@ def verify_tools(directory, kit):
     required = {"walleye/pixel2-linux-wizard.py", "walleye/LICENSE", "walleye/README.md",
                 "walleye/wizard/cli.py", "walleye/wizard/release.py", "walleye/wizard/README.md",
                 "walleye/byof-firmware-extractor/walleye-files.json",
-                "walleye/byof-firmware-extractor/extract-walleye-firmware.py",
+                "walleye/byof-firmware-extractor/walleye_firmware.py",
                 "walleye/public-provisioning/owner_overlay.py", "walleye/livecd/send-livecd-over-usb.py"}
     with tarfile.open(fileobj=kit, mode="r|gz") as source:
         expected = {entry.name: source.extractfile(entry).read() for entry in source
