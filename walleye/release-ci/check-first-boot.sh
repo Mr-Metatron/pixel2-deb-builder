@@ -31,6 +31,8 @@ write_overlay(work / "overlay", "pixeladmin", hashed, key, profiles, "UTC", "en_
 PY
 cmp first-boot-identity.sh "$root/usr/libexec/walleye/first-boot-identity.sh"
 cp -a --remove-destination "$scratch/overlay/." "$root/"
+# The offline check has no systemd PID 1 to replace the first-boot marker.
+systemd-firstboot --root="$root" --force --setup-machine-id
 
 # The only interface inside this namespace is loopback. No phone or host
 # SSH daemon is involved. The namespace exits along with its temporary sshd.
@@ -40,7 +42,6 @@ bwrap --unshare-pid --unshare-net --unshare-ipc --unshare-uts --die-with-parent 
     --ro-bind "$scratch/login" /login --chdir / /bin/bash -se <<'SH'
 set -euo pipefail
 umask 077
-systemd-machine-id-setup
 /usr/libexec/walleye/first-boot-identity.sh enroll
 test -f /var/lib/walleye/identity-ready
 test ! -e /etc/walleye/enroll
