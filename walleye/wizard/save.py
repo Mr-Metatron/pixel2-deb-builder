@@ -95,7 +95,9 @@ case "$1" in
             exit 1
         fi
         # A bind mount fails if the source disappears. A volume mount could recreate it.
-        local_docker run --rm --pull=never --network=none --read-only \
+        # A trusted tar image may default to an unrelated application user.
+        local_docker run --rm --pull=never --network=none --read-only --user 0:0 \
+            --cap-drop=ALL --cap-add=DAC_OVERRIDE \
             --mount "type=bind,src=$mount,dst=/data,readonly,bind-recursive=disabled" \
             --entrypoint tar "$tool" -cf - -C /data . > "$dir/item"
         ;;

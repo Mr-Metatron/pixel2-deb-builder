@@ -182,7 +182,11 @@ To save a folder, use `--dir`. The archive contains the **contents** of the fold
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --dir "Trial notes" --output notes.tar
 tar -tf notes.tar
+mkdir -m 700 restored-notes &&
+tar --no-overwrite-dir --same-permissions -xf notes.tar -C restored-notes
 ```
+
+Open a file in `restored-notes` to check the result. Use another new directory for each archive. Keep the extracted files separate from your trial tools and keys.
 
 The phone stages each archive in `/tmp`. The archive size limit is the smaller of free space there and half the currently available RAM. This leaves memory for active services. If a folder is too large, save smaller folders or individual files.
 
@@ -192,13 +196,25 @@ For a tagged Docker image, check free space in **Power & Hardware → Temporary 
 python3 walleye/pixel2-linux-wizard.py save --image app:1 --output image.tar
 ```
 
-**Before stopping any container**, check how its data is stored. Docker can [delete anonymous volumes when a container started with `--rm` exits](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes). For that setup, export from the running application first. For a named volume, stop all containers using it before copying. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only. This option saves ordinary files and directories. It rejects links and omits ACLs and extended attributes. For databases or software that needs additional metadata, also use the application's own backup tools.
+**Before stopping any container**, check how its data is stored. Docker can [delete anonymous volumes when a container started with `--rm` exits](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes). For that setup, export from the running application first. For a named volume, stop all containers using it before copying. Choose a trusted local image with `tar` and no declared volumes. The wizard runs `tar` as root inside the tool container with networking disabled and a read-only data mount. This option saves ordinary files and directories. It rejects links and omits ACLs and extended attributes. For databases or software that needs additional metadata, also use the application's own backup tools.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --volume appdata --tar-image tools:local --output data.tar
 ```
 
-For a multi-container application, record each image tag, volume name and mount point. Keep the Compose file, `.env` and any credentials separately in private storage. The folder export rejects hidden files. To [restore a backup](https://docs.docker.com/engine/storage/volumes/#restore-volume-from-a-backup), load each saved image with `docker image load -i image.tar`, extract each data archive into its own new empty volume and start the application with the original mount points. Read back an item you recognize before relying on the backup.
+For a multi-container application, record each image tag, volume name and mount point. Keep the Compose file, `.env` and any credentials separately in private storage. The folder export rejects hidden files.
+
+**Restore on the destination Docker host.** Load saved images with `docker image load -i image.tar`. Use a trusted local `tools:local` image for that host's architecture with `tar --numeric-owner`. Run the following once per data archive. Keep the printed volume name. The archive starts at `./`, so extracting it in full preserves the top directory's permissions and numeric user and group IDs.
+
+```sh
+restored=$(docker volume create) &&
+printf '%s\n' "$restored" &&
+docker run --rm -i --pull=never --network=none --read-only --user 0:0 \
+  --mount "type=volume,source=$restored,target=/data,volume-nocopy" \
+  --entrypoint tar tools:local --numeric-owner -xpf - -C /data < data.tar
+```
+
+Mount the new volume by its printed name at the original application path. Read back an item you recognize before relying on the backup.
 
 Wait for **Saved** and open the file on your computer. For an archive, inspect it with `tar -tf image.tar` or `tar -tf data.tar`. If a step fails, leave the phone running and correct the problem before restarting. When everything you need is safe, choose **Power → Restart → Restart** in Control Center.
 
@@ -340,11 +356,13 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 python3 walleye/pixel2-linux-wizard.py --lang zh save --file notes.txt --output notes.txt
 ```
 
-**保存文件夹。** 归档里直接存放所选目录的内容和子目录。目录中有隐藏内容、符号链接或特殊文件时，向导会停止。硬链接会保存为独立文件。可以用第二条命令查看归档内容。
+**保存文件夹。** 归档里直接存放所选目录的内容和子目录。目录中有隐藏内容、符号链接或特殊文件时，向导会停止。硬链接会保存为独立文件。保存后查看清单，解压到单独的新目录中，避免覆盖向导和密钥。打开 `restored-notes` 里的文件确认内容。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --dir "试用笔记" --output notes.tar
 tar -tf notes.tar
+mkdir -m 700 restored-notes &&
+tar --no-overwrite-dir --same-permissions -xf notes.tar -C restored-notes
 ```
 
 手机会在 `/tmp` 暂存归档。向导取该目录剩余容量和当前可用内存的一半中较小的值作为归档上限，给运行中的服务留出内存。目录太大时，请分批保存子目录或单个文件。
@@ -355,7 +373,7 @@ tar -tf notes.tar
 python3 walleye/pixel2-linux-wizard.py --lang zh save --image app:1 --output image.tar
 ```
 
-**保存 Docker 数据卷。** 停止容器前，请先确认卷的类型。带 `--rm` 的容器退出时，Docker 可能会[同时删除匿名卷](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes)。这种情况请保持应用运行，先用应用自带的备份功能导出。若使用的是自己命名的卷，请先停止所有使用该卷的容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导会禁用工具容器的网络，以只读方式访问卷里的文件。
+**保存 Docker 数据卷。** 停止容器前，请先确认卷的类型。带 `--rm` 的容器退出时，Docker 可能会[同时删除匿名卷](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes)。这种情况请保持应用运行，先用应用自带的备份功能导出。若使用的是自己命名的卷，请先停止所有使用该卷的容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导在工具容器内用 root 身份运行 `tar`，禁用网络，以只读方式访问卷里的文件。
 
 这项操作用于普通文件和目录。遇到链接会停止，归档不包含扩展属性和访问控制列表。数据库或依赖特殊权限的应用，请同时使用应用自身的备份工具。
 
@@ -365,6 +383,16 @@ python3 walleye/pixel2-linux-wizard.py --lang zh save --volume appdata --tar-ima
 
 多个容器一起运行时，先记下每个镜像的标签、卷名和挂载位置。Compose 文件、`.env` 和登录凭据请另外保存在私人目录里。向导会拒绝导出含隐藏文件的文件夹。
 
-[恢复数据](https://docs.docker.com/engine/storage/volumes/#restore-volume-from-a-backup)时，用 `docker image load -i image.tar` 逐个载入镜像，每份数据归档解开到一个新建的空卷中。按原来的挂载位置启动应用，打开一条熟悉的记录确认内容。
+**在接收数据的 Docker 主机上恢复。** 用 `docker image load -i image.tar` 逐个载入保存的镜像。将 `tools:local` 换成这台主机能运行的本地可信工具镜像，其中的 `tar` 需要支持 `--numeric-owner`。下面的命令会新建一个空卷，请记下输出的卷名。每份归档单独恢复一次。归档从 `./` 开始，完整解压可以保留最外层目录的权限和数字形式的用户、用户组编号。
+
+```sh
+restored=$(docker volume create) &&
+printf '%s\n' "$restored" &&
+docker run --rm -i --pull=never --network=none --read-only --user 0:0 \
+  --mount "type=volume,source=$restored,target=/data,volume-nocopy" \
+  --entrypoint tar tools:local --numeric-owner -xpf - -C /data < data.tar
+```
+
+按打印出的新卷名，把它挂到应用原来的位置。启动应用，打开一条熟悉的记录确认内容。
 
 看到“已保存到”后，在电脑上打开文件确认内容。归档可用 `tar -tf image.tar` 或 `tar -tf data.tar` 查看。保存失败时请保持手机运行，确认文件已取回再退出试用。
