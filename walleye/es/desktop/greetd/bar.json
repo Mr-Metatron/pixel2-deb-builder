@@ -15,7 +15,7 @@
     "on-click": "GSK_RENDERER=cairo flock -n -E 0 \"$XDG_RUNTIME_DIR/pixel2-exit-trial\" pixel2-exit-trial"
   },
   "custom/online": {
-    "exec": "if systemctl is-active --quiet ssh.service; then echo 'Server Online'; else echo 'SSH Offline'; fi",
+    "exec": "if systemctl is-active --quiet ssh.service; then echo 'SSH active'; else echo 'SSH inactive'; fi",
     "interval": 15,
     "tooltip": false
   },

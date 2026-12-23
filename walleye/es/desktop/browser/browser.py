@@ -28,6 +28,7 @@ class Window(Gtk.ApplicationWindow):
         self.set_default_size(432, 724)
         self.add_css_class("browser")
         self.home_uri = HOME
+        self.file_request = None
         settings = WebKit.Settings(enable_javascript=True, enable_smooth_scrolling=True,
                                    hardware_acceleration_policy=WebKit.HardwareAccelerationPolicy.ALWAYS)
         self.view = WebKit.WebView(settings=settings)
@@ -75,7 +76,18 @@ class Window(Gtk.ApplicationWindow):
         self.update_loading()
         self.update_history()
 
-    def choose_file(self, view, request):
+    def finish_selection(self, files=None):
+        request, self.file_request = self.file_request, None
+        page = self.content.get_visible_child()
+        self.content.set_visible_child_name("web")
+        self.content.remove(page)
+        if files:
+            request.select_files(files)
+        else:
+            request.cancel()
+        self.view.grab_focus()
+
+    def choose_file(self, _view, request):
         # The desktop dialog extends past a portrait screen. Keep the actions
         # in the browser and let only the native file list scroll sideways.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -90,14 +102,11 @@ class Window(Gtk.ApplicationWindow):
         else:
             chooser.set_current_folder(Gio.File.new_for_path(str(Path.home())))
 
-        def finish(files):
-            self.content.set_visible_child_name("web")
-            self.content.remove(page)
-            if files:
-                request.select_files(files)
-            else:
-                request.cancel()
-            view.grab_focus()
+        def escape(_keys, key, _code, _state):
+            if key != Gdk.KEY_Escape:
+                return False
+            self.finish_selection()
+            return True
 
         def confirm(_button):
             files = list(chooser.get_files())
@@ -106,12 +115,12 @@ class Window(Gtk.ApplicationWindow):
             if files[0].query_file_type(Gio.FileQueryInfoFlags.NONE) == Gio.FileType.DIRECTORY:
                 chooser.set_current_folder(files[0])
                 return
-            finish([file.get_path() for file in files])
+            self.finish_selection([file.get_path() for file in files])
 
         bar = Gtk.Box()
         bar.add_css_class("file-actions")
         cancel = Gtk.Button(label="Cancel")
-        cancel.connect("clicked", lambda _: finish(None))
+        cancel.connect("clicked", lambda _: self.finish_selection())
         bar.append(cancel)
         bar.append(Gtk.Label(label="Select files" if request.get_select_multiple() else "Select file",
                              hexpand=True))
@@ -125,8 +134,14 @@ class Window(Gtk.ApplicationWindow):
         # Keep the filename in view when focus moves to the wide list.
         scroll.get_child().set_scroll_to_focus(False)
         page.append(scroll)
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", escape)
+        page.add_controller(keys)
+        self.file_request = request
         self.content.add_child(page)
         self.content.set_visible_child(page)
+        cancel.grab_focus()
         return True
 
     def close_browser(self, view):
@@ -136,6 +151,8 @@ class Window(Gtk.ApplicationWindow):
         self.close()
 
     def open(self, uri):
+        if self.file_request is not None:
+            self.finish_selection()
         self.view.grab_focus()
         self.view.load_uri(uri)
 
