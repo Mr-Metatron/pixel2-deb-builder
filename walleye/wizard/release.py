@@ -16,7 +16,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, *, sending=False, android=False):
+def verify(directory, *, sending=False, android=False, timezone=None):
     """Verify only the files needed to run the console, without downloading sources."""
     manifest = directory / MANIFEST
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -25,13 +25,19 @@ def verify(directory, *, sending=False, android=False):
         raise ValueError("Select the full ES LiveCD release for walleye. 请选择小屏 Pixel 2 的完整 ES 发行包。")
     if android and data.get("android_trial") != "RP1A.201005.004.A1":
         raise SystemExit("This release lacks Android 11 trial support. 此发行包缺少原厂 Android 11 试用支持。")
-    if data.get("livecd_protocol") != 2:
+    if data.get("livecd_protocol") != 2 or "timezones" not in data:
         raise SystemExit("Use the wizard and download folder from the same ZIP. 请使用同一份 ZIP 中的向导和 download 目录。")
 
     sums = (directory / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
     revision = digest(manifest)
     if f"{revision}  {MANIFEST}" not in sums:
         raise ValueError("Release manifest checksum mismatch. 发行清单与校验文件不匹配。")
+    if timezone is not None and timezone not in data["timezones"]:
+        raise SystemExit(
+            f"Time zone {timezone!r} is unavailable in this image. Use a city such as Asia/Shanghai "
+            "or America/Los_Angeles, or omit --timezone for UTC.\n"
+            f"手机系统不支持时区 {timezone!r}。中国大陆可用 --timezone Asia/Shanghai，"
+            "省略 --timezone 则使用 UTC。")
     for name in (BOOT, DTBO, SQUASH):
         path = directory / name
         record = data["assets"][name]

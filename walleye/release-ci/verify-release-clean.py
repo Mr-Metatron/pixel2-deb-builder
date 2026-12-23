@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import zipfile
 from urllib.parse import unquote
+from zoneinfo import ZoneInfo
 
 INPUTS = runpy.run_path(str(Path(__file__).with_name("release_inputs.py")))
 PROFILES = ("console",)
@@ -450,7 +451,7 @@ def bundle_entries(directory, manifest):
                 data = package.extractfile(entry).read()
                 yield entry.name, data, None
                 if entry.name == "walleye/README.md":
-                    yield "README.md", data, None
+                    yield "README.md", data.replace(b"](wizard/", b"](walleye/wizard/"), None
 
 
 def bundle_name(manifest):
@@ -507,8 +508,10 @@ def seal(directory, work, usb_mode):
         require(not missing, f"Missing {p} hardware dependencies: {sorted(missing)}")
     assets = records(directory, names)
     console = profiles["console"]
+    timezones = (work / "timezones.txt").read_text().splitlines()
+    require({"UTC", "Asia/Shanghai"} <= set(timezones), "Missing documented trial time zones")
     manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
-                    android_trial="RP1A.201005.004.A1", livecd_protocol=2,
+                    android_trial="RP1A.201005.004.A1", livecd_protocol=2, timezones=timezones,
                     architecture="arm64", compression="gzip", build_image=console["build_image"],
                     source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
@@ -651,6 +654,10 @@ def verify_release(directory):
             root = tmp / "root"
             subprocess.run(["unsquashfs", "-no-progress", "-d", root, squash], check=True, stdout=subprocess.DEVNULL)
             doc, image, dtb = verify_root(root, profile)
+            if "timezones" in manifest:
+                for name in manifest["timezones"]:
+                    with rooted(root, "usr/share/zoneinfo/" + name).open("rb") as stream:
+                        ZoneInfo.from_file(stream, key=name)
             require((root / "etc/pixel2/usb-gadget-mode").read_text().strip() == manifest["usb_mode"],
                     "USB mode disagrees with the boot image")
             require(doc == manifest["profiles"][profile] and doc["upstreams"] == manifest["upstreams"]

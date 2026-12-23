@@ -4,7 +4,6 @@ from pathlib import Path
 import secrets
 import subprocess
 import uuid
-from zoneinfo import ZoneInfo
 
 FIRSTBOOT = "walleye-first-boot.service"
 HELPER = "/usr/libexec/walleye/first-boot-identity.sh"
@@ -47,10 +46,9 @@ def password_hash(password):
 
 
 def write_livecd_overlay(root, hashed, key, usb_mode="ncm", timezone="UTC"):
-    """Materialize the same private configuration for the wizard and CI enrollment."""
+    """Use a time zone checked against the phone image by the wizard, or UTC in CI."""
     if usb_mode not in ("ncm", "rndis") or not hashed or not key:
         raise ValueError("ES requires the release USB mode, a password hash and an SSH public key.")
-    ZoneInfo(timezone)
     trial_id = str(uuid.uuid4())
     text_file(root, "etc/walleye/ram-trial-id", trial_id + "\n")
     text_file(root, "etc/pixel2/usb-gadget-mode", usb_mode + "\n")

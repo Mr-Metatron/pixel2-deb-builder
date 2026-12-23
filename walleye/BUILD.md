@@ -6,6 +6,8 @@ The kernel input job retrieves the pinned package and verifies it before handing
 
 The [Debian software list](release-ci/debian-packages.txt) pins the base, security updates and Mesa backports. The container and target use the same signed snapshot. [Package inputs](release-ci/package-inputs.json) record the third-party artifacts. [Go inputs](release-ci/go-inputs.json) identify the module archives for sing-box and Compose. Two of these archives omit upstream Windows executables. Their entries record both the original digest and the filtered contents. The Cronet module includes ARM64 libraries and is accompanied by the matching upstream source revision. The project keeps prebuilt upstream inputs such as Docker CE and its plugins. The archive supports image assembly from those inputs, without claiming a byte-identical from-source build of each third-party binary.
 
+Before enrollment, the native builder asks the image's [Python time zone library](https://docs.python.org/3/library/zoneinfo.html#zoneinfo.available_timezones) for its installed zone names. The release manifest excludes `localtime`, which points back to the owner setting. The release audit reads every listed zone from the extracted phone image. The wizard checks this list before prompting for a password or unpacking firmware. The computer may have a different version of tzdata.
+
 The first-login test creates a fresh owner and SSH keys in a disposable tree after compression. It checks PAM and signs in over loopback in an isolated namespace. A separate audit extracts the final system, checks the kernel, USB mode, privacy and package inventory, and compares the owner tools with the archived source.
 
 ## Android 11 board overlay

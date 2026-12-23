@@ -11,13 +11,21 @@
 Use Linux or WSL 2, Python 3.11 or later and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). On Ubuntu 24.04 or Debian 13, install the host tools once.
 
 ```sh
-sudo apt install python3 openssl openssh-client tzdata iproute2 android-sdk-libsparse-utils e2fsprogs mtools
+sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools
 ```
 
-Extract `pixel2-es-v1.0-android-trial.zip` on the Linux filesystem. In the folder containing `walleye/` and `download/`, place your own [Google factory image](https://developers.google.com/android/images#walleye) next to them. Keep the original ZIP intact. Do not run the factory flashing scripts. The only network request made by `--fetch-wifi` retrieves the [WCN3990 firmware](../byof-firmware-extractor/README.md) from linux-firmware.
+Work in a **new, empty folder** under your Linux home directory. In WSL 2, keep the extracted files and `session/` under `~/` so SSH key permissions work. From the directory containing the downloaded trial ZIP, run the following. If the destination already exists, choose a new name for it in all three lines.
 
 ```sh
-(cd download && sha256sum --check --strict SHA256SUMS.txt)
+mkdir -m 700 ~/pixel2-es &&
+unzip -q pixel2-es-v1.0-android-trial.zip -d ~/pixel2-es &&
+cd ~/pixel2-es
+```
+
+Place your own [Google factory image](https://developers.google.com/android/images#walleye) alongside `download/` and `walleye/` in this folder. Keep the original factory ZIP intact. Do not run the factory flashing scripts. The only network request made by `--fetch-wifi` retrieves the [WCN3990 firmware](../byof-firmware-extractor/README.md) from linux-firmware.
+
+```sh
+(cd download && sha256sum --check --strict SHA256SUMS.txt) &&
 python3 walleye/pixel2-linux-wizard.py prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
 ```
@@ -26,7 +34,7 @@ Check that all five files report `OK`. Choose a password you can type on the pho
 
 - Already extracted the Google download? Replace `--factory-zip` and its path with `--factory-dir ./walleye-rp1a.201005.004.a1`. Leave the image ZIP inside intact.
 - For offline preparation, use `--atheros-firmware` with the [local file](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
-- Use `--authorized-key ./es-key.pub` to supply your own key, `--timezone Asia/Shanghai` for local time or `--password-file` for a private single-line file with mode 600. `prepare` and `send --dry-run` work without a phone.
+- Use `--authorized-key ./es-key.pub` to supply your own key, `--timezone Asia/Shanghai` for local time or `--password-file` for a private single-line file with mode 600. The default time zone is UTC. Choose a city name such as `America/Los_Angeles` in place of an older alias like `US/Pacific`. `prepare` and `send --dry-run` work without a phone.
 
 ## Start from Android
 
@@ -48,6 +56,8 @@ python3 walleye/pixel2-linux-wizard.py start --fastboot /mnt/c/platform-tools/fa
 
 Add `--check` for a read-only check in Fastboot. Run without `--check` to start. The wizard checks the release, phone model, unlock state, bootloader, radio, current slot and battery status. It boots from RAM and checks that the direct USB route points to the LiveCD before sending the system and owner files. Keep the cable attached. Do not use `send` while `start` is running.
 
+If Linux Fastboot reports `no permissions`, check the [Android USB rules](https://developer.android.com/studio/run/device). On Ubuntu or Debian install `android-sdk-platform-tools-common`. Check `id -nG` for `plugdev` and sign in again after a group change. Reconnect the phone and repeat `start --check` as your usual user.
+
 If Windows does not detect the phone in Fastboot, check Device Manager for **Android Bootloader Interface**. Install the [Google USB Driver](https://developer.android.com/studio/run/win-usb) if needed. Repeat the check with the same Fastboot program.
 
 After both file counters reach 100%, wait for the phone to verify them and prepare Debian. The wizard reports both steps. Leave the cable connected until the login screen appears.
@@ -60,7 +70,7 @@ If the screen stays dark after the handoff, short-press Power once. The USB SSH 
 
 Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network is missing. Choose the network, check its security type, and enter the Wi-Fi password on the phone. Tap **Connect**. Once connected, check the network name and address on the Network page. Your computer can continue using USB.
 
-To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
+To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. Allow about three seconds for the phone to disconnect. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
 ## Manual transfer for an existing setup
 
@@ -78,8 +88,24 @@ fastboot boot download/walleye-livecd-boot.img
 
 The phone appears as a USB network adapter. The default build uses NCM. The device tests used Windows with WSL 2. Native Linux USB networking still needs a hardware test. Keep an existing working link-local address. Do not probe port 8099. The wizard needs the first connection.
 
-- **Linux** — find the new adapter with `ip -br link`. Check `ip -4 route get 169.254.77.2`. The route should use that adapter directly. If the phone's adapter has no IPv4 address, replace `NAME` in the next commands with its actual name. Run `sudo ip link set dev NAME up` and `sudo ip address add 169.254.77.1/16 dev NAME`. Check the route again. Only if you added that address yourself, remove it after use with `sudo ip address del 169.254.77.1/16 dev NAME`.
-- **WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). The selected interface must be the phone's adapter with next hop `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
+**Linux** — find the phone's new adapter with `ip -br link` and check `ip -4 route get 169.254.77.2`. A working route names the phone's adapter and has no `via` gateway. If the adapter has no IPv4 address, open a second terminal. Set `nic` to the actual USB adapter name. Leave your usual network alone.
+
+When NetworkManager manages this adapter, `nmcli device status` lists it without the state `unmanaged`. Use a [temporary profile](https://networkmanager.dev/docs/api/latest/nmcli.html) so the computer stops waiting for DHCP on this cable. Keep the terminal open for cleanup.
+
+```sh
+nic=NAME
+link=pixel2-trial-$
+sudo nmcli connection add save no type ethernet ifname "$nic" con-name "$link" \
+  connection.autoconnect no ipv4.method manual ipv4.addresses 169.254.77.1/16 \
+  ipv4.never-default yes ipv6.method disabled &&
+sudo nmcli connection up id "$link" ifname "$nic" &&
+ip -4 route get 169.254.77.2
+```
+
+After saving your work and leaving the trial, remove this profile from the same terminal with `sudo nmcli connection delete id "$link"`.
+
+For an **unmanaged** adapter, use `sudo ip link set dev NAME up` and `sudo ip address add 169.254.77.1/16 dev NAME` with its real name, then check the route again. If the adapter is still present after use, remove only the address you added with `sudo ip address del 169.254.77.1/16 dev NAME`.
+**WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). The selected interface must be the phone's adapter with next hop `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
 
 If `start` is still waiting, fix the address in a second terminal and let it continue. If it stopped with **USB route not verified** before sending anything, confirm the direct route, then use the command below while the phone is still waiting. A manual boot uses the same command. The 300-second window begins at boot. Do not run two senders. If the phone has returned to Fastboot, begin again with `start`.
 
@@ -144,18 +170,26 @@ Wait for **Saved** and open the file on your computer. For an archive, inspect i
 使用 Linux 或 WSL 2 和 [Android 平台工具](https://developer.android.com/tools/releases/platform-tools)。在 Ubuntu 24.04 或 Debian 13 中安装依赖，只需要一次。
 
 ```sh
-sudo apt install python3 openssl openssh-client tzdata iproute2 android-sdk-libsparse-utils e2fsprogs mtools
+sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools
 ```
 
-在 Linux 主目录下解压 `pixel2-es-v1.0-android-trial.zip`，进入能看到 `download/` 和 `walleye/` 的目录。把你自己的 [Google 原厂压缩包](https://developers.google.com/android/images#walleye)放在旁边。保留原厂 ZIP 即可，**请勿运行里面的刷机脚本**。
+在 Linux 主目录新建空文件夹，避免与其他版本混在一起。WSL 2 也请把解压后的文件和 `session/` 放在 `~/` 下，确保 SSH 私钥权限生效。在下载试用 ZIP 的目录里执行以下命令。如果目标目录已经存在，请把三行里的 `pixel2-es` 都改成同一个新目录名，压缩包的文件名保持原样。
 
 ```sh
-(cd download && sha256sum --check --strict SHA256SUMS.txt)
+mkdir -m 700 ~/pixel2-es &&
+unzip -q pixel2-es-v1.0-android-trial.zip -d ~/pixel2-es &&
+cd ~/pixel2-es
+```
+
+把你自己的 [Google 原厂压缩包](https://developers.google.com/android/images#walleye)放到这里，与 `download/` 和 `walleye/` 并列。保留原厂 ZIP 即可，**请勿运行里面的刷机脚本**。
+
+```sh
+(cd download && sha256sum --check --strict SHA256SUMS.txt) &&
 python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip --timezone Asia/Shanghai
 ```
 
-确认五项校验均通过。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会获取 Wi-Fi 固件，生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
+确认五项校验均通过。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会获取 Wi-Fi 固件，生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
 
 原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。没有网络时，可用 `--atheros-firmware` 指定[已经备好的 Wi-Fi 固件](../byof-firmware-extractor/README.md)代替 `--fetch-wifi`。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
 
@@ -181,7 +215,13 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 加上 `--check` 可以先读取手机状态，手机会停留在 Fastboot。正式试用时去掉这个参数。向导检查机型、解锁状态、引导程序、基带、当前启动槽和电池状态，确认 USB 网络直接通往试用系统后自动发送文件。请保持连接，不要同时运行 `send`。若网络没有准备好，参照 [USB 连接说明](#check-the-usb-route)检查手机对应的网卡。
 
-**USB 网络没有就绪时。** 实测使用 Windows 管理 USB、WSL 2 运行向导，原生 Linux 联机仍待实测。若 Linux 没有给手机网卡分配 IPv4 地址，在另一个终端按[USB 步骤](#check-the-usb-route)给对应网卡临时配置地址。向导仍在等待时，交给它继续。若 `start` 已因无法确认 USB 直连而停止，且尚未发送文件，请先确认路由直接通往试用手机。在手机启动起算的 300 秒内，可以用 `python3 walleye/pixel2-linux-wizard.py --lang zh send` 接着发送。自定义过 `--work-dir` 时请沿用同一目录。已经回到 Fastboot 时，重新执行 `start`。
+**原生 Linux 提示 `no permissions` 时**，参考 [Android 的 USB 访问规则](https://developer.android.com/studio/run/device)。Ubuntu 或 Debian 可以安装 `android-sdk-platform-tools-common`，用 `id -nG` 查看当前用户是否属于 `plugdev` 组。调整用户组后需要重新登录。重新连接手机，用原来的普通账号运行 `start --check`。
+
+**USB 网络没有就绪时**，实测环境为 Windows 管理 USB、WSL 2 运行向导。Windows 用户请在 PowerShell 中用 `Find-NetRoute -RemoteIPAddress 169.254.77.2` 核对路由，设备应是手机网卡，下一跳为 `0.0.0.0`。请保持 WSL 虚拟网卡原样。
+
+原生 Linux 联机仍待实测。在第二个终端用 `ip -br link` 找到新出现的手机 USB 网卡，用 `ip -4 route get 169.254.77.2` 查看路由。若已直接走手机网卡且没有 `via`，保留原设置。若手机网卡没有 IPv4 地址，用 `nmcli device status` 确认它由 NetworkManager 管理，然后将[上方命令](#check-the-usb-route)中的 `NAME` 改成这张网卡的名称，创建临时连接。退出试用后在同一终端用 `sudo nmcli connection delete id "$link"` 移除它。标为 `unmanaged` 的网卡请看该段的 `ip` 命令。
+
+向导仍在等待时，交给它继续。若 `start` 已因无法确认 USB 直连而停止，且尚未发送文件，请先确认路由直接通往试用手机。在手机启动起算的 300 秒内，可以用 `python3 walleye/pixel2-linux-wizard.py --lang zh send` 接着发送。自定义过 `--work-dir` 时请沿用同一目录。已经回到 Fastboot 时，重新执行 `start`。
 
 如果 Windows 没有检测到手机，请在设备管理器里查找 **Android Bootloader Interface**。缺少驱动时安装 [Google USB 驱动](https://developer.android.com/studio/run/win-usb)，再用同一个 Fastboot 程序检查。手动执行 `send` 时，向导也会核对 USB 设备和直连网络。
 
@@ -195,7 +235,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 **首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
-点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
+点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。真机断开需要约三秒。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 
 **重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
 

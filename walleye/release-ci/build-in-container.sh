@@ -55,6 +55,10 @@ dest="$release/walleye-debian13-console-base.squashfs"
 env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$dest" -comp gzip -no-xattrs -noappend -no-progress \
     -all-time "$SOURCE_DATE_EPOCH" -mkfs-time "$SOURCE_DATE_EPOCH"
 [[ $(stat -c %s "$dest") -le 1610612736 ]]
+# The host can have aliases from tzdata-legacy that are missing on the phone.
+chroot "$root" /usr/bin/python3 -IB -c \
+    'import zoneinfo; print(*sorted(zoneinfo.available_timezones() - {"localtime"}), sep="\n")' \
+    > "$work/timezones.txt"
 bash "$ci/check-first-boot.sh" "$root"
 rm -rf -- "$root"
 

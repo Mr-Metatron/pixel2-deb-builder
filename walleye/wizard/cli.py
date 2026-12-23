@@ -80,7 +80,7 @@ def prepare(args, tr):
         raise ValueError(tr("Choose a new, unused --work-dir.", "请为这次试用指定新的 --work-dir 目录。"))
     tools = prepare_tools(args, tr)
     print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
-    revision, usb_mode, _ = release.verify(args.release_dir)
+    revision, usb_mode, _ = release.verify(args.release_dir, timezone=args.timezone)
     hashed = password_hash(read_password(args.password_file, tr))
     print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
     work.parent.mkdir(parents=True, exist_ok=True)
