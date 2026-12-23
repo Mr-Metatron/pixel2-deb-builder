@@ -29,7 +29,7 @@
     "return-type": "json",
     "exec-on-event": false,
     "tooltip": false,
-    "on-click": "swaymsg workspace 1:term"
+    "on-click": "pixel2-tmux-session --show"
   },
   "custom/ws-web": {
     "format": "",

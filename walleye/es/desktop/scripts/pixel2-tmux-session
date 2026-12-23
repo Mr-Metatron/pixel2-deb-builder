@@ -1,5 +1,75 @@
-#!/bin/sh
-set -eu
-# new-session -A attaches directly when main already exists. The tmux config
-# installs a session-created hook before the first window is made.
-exec tmux new-session -A -s main -n sys /usr/bin/pixel2-console-status
+#!/usr/bin/python3
+"""Show the terminal workspace and restore input to its tmux console."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+WORKSPACE = "1:term"
+STATUS = "/usr/bin/pixel2-console-status"
+
+
+def tmux(*args):
+    return subprocess.check_output(["tmux", *args], text=True).strip()
+
+
+def restore_input(foot_pid=None):
+    lock = Path(os.environ["XDG_RUNTIME_DIR"]) / "pixel2-terminal-input.lock"
+    with lock.open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        if subprocess.run(["tmux", "has-session", "-t", "=main"], stderr=subprocess.DEVNULL).returncode:
+            return
+        if tmux("display-message", "-p", "-t", "=main:", "#{pane_start_command}") != STATUS:
+            return
+        if foot_pid is not None:
+            # A plain foot shell can share this workspace with the tmux console.
+            clients = tmux("list-clients", "-t", "=main", "-F", "#{client_pid}").split()
+            if not clients:
+                return
+            parents = subprocess.check_output(["ps", "-o", "ppid=", "-p", ",".join(clients)], text=True)
+            if str(foot_pid) not in parents.split():
+                return
+
+        panes = tmux("list-panes", "-s", "-t", "=main", "-f", "#{!=:#{pane_start_command},%s}" % STATUS,
+                     "-F", "#{window_active} #{window_last_flag} #{pane_active} #{pane_id}").splitlines()
+        if panes:
+            # Prefer a split in this window, then the last window and its active pane.
+            pane = max(panes).split()[-1]
+            tmux("select-window", "-t", pane, ";", "select-pane", "-t", pane)
+        else:
+            tmux("new-window", "-t", "=main:", "-n", "shell")
+
+
+def terminals(node, workspace=None):
+    if node["type"] == "workspace":
+        workspace = node["name"]
+    if node.get("app_id") == "foot":
+        yield workspace, node
+    for child in node["nodes"] + node["floating_nodes"]:
+        yield from terminals(child, workspace)
+
+
+def show():
+    subprocess.run(["swaymsg", "-q", "workspace", WORKSPACE], check=True)
+    tree = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_tree"]))
+    views = list(terminals(tree))
+    if views:
+        _, view = max(views, key=lambda item: (item[0] == WORKSPACE, item[1]["focused"]))
+        subprocess.run(["swaymsg", "-q", f"[con_id={view['id']}] focus"], check=True)
+        restore_input(view["pid"])
+    else:
+        # Share a launch lock with startup while foot is mapping after a tap.
+        os.execlp("flock", "flock", "-n", "-E", "0", "-o", os.environ["SWAYSOCK"] + ".pixel2-terminal",
+                  "foot", "-e", "pixel2-tmux-session")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--show"]:
+        show()
+    elif not sys.argv[1:]:
+        restore_input()
+        os.execlp("tmux", "tmux", "new-session", "-A", "-s", "main", "-n", "sys", STATUS)
+    else:
+        sys.exit("Usage: pixel2-tmux-session [--show]")

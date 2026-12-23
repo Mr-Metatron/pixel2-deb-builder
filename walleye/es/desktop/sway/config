@@ -29,7 +29,7 @@ bindsym $mod+l exec pixel2-lock-screen
 workspace $term
 exec waybar
 exec pixel2-osk-toggle --daemon
-exec foot -e pixel2-tmux-session
+exec pixel2-tmux-session --show
 exec /usr/local/bin/pixel2-control-center --preload
 # Only the power key wakes the panel, including after an idle timeout.
 # The locked frame powers off through pixel2-screen-toggle and pauses the bar.
