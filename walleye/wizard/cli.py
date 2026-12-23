@@ -104,7 +104,10 @@ def main():
     sources.add_argument("--vendor-dir", type=Path, help="Extracted vendor root · 已解包的 vendor 根目录")
     sources.add_argument("--firmware-dir", type=Path, help="Complete ES firmware tree with usr/ · 已备齐的固件树")
     prepare_cmd.add_argument("--modem-dir", type=Path, help="Extracted modem root · 已解包的 modem 根目录")
-    prepare_cmd.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin")
+    wifi = prepare_cmd.add_mutually_exclusive_group()
+    wifi.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin")
+    wifi.add_argument("--fetch-wifi", action="store_true",
+                      help="Fetch firmware-5.bin from linux-firmware · 从上游下载 Wi-Fi 固件")
     prepare_cmd.add_argument("--authorized-key", type=Path, required=True, help="OpenSSH public key · SSH 公钥文件")
     prepare_cmd.add_argument("--password-file", type=Path, help="One local password line, mode 600 · 单行密码文件")
     prepare_cmd.add_argument("--timezone", default="UTC", help="IANA time zone · 时区名称")
@@ -119,12 +122,12 @@ def main():
         if bool(args.modem_dir) != bool(args.vendor_dir):
             parser.error(tr("Use --modem-dir and --vendor-dir together.",
                             "请同时提供 --modem-dir 和 --vendor-dir。"))
-        if args.firmware_dir and args.atheros_firmware:
+        if args.firmware_dir and (args.atheros_firmware or args.fetch_wifi):
             parser.error(tr("The complete firmware tree already supplies firmware-5.bin.",
                             "完整固件树需自带 firmware-5.bin，无需再传入 --atheros-firmware。"))
-        if not args.firmware_dir and not args.atheros_firmware:
-            parser.error(tr("Use --atheros-firmware with factory or partition inputs.",
-                            "使用原厂包或分区目录时，请指定 --atheros-firmware。"))
+        if not args.firmware_dir and not (args.atheros_firmware or args.fetch_wifi):
+            parser.error(tr("Use --fetch-wifi or --atheros-firmware with factory or partition inputs.",
+                            "使用原厂包或分区目录时，请指定 --fetch-wifi 或 --atheros-firmware。"))
         prepare(args, tr)
     else:
         send(args, tr)

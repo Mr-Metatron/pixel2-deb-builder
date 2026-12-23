@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 2 Android 11 bootloader overlay targets.
+ * Derived from the Linux Foundation MSM8998 and HTC walleye DTS,
+ * Copyright (c) 2016-2017, The Linux Foundation. All rights reserved.
+ * Source: android.googlesource.com/kernel/msm,
+ * 52750b8f2138c6e15cdd6c54ac8d2929ee696b95.
+ *
+ * Keep the Android binding names and hierarchy in one disabled subtree.
+ * The bootloader merges its board overlay here. Linux uses the platform
+ * devices and reserved memory from the mainline tree at the root.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/} {
+    android-bootloader {
+        status = "disabled";
+
+        aliases: aliases {};
+        firmware {
+            firmware_android: android {};
+        };
+        ramoops: ramoops {};
+        reserved_memory: reserved-memory {
+            modem_mem: modem_region@8cc00000 {};
+            pil_ipa_gpu_mem: pil_ipa_gpu_region@95200000 {};
+            pil_mba_mem: pil_mba_region@94100000 {};
+            pil_slpi_mem: pil_slpi_region@94300000 {};
+            pil_video_mem: pil_video_region@93c00000 {};
+        };
+        soc: soc {
+            clock_audio: audio_ext_clk {};
+            i2c_5: i2c@c179000 {};
+            i2c_6: i2c@c17a000 {};
+            i2c_7: i2c@c1b5000 {};
+            i2c_8: i2c@c1b6000 {};
+            i2c_9: i2c@c1b7000 {};
+            wcd_usbc_analog_en1_gpio: msm_cdc_pinctrl@59 {};
+            wcd_usbc_analog_en2n_gpio: msm_cdc_pinctrl@60 {};
+            tlmm: pinctrl@03400000 {
+                cam_actuator_vaf_active: cam_actuator_vaf_active {};
+                cam_actuator_vaf_suspend: cam_actuator_vaf_suspend {};
+                cam_sensor_front_active: cam_sensor_front_active {};
+                cam_sensor_front_suspend: cam_sensor_front_suspend {};
+                cam_sensor_mclk0_active: cam_sensor_mclk0_active {};
+                cam_sensor_mclk0_suspend: cam_sensor_mclk0_suspend {};
+                cam_sensor_mclk1_active: cam_sensor_mclk1_active {};
+                cam_sensor_mclk1_suspend: cam_sensor_mclk1_suspend {};
+                cam_sensor_rear_active: cam_sensor_rear_active {};
+                cam_sensor_rear_suspend: cam_sensor_rear_suspend {};
+                i2c_5 {
+                    i2c_5_active: i2c_5_active {};
+                    i2c_5_bitbang: i2c_5_bitbang {};
+                    i2c_5_sleep: i2c_5_sleep {};
+                };
+                i2c_7 {
+                    i2c_7_active: i2c_7_active {};
+                    i2c_7_sleep: i2c_7_sleep {};
+                };
+                i2c_8 {
+                    i2c_8_active: i2c_8_active {};
+                    i2c_8_sleep: i2c_8_sleep {};
+                };
+                i2c_9 {
+                    i2c_9_active: i2c_9_active {};
+                    i2c_9_sleep: i2c_9_sleep {};
+                };
+                mdss_dp_aux_active: mdss_dp_aux_active {};
+                mdss_dp_aux_suspend: mdss_dp_aux_suspend {};
+                mdss_dp_usbplug_cc_active: mdss_dp_usbplug_cc_active {};
+                mdss_dp_usbplug_cc_suspend: mdss_dp_usbplug_cc_suspend {};
+                mdss_hdmi_5v_active: mdss_hdmi_5v_active {};
+                mdss_hdmi_5v_suspend: mdss_hdmi_5v_suspend {};
+                mdss_hdmi_cec_active: mdss_hdmi_cec_active {};
+                mdss_hdmi_cec_suspend: mdss_hdmi_cec_suspend {};
+                mdss_hdmi_ddc_active: mdss_hdmi_ddc_active {};
+                mdss_hdmi_ddc_suspend: mdss_hdmi_ddc_suspend {};
+                mdss_hdmi_hpd_active: mdss_hdmi_hpd_active {};
+                mdss_hdmi_hpd_suspend: mdss_hdmi_hpd_suspend {};
+                nfc {
+                    nfc_enable_active: nfc_enable_active {};
+                    nfc_enable_suspend: nfc_enable_suspend {};
+                    nfc_int_active: nfc_int_active {};
+                    nfc_int_suspend: nfc_int_suspend {};
+                };
+                pcie0 {
+                    pcie0_clkreq_default: pcie0_clkreq_default {};
+                    pcie0_perst_default: pcie0_perst_default {};
+                };
+                pmx_mdss {
+                    mdss_dsi_active: mdss_dsi_active {};
+                    mdss_dsi_suspend: mdss_dsi_suspend {};
+                };
+                pmx_mdss_te {
+                    mdss_te_active: mdss_te_active {};
+                    mdss_te_suspend: mdss_te_suspend {};
+                };
+                quat_mi2s {
+                    quat_mi2s_active: quat_mi2s_active {};
+                    quat_mi2s_sleep: quat_mi2s_sleep {};
+                };
+                quat_mi2s_sd0 {
+                    quat_mi2s_sd0_active: quat_mi2s_sd0_active {};
+                    quat_mi2s_sd0_sleep: quat_mi2s_sd0_sleep {};
+                };
+                quat_mi2s_sd1 {
+                    quat_mi2s_sd1_active: quat_mi2s_sd1_active {};
+                    quat_mi2s_sd1_sleep: quat_mi2s_sd1_sleep {};
+                };
+                sdc2_cd_off: sdc2_cd_off {};
+                sdc2_cd_on: sdc2_cd_on {};
+                sdc2_clk_off: sdc2_clk_off {};
+                sdc2_clk_on: sdc2_clk_on {};
+                sdc2_cmd_off: sdc2_cmd_off {};
+                sdc2_cmd_on: sdc2_cmd_on {};
+                sdc2_data_off: sdc2_data_off {};
+                sdc2_data_on: sdc2_data_on {};
+                uart_console_active: uart_console_active {};
+            };
+            cci: qcom,cci@ca0c000 {};
+            mdss_dp_ctrl: qcom,dp_ctrl@c990000 {};
+            clock_gcc: qcom,gcc@100000 {};
+            gdsc_ufs: qcom,gdsc@175004 {};
+            mdss_hdmi_tx: qcom,hdmi_tx@c9a0000 {};
+            mdss_dsi: qcom,mdss_dsi@0 {
+                mdss_dsi0: qcom,mdss_dsi_ctrl0@c994000 {};
+                mdss_dsi1: qcom,mdss_dsi_ctrl1@c996000 {};
+            };
+            mdss_mdp: qcom,mdss_mdp@c900000 {
+                mdss_fb3: qcom,mdss_fb_dp {};
+                mdss_fb2: qcom,mdss_fb_hdmi {};
+            };
+            qcom,memshare {
+                mem_client_3_size: qcom,client_3 {};
+            };
+            clock_mmss: qcom,mmsscc@c8c0000 {};
+            pcie0: qcom,pcie@01c00000 {};
+            qcom,rpm-smd {
+                rpm-regulator-bobb {
+                    pmi8998_bob: regulator-bob {};
+                    pmi8998_bob_pin1: regulator-bob-pin1 {};
+                };
+                rpm-regulator-ldoa1 {
+                    pm8998_l1: regulator-l1 {};
+                };
+                rpm-regulator-ldoa13 {
+                    pm8998_l13: regulator-l13 {};
+                };
+                rpm-regulator-ldoa14 {
+                    pm8998_l14: regulator-l14 {};
+                };
+                rpm-regulator-ldoa17 {
+                    pm8998_l17: regulator-l17 {};
+                };
+                rpm-regulator-ldoa19 {
+                    pm8998_l19: regulator-l19 {};
+                };
+                rpm-regulator-ldoa2 {
+                    pm8998_l2: regulator-l2 {};
+                };
+                rpm-regulator-ldoa20 {
+                    pm8998_l20: regulator-l20 {};
+                };
+                rpm-regulator-ldoa21 {
+                    pm8998_l21: regulator-l21 {};
+                };
+                rpm-regulator-ldoa22 {
+                    pm8998_l22: regulator-l22 {};
+                };
+                rpm-regulator-ldoa25 {
+                    pm8998_l25: regulator-l25 {};
+                };
+                rpm-regulator-ldoa26 {
+                    pm8998_l26: regulator-l26 {};
+                };
+                rpm-regulator-ldoa28 {
+                    pm8998_l28: regulator-l28 {};
+                };
+                rpm-regulator-ldoa6 {
+                    pm8998_l6: regulator-l6 {};
+                };
+                rpm-regulator-ldoa7 {
+                    pm8998_l7: regulator-l7 {};
+                };
+                rpm-regulator-smpa3 {
+                    pm8998_s3: regulator-s3 {};
+                };
+                rpm-regulator-smpa4 {
+                    pm8998_s4: regulator-s4 {};
+                };
+                rpm-regulator-smpa5 {
+                    pm8998_s5: regulator-s5 {};
+                };
+                rpm-regulator-vsa1 {
+                    pm8998_lvs1: regulator-lvs1 {};
+                };
+            };
+            spmi_bus: qcom,spmi@800f000 {
+                qcom,pm8998@0 {
+                    pm8998_gpios: gpios {};
+                    pm8998_vadc: vadc@3100 {};
+                    pm8998_adc_tm: vadc@3400 {};
+                };
+                qcom,pmi8998@2 {
+                    pmi8998_gpios: gpios {};
+                    pmi8998_charger: qcom,qpnp-smb2 {};
+                    pmi8998_pdphy: qcom,usb-pdphy@1700 {};
+                    pmi8998_fg: qpnp,fg {};
+                };
+                qcom,pmi8998@3 {
+                    pmi8998_haptics: qcom,haptic@c000 {};
+                    qcom,leds@d300 {
+                        pmi8998_flash0: qcom,flash_0 {};
+                        pmi8998_flash1: qcom,flash_1 {};
+                        pmi8998_switch0: qcom,led_switch_0 {};
+                        pmi8998_torch0: qcom,torch_0 {};
+                        pmi8998_torch1: qcom,torch_1 {};
+                    };
+                    pmi8998_wled: qcom,leds@d800 {};
+                    labibb: qpnp-labibb-regulator {};
+                };
+            };
+            dma_blsp1: qcom,sps-dma@0xc144000 {};
+            wil6210: qcom,wil6210 {};
+            qusb_phy0: qusb@c012000 {};
+            sdhc_2: sdhci@c0a4900 {};
+            uartblsp2dm1: serial@0c1b0000 {};
+            slim_aud: slim@171c0000 {};
+            spi_1: spi@c175000 {};
+            spi_2: spi@c176000 {};
+            spi_10: spi@c1b8000 {};
+            blsp1_uart3_hs: uart@c171000 {};
+            ufs1: ufshc@1da4000 {};
+            ufs_ice: ufsice@1db0000 {};
+            ufsphy1: ufsphy@1da7000 {};
+        };
+    };
+};

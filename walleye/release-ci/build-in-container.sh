@@ -48,7 +48,7 @@ root=$work/root-console
 bash "$ci/assemble-open-base.sh" "$work" "$root"
 python3 -B "$kit/livecd/build-livecd-artifacts.py" --output-dir "$work/livecd" \
     --kernel-deb "$kernel" --busybox-bin "$root/usr/bin/busybox" \
-    --mkbootimg "$work/project/mkbootimg/mkbootimg.py" --usb-mode "$USB_MODE"
+    --mkbootimg "$work/project/mkbootimg/mkbootimg.py" --usb-mode "$USB_MODE" --android11
 mv "$work/livecd"/walleye-{livecd-boot,mainline-dtbo}.img "$release/"
 dest="$release/walleye-debian13-console-base.squashfs"
 # The ES kernel mounts SquashFS without CONFIG_SQUASHFS_XATTR.
@@ -60,6 +60,7 @@ rm -rf -- "$root"
 
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
     -C /kit -cf - walleye/{LICENSE,README.md,pixel2-linux-wizard.py,wizard,byof-firmware-extractor} \
+    walleye/livecd/{COPYING,walleye-android11.dts} \
     walleye/public-provisioning/owner_overlay.py walleye/livecd/send-livecd-over-usb.py \
     | gzip -n > "$release/walleye-livecd-tools.tar.gz"
 python3 -B "$ci/release_inputs.py" bundle "$work" --release "$release"

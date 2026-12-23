@@ -174,6 +174,22 @@ def build_ramdisk(work, busybox):
     return dest
 
 
+def android11_dtb(work, base):
+    """Give the stock ABL a home for its DTBO without changing the mainline devices."""
+    symbols = work / "walleye-android11.dtbo"
+    output = work / "walleye-android11.dtb"
+    # Android's binding paths include the original leading zeroes and unit
+    # addresses. They name overlay targets, not a second set of MMIO devices.
+    subprocess.run(["dtc", "-@", "-Wno-unit_address_vs_reg", "-Wno-unit_address_format",
+                    "-I", "dts", "-O", "dtb", "-o", symbols, HERE / "walleye-android11.dts"], check=True)
+    subprocess.run(["fdtoverlay", "-i", base, "-o", output, symbols], check=True)
+    status = subprocess.check_output(["fdtget", output, "/android-bootloader", "status"], text=True)
+    labels = subprocess.check_output(["fdtget", "-p", output, "/__symbols__"], text=True)
+    if status.strip() != "disabled" or len(labels.splitlines()) != 138:
+        raise ValueError("Expected the disabled walleye Android 11 subtree with all 138 bindings")
+    return output
+
+
 def build_dtbo(work, dts, base, dest):
     payload = work / "identity.dtbo"
     subprocess.run(["dtc", "-@", "-I", "dts", "-O", "dtb", "-o", payload, dts], check=True)
@@ -212,6 +228,8 @@ def build(args):
     with tempfile.TemporaryDirectory(dir=dest) as temp:
         work = Path(temp)
         kernel, dtb, busybox = input_files(args, work)
+        if args.android11:
+            dtb = android11_dtb(work, dtb)
         ramdisk = build_ramdisk(work, busybox)
         combined = work / "Image.gz-dtb"
         # Reading through gzip to EOF verifies integrity and rejects an
@@ -269,6 +287,8 @@ def main():
     parser.add_argument("--rootfs-dir", type=Path)
     parser.add_argument("--max-squashfs-mib", type=int, default=1024)
     parser.add_argument("--dtbo-dts", type=Path, default=HERE / "walleye-mainline-overlay.dts")
+    parser.add_argument("--android11", action="store_true",
+                        help="include the Android 11 walleye DTBO bindings in the RAM boot image")
     parser.add_argument("--usb-mode", choices=("rndis", "ncm"), default="rndis")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--stage2-timeout", type=int, default=0,

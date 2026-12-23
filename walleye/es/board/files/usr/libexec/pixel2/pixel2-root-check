@@ -70,8 +70,9 @@ def slot():
     root_identity()
     active = command('/usr/bin/qbootctl', '-a')
     require(active in ('Active slot: _a', 'Active slot: _b'), 'No active boot slot')
-    require(command('/usr/sbin/blockdev', '--getro', '/dev/disk/by-partlabel/userdata') == '1',
-            'LiveCD requires read-only userdata')
+    for label in ('boot_a', 'boot_b', 'dtbo_a', 'dtbo_b', 'userdata'):
+        require(command('/usr/sbin/blockdev', '--getro', '/dev/disk/by-partlabel/' + label) == '1',
+                'LiveCD requires read-only ' + label)
     print(active)
 
 

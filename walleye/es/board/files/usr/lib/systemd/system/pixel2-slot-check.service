@@ -5,7 +5,7 @@ After=pixel2-health.service systemd-udev-trigger.service
 
 [Service]
 Type=oneshot
-ExecStartPre=/usr/bin/udevadm wait --timeout=15 /dev/disk/by-partlabel/boot_a /dev/disk/by-partlabel/boot_b /dev/disk/by-partlabel/userdata
+ExecStartPre=/usr/bin/udevadm wait --timeout=15 /dev/disk/by-partlabel/boot_a /dev/disk/by-partlabel/boot_b /dev/disk/by-partlabel/dtbo_a /dev/disk/by-partlabel/dtbo_b /dev/disk/by-partlabel/userdata
 ExecStart=/usr/libexec/pixel2/pixel2-root-check slot
 RemainAfterExit=yes
 

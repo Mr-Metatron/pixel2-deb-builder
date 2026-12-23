@@ -8,6 +8,14 @@ The [Debian software list](release-ci/debian-packages.txt) pins the base, securi
 
 The first-login test creates a fresh owner and SSH keys in a disposable tree after compression. It checks PAM and signs in over loopback in an isolated namespace. A separate audit extracts the final system, checks the kernel, USB mode, privacy and package inventory, and compares the owner tools with the archived source.
 
+## Android 11 board overlay
+
+The original ES v1.0 archive requires a slot prepared for mainline Linux. Builds with `android_trial` set to `RP1A.201005.004.A1` in the release manifest also include a binding tree for the factory Android 11 bootloader. This is an experimental RAM boot path. A successful build cannot confirm the phone will enter Linux and return to Android.
+
+The [binding source](livecd/walleye-android11.dts) uses the paths from the [MSM8998 v2.1 base](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm/boot/dts/qcom/msm8998-v2.1-soc.dts) named by the two [walleye board overlays](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm64/boot/dts/htc/) in the [Android board table](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm64/boot/dts/dtboimg.cfg). The 138 labels form the union of the external references for board ID 444, revisions 0, 1, 2, 3, 4 and 0x80. The DTS is covered by [GPL-2.0-only](livecd/COPYING).
+
+`build-livecd-artifacts.py --android11` applies these bindings under the disabled `/android-bootloader` node of the RAM image. The bootloader can apply its normal overlay there, leaving the mainline nodes, memory reservations and device references in place. The release audit repeats this step from the kernel package's DTB and compares the complete kernel payload. The on-device DTBO partitions stay intact. No Google factory images are needed for this build.
+
 ## Verify an entire release
 
 Use the source checkout for the same build revision on Linux with Python 3.11+, dpkg, systemd, device-tree-compiler, cpio, unpack_bootimg and squashfs-tools installed. Only verify trusted artifacts as root. The auditor needs to preserve package file ownership and device nodes.

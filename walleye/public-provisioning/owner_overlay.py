@@ -91,6 +91,9 @@ def write_livecd_overlay(root, hashed, key, usb_mode="ncm", timezone="UTC"):
               f"[Service]\nExecStartPost={HELPER} verify-bluetooth\n")
     for name in ("systemd-fstab-generator", "systemd-cryptsetup-generator", "systemd-gpt-auto-generator"):
         symlink(root, "etc/systemd/system-generators/" + name, "/dev/null")
-    text_file(root, "etc/udev/rules.d/10-walleye-live-storage.rules",
-              'SUBSYSTEM=="block", ENV{PARTNAME}=="userdata", RUN+="/usr/sbin/blockdev --setro $devnode"\n')
+    # Set the block layer read-only on every logical unit of the onboard
+    # controller. This lasts for this boot and leaves USB drives alone.
+    text_file(root, "etc/udev/rules.d/10-walleye-live-ufs.rules",
+              'ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNELS=="1da4000.ufshc", '
+              'RUN+="/usr/sbin/blockdev --setro $devnode"\n')
     return trial_id

@@ -502,6 +502,7 @@ def seal(directory, work, usb_mode):
     assets = records(directory, names)
     console = profiles["console"]
     manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
+                    android_trial="RP1A.201005.004.A1",
                     architecture="arm64", compression="gzip", build_image=console["build_image"],
                     source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
@@ -541,6 +542,7 @@ def verify_tools(directory, kit):
     with tarfile.open(fileobj=kit, mode="r|gz") as source:
         expected = {entry.name: source.extractfile(entry).read() for entry in source
                     if entry.isfile() and (entry.name in required or
+                       entry.name in {"walleye/livecd/COPYING", "walleye/livecd/walleye-android11.dts"} or
                        entry.name.startswith(("walleye/wizard/", "walleye/byof-firmware-extractor/")))}
     require(required <= expected.keys(), "Source archive lacks owner tools")
     with tarfile.open(directory / TOOLS, "r:gz") as package:
@@ -582,7 +584,7 @@ def verify_sources(directory, manifest):
     require(seen == expected.keys(), "Missing corresponding source files")
 
 
-def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema):
+def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial):
     require(0 < boot.stat().st_size <= 32 << 20, "Boot image exceeds board limit")
     folder = tmp / "android"
     cmdline = subprocess.check_output(["unpack_bootimg", "--boot_img", boot, "--out", folder,
@@ -595,6 +597,11 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema):
                 set(args), "ES boot requires early protection and the complete USB transfer window")
     require(all(value == "walleye.live_stage2_timeout=0" for value in args
                 if value.startswith("walleye.live_stage2_timeout=")), "Public release enables a stage-two deadline")
+    if android_trial is not None:
+        require(schema == 2 and android_trial == "RP1A.201005.004.A1", "Unknown Android trial build")
+        builder = Path(__file__).resolve().parents[1] / "livecd/build-livecd-artifacts.py"
+        dtb = runpy.run_path(str(builder))["android11_dtb"](tmp, dtb)
+        verify_dtb(dtb)
     require((folder / "kernel").read_bytes() == image.read_bytes() + dtb.read_bytes(),
             "Boot payload differs from the root's kernel and address-free DTB")
     archive = gzip.decompress((folder / "ramdisk").read_bytes())
@@ -636,7 +643,8 @@ def verify_release(directory):
                     "Embedded and external source manifests differ")
             require(doc["schema"] == manifest["schema"], "Release and inventory schemas differ")
             if profile == profiles[0]:
-                verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"], manifest["schema"])
+                verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"], manifest["schema"],
+                            manifest.get("android_trial"))
                 kernel_pair = sha256(image), sha256(dtb)
             else:
                 require((sha256(image), sha256(dtb)) == kernel_pair, "Console kernel differs from boot image")

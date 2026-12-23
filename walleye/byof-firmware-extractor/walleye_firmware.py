@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Prepare an owner's local firmware for the Debian 13 Pixel 2 server."""
+import base64
 import hashlib
 import json
 import os
@@ -8,9 +9,12 @@ import posixpath
 import shlex
 import shutil
 import subprocess
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
+WIFI_URL = ("https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/"
+            "+/refs/tags/20250410/ath10k/WCN3990/hw1.0/firmware-5.bin?format=TEXT")
 
 
 def tool(name, package):
@@ -160,7 +164,12 @@ def stage_firmware(args, root, scratch):
             stage_file(root, item, path.read_bytes())
         return
 
-    stage_file(root, catalog["atheros"], args.atheros_firmware.read_bytes())
+    if args.fetch_wifi:
+        with urlopen(WIFI_URL, timeout=30) as response:
+            wifi = base64.b64decode(response.read(), validate=True)
+    else:
+        wifi = args.atheros_firmware.read_bytes()
+    stage_file(root, catalog["atheros"], wifi)
     if args.factory_zip or args.factory_dir:
         read = factory_reader(args, catalog, scratch)
     else:
