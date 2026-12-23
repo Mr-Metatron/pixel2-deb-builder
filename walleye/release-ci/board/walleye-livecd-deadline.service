@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=Reboot at the operator's RAM LiveCD deadline
+DefaultDependencies=no
+ConditionPathExists=/run/walleye-livecd
+ConditionPathExists=/run/walleye-livecd-stage2-timeout
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/walleye/livecd-deadline.sh
+
+[Install]
+WantedBy=sysinit.target

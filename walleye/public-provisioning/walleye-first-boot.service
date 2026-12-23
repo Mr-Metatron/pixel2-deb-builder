@@ -1,0 +1,15 @@
+[Unit]
+Description=Create the local walleye login and SSH host identity
+After=local-fs.target systemd-machine-id-commit.service
+Before=ssh.service
+RequiresMountsFor=/etc /var /home
+ConditionPathExists=!/var/lib/walleye/identity-ready
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+ExecStart=/usr/libexec/walleye/first-boot-identity.sh enroll
+
+[Install]
+WantedBy=multi-user.target

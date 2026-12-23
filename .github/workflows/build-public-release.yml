@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Build Pixel 2 Debian images
+run-name: Walleye Debian 13 · ${{ inputs.usb_mode || 'rndis' }} · ${{ github.ref_name }}
+
+"on":
+  push:
+    tags: ['walleye-v*']
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Create a draft release with the verified images and complete sources
+        required: true
+        type: boolean
+        default: false
+      usb_mode:
+        description: USB protocol used by the RAM receiver
+        required: true
+        type: choice
+        options: [rndis, ncm]
+        default: rndis
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 330
+    env:
+      BUILD_IMAGE: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+      USB_MODE: ${{ inputs.usb_mode || 'rndis' }}
+      KIT_REPOSITORY: ${{ github.repository }}
+      IS_PRIVATE: ${{ github.event.repository.private }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Export the exact public kit without Git state
+        run: |
+          set -euo pipefail
+          [[ "$IS_PRIVATE" == false && $(uname -m) == aarch64 ]]
+          commit=$(git rev-parse HEAD)
+          [[ $(git rev-parse "$GITHUB_SHA^{commit}") == "$commit" ]]
+          mkdir -p "$RUNNER_TEMP"/walleye/{kit,work,release}
+          git archive --format=tar "$commit" -- \
+            .github/workflows/build-public-release.yml walleye \
+            | gzip -n > "$RUNNER_TEMP/walleye/work/kit.tar.gz"
+          tar -xzf "$RUNNER_TEMP/walleye/work/kit.tar.gz" -C "$RUNNER_TEMP/walleye/kit"
+          printf 'KIT_COMMIT=%s\nSOURCE_DATE_EPOCH=%s\n' "$commit" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: compiler-cache
+        with:
+          path: ${{ runner.temp }}/walleye/work/ccache
+          key: walleye-trixie-arm64-${{ hashFiles('kernel/configs/embedded-server/kernel/manifest.json') }}
+
+      - name: Build, audit, squash and verify the final release on ARM64
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged --platform linux/arm64 \
+            --mount "type=bind,source=$RUNNER_TEMP/walleye/kit,target=/kit,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/walleye/work,target=/work" \
+            --mount "type=bind,source=$RUNNER_TEMP/walleye/release,target=/release" \
+            --mount type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/run/bootstrap-ca.crt,readonly \
+            -e KIT_COMMIT -e KIT_REPOSITORY -e SOURCE_DATE_EPOCH -e BUILD_IMAGE -e USB_MODE \
+            "$BUILD_IMAGE" /bin/bash /kit/walleye/release-ci/build-in-container.sh
+
+      - name: Preserve kernel compilation work across image builds
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/walleye/work/ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walleye-public-release
+          path: ${{ runner.temp }}/walleye/release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/walleye-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: walleye-public-release
+          path: release
+
+      - name: Attach the exact verified files to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_COMMIT: ${{ github.sha }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS.txt
+          if [[ "$GITHUB_REF" == refs/tags/walleye-v* ]]; then
+            tag="$GITHUB_REF_NAME"
+            options=(--verify-tag)
+          else
+            tag="walleye-v0.0.0-ci.$GITHUB_RUN_ID"
+            options=(--target "$BUILD_COMMIT")
+          fi
+          gh release create "$tag" --draft "${options[@]}" --title "Walleye Debian 13 · $tag" \
+            --notes 'Debian main ARM64 images, package notices, SHA-256 checksums and matching source archives. Choose the core or console base. Supply device firmware and personal settings locally.' \
+            ./*

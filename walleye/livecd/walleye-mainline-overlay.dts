@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+/ {
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            /* Identity-only overlay for stock bootloader DTBO selection. */
+            model = "Google Pixel 2 (walleye) server bring-up";
+        };
+    };
+};
