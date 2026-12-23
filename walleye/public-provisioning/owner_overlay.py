@@ -86,7 +86,8 @@ def write_overlay(root, owner, hashed, key, profiles, timezone, locale):
     for path in ("etc/locale.conf", "etc/default/locale"):
         text_file(root, path, f"LANG={locale}\n")
     text_file(root, "etc/locale.gen", "" if locale == "C.UTF-8" else f"{locale} UTF-8\n")
-    text_file(root, "etc/machine-id", "uninitialized\n", 0o444)
+    # An empty file requests a unique ID without applying global unit presets.
+    text_file(root, "etc/machine-id", "", 0o444)
     symlink(root, "var/lib/dbus/machine-id", "../../../etc/machine-id")
     script = root / HELPER.lstrip("/")
     script.parent.mkdir(parents=True)

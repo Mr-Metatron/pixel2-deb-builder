@@ -31,7 +31,9 @@ write_overlay(work / "overlay", "pixeladmin", hashed, key, profiles, "UTC", "en_
 PY
 cmp first-boot-identity.sh "$root/usr/libexec/walleye/first-boot-identity.sh"
 cp -a --remove-destination "$scratch/overlay/." "$root/"
-# The offline check has no systemd PID 1 to replace the first-boot marker.
+# Missing or "uninitialized" IDs trigger preset-all before enrollment.
+[[ -f "$root/etc/machine-id" && ! -s "$root/etc/machine-id" ]]
+# The isolated test has no systemd PID 1 to populate the ID.
 systemd-firstboot --root="$root" --force --setup-machine-id
 
 # The only interface inside this namespace is loopback. No phone or host

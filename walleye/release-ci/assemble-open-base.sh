@@ -58,6 +58,7 @@ install -m755 "$kit/public-provisioning/first-boot-identity.sh" "$root/usr/libex
 install -m644 "$kit/public-provisioning/walleye-first-boot.service" "$system/"
 # The owner's overlay assigns a unique controller address in ExecStartPost, before BlueZ starts.
 install -m644 "$ci/board/pixel2-bluetooth.service" "$system/"
+bash "$ci/board/install-radio.sh" "$root"
 install -d "$root/etc/modprobe.d"
 printf 'blacklist hci_uart\n' > "$root/etc/modprobe.d/90-walleye-bluetooth.conf"
 sh "$ci/board/install-stage2-recovery.sh" "$root"
@@ -172,7 +173,7 @@ systemctl --root="$root" enable walleye-first-boot.service walleye-usb.service w
 systemctl --root="$root" set-default "$target"
 systemd-analyze --root="$root" --generators=no --man=no --recursive-errors=no verify \
     walleye-first-boot.service walleye-usb.service walleye-ups.service walleye-livecd-deadline.service \
-    pixel2-bluetooth.service bluetooth.service ssh.service docker.service
+    pixel2-bluetooth.service bluetooth.service ssh.service docker.service walleye-modem.service
 
 # Fresh installations create these only from the individual owner's overlay and entropy.
 rm -f -- "$root"/etc/ssh/ssh_host_*_key* "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" \
