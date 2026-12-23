@@ -25,7 +25,7 @@ Start in the parent of `download/`. Confirm that all five downloaded assets repo
 (cd download && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
 ```
 
-With the factory ZIP and `atheros/` beside `download/`, prepare your session and check the transfer without contacting the phone.
+With the factory ZIP and `atheros/` beside `download/`, prepare your session and check the transfer without contacting the phone. If you already extracted the factory ZIP, replace its entire argument with `--factory-dir ./walleye-rp1a.201005.004.a1`. The [firmware guide](../byof-firmware-extractor/README.md) lists the two required files.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py prepare --release-dir download --work-dir session \
@@ -118,7 +118,7 @@ Open the files on your computer and check the archive listings before restarting
 **仅适用于已经解锁、当前启动槽已配置匹配 Linux 设备树的小屏 Pixel 2（`walleye`）。** 如果手机仍是原厂 Android、型号为 Pixel 2 XL，或不确定当前槽位的设备树能否使用，请在这里停止。向导没有解锁、写入分区、切换槽位或安装系统的操作。附带的 DTBO 可用来核对现有配置。
 
 1. 在电脑端准备 Linux 或 WSL、Python 3.11 及以上版本、OpenSSL、OpenSSH 和时区数据。解压 `pixel2-es-v1.0-livecd.zip` 即可得到 `walleye/` 和 `download/`，按[固件说明](../byof-firmware-extractor/README.md)备齐机主自己的文件。使用原厂 ZIP 时还需要 `android-sdk-libsparse-utils`、`e2fsprogs` 和 `mtools`。
-2. 在 `download/` 的上级目录执行[第一条校验命令](#prepare-on-your-computer)，确认五个文件都显示 `OK`。将原厂 ZIP 和 `atheros/` 放在与 `download/` 并列的位置，再运行 `prepare` 和 `send --dry-run`。参数 `--authorized-key` 指向自己的 SSH 公钥。需要创建密钥时执行 `ssh-keygen -t ed25519 -f ./es-key`。私钥请留在电脑上。可在 `prepare` 或 `send` 前加入 `--lang zh`，将时区设为 `--timezone Asia/Shanghai`。
+2. 在 `download/` 的上级目录执行[第一条校验命令](#prepare-on-your-computer)，确认五个文件都显示 `OK`。将原厂 ZIP 和 `atheros/` 放在与 `download/` 并列的位置，再运行 `prepare` 和 `send --dry-run`。已经解压原厂包时，将 `--factory-zip` 及其路径一起换成 `--factory-dir ./walleye-rp1a.201005.004.a1`。参数 `--authorized-key` 指向自己的 SSH 公钥。需要创建密钥时执行 `ssh-keygen -t ed25519 -f ./es-key`。私钥请留在电脑上。可在 `prepare` 或 `send` 前加入 `--lang zh`，将时区设为 `--timezone Asia/Shanghai`。
 3. 输入两次自选密码，供手机本地登录和管理员操作使用。也可以用 `--password-file` 指定权限为 600 的单行密码文件。远程登录只用密钥。`session/` 包含密码摘要和固件，请保存在 Linux 私有目录中，每次试用使用新目录。`prepare` 和 `send --dry-run` 都不会连接手机。
 4. 只连接目标手机。按[内存启动步骤](#boot-an-already-prepared-device)查验型号、解锁状态和原有启动槽。槽位名称本身无法判断设备树是否匹配。确认后执行一次内存启动。由 Windows 管理手机连接时，使用上面的 `fastboot.exe` 命令和 `wslpath` 转换后的路径。最初的传输不加密，请使用可信的 USB 直连。
 5. 第一阶段共限时 300 秒。按[USB 连接说明](#check-the-usb-route)检查 `169.254.77.2` 的去向。Linux 用 `ip -4 route get 169.254.77.2` 查看手机对应的网卡。使用 WSL 时在 Windows PowerShell 执行 `Get-NetAdapter` 和 `Find-NetRoute -RemoteIPAddress 169.254.77.2`，核对选中的是手机 USB 网卡。回到 Linux 或 WSL 立即运行 `send`。请把端口 8099 的第一次连接留给向导。

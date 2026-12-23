@@ -92,33 +92,42 @@ def vendor_file(debugfs, image, source):
     raise ValueError(f"Vendor symlink loop at {source}")
 
 
-def factory_reader(archive_path, catalog, work):
-    with archive_path.open("rb") as stream:
+def factory_images(args, catalog, work):
+    """Open the same Android 11 inputs from the original ZIP or its extracted folder."""
+    inner_name = "image-walleye-" + catalog["build"].lower() + ".zip"
+    radio_name = "radio-walleye-g8998-00034-2006052136.img"
+    if args.factory_dir:
+        images = args.factory_dir / inner_name
+        radio = args.factory_dir / radio_name
+        if not images.is_file() or not radio.is_file():
+            raise ValueError(f"Select the folder containing {inner_name} and {radio_name}. "
+                             "请选择包含这两个文件的原厂镜像目录。")
+        return images, radio
+
+    with args.factory_zip.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != catalog["factory_sha256"]:
             raise ValueError(f"Use the official walleye {catalog['build']} factory ZIP.")
-    inner_name = "image-walleye-" + catalog["build"].lower() + ".zip"
-    vendor = work / "vendor.img"
+    images = work / "images.zip"
     radio = work / "radio.img"
-    with ZipFile(archive_path) as outer:
-        inner = work / "images.zip"
-        copy_member(outer, select_member(outer, {inner_name}), inner)
-        radios = [i for i in outer.infolist() if PurePosixPath(i.filename).match("radio-walleye-*.img")]
-        with ZipFile(inner) as images:
-            copy_member(images, select_member(images, {"vendor.img"}), vendor)
-            if radios:
-                if len(radios) != 1:
-                    raise ValueError("Ambiguous radio images in the factory ZIP")
-                copy_member(outer, radios[0], radio)
-            else:
-                copy_member(images, select_member(images, {"modem", "modem.img"}), radio)
+    with ZipFile(args.factory_zip) as outer:
+        copy_member(outer, select_member(outer, {inner_name}), images)
+        copy_member(outer, select_member(outer, {radio_name}), radio)
+    return images, radio
+
+
+def factory_reader(args, catalog, work):
+    inner, radio = factory_images(args, catalog, work)
+    vendor = work / "vendor.img"
+    with ZipFile(inner) as images:
+        copy_member(images, select_member(images, {"vendor.img"}), vendor)
+    if args.factory_zip:
         inner.unlink()
     vendor = raw_image(vendor)
-    radio = raw_image(radio)
     with radio.open("rb") as f:
-        packed = f.read(8) == b"BOOTLDR!"
-    # In this checksum-pinned factory build the first BOOTLDR! payload is
-    # the modem FAT filesystem at byte 4096. mtools reads the FAT itself.
-    fat_image = str(radio) + ("@@4096" if packed else "")
+        if f.read(8) != b"BOOTLDR!":
+            raise ValueError("Expected the walleye Android 11 factory radio image.")
+    # This build places the modem FAT filesystem first, at byte 4096.
+    fat_image = str(radio) + "@@4096"
     debugfs = tool("debugfs", "e2fsprogs")
     mtype = tool("mtype", "mtools")
 
@@ -152,8 +161,8 @@ def stage_firmware(args, root, scratch):
         return
 
     stage_file(root, catalog["atheros"], args.atheros_firmware.read_bytes())
-    if args.factory_zip:
-        read = factory_reader(args.factory_zip, catalog, scratch)
+    if args.factory_zip or args.factory_dir:
+        read = factory_reader(args, catalog, scratch)
     else:
         partitions = {"vendor": args.vendor_dir, "modem": args.modem_dir}
 

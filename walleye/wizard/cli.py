@@ -100,6 +100,7 @@ def main():
         cmd.add_argument("--work-dir", required=True, type=Path, help="Private session · 私有试用目录")
     sources = prepare_cmd.add_mutually_exclusive_group(required=True)
     sources.add_argument("--factory-zip", type=Path, help="Original walleye RP1A.201005.004.A1 ZIP · 原厂压缩包")
+    sources.add_argument("--factory-dir", type=Path, help="Folder with the image ZIP and radio image · 原厂解压目录")
     sources.add_argument("--vendor-dir", type=Path, help="Extracted vendor root · 已解包的 vendor 根目录")
     sources.add_argument("--firmware-dir", type=Path, help="Complete ES firmware tree with usr/ · 已备齐的固件树")
     prepare_cmd.add_argument("--modem-dir", type=Path, help="Extracted modem root · 已解包的 modem 根目录")
