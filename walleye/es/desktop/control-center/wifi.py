@@ -26,6 +26,16 @@ class Network:
     connected: bool
 
 
+def active_name(client):
+    device = client.get_device_by_iface("wlan0")
+    if not device or device.get_state() != NM.DeviceState.ACTIVATED:
+        return None
+    ap = device.get_active_access_point()
+    if ap and ap.get_ssid():
+        return NM.utils_ssid_to_utf8(ap.get_ssid().get_data())
+    return None
+
+
 def security_of(ap):
     rsn = ap.get_rsn_flags()
     if rsn & Security.KEY_MGMT_PSK:
@@ -38,7 +48,9 @@ def security_of(ap):
 
 
 def available(client, device):
-    profiles = [c for c in client.get_connections() if c.get_connection_type() == NM.SETTING_WIRELESS_SETTING_NAME]
+    profiles = [c for c in client.get_connections()
+                if c.get_connection_type() == NM.SETTING_WIRELESS_SETTING_NAME
+                and not c.get_flags() & NM.SettingsConnectionFlags.VOLATILE]
     current = device.get_active_access_point() if device.get_state() == NM.DeviceState.ACTIVATED else None
     networks = {}
     for ap in device.get_access_points():
@@ -92,6 +104,15 @@ async def scan(client, device, refresh):
     return available(client, device)
 
 
+async def wait_for_state(active, pending):
+    changed = asyncio.Event()
+    active.connect("state-changed", lambda *_: changed.set())
+    while active.get_state() in pending:
+        await changed.wait()
+        changed.clear()
+    return active.get_state()
+
+
 async def set_connection(client, device, network, password):
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
@@ -102,6 +123,11 @@ async def set_connection(client, device, network, password):
         if not active or device.get_active_access_point() != ap:
             raise RuntimeError("The active network changed.")
         await client.deactivate_connection_async(active, None)
+        # NetworkManager can acknowledge Disconnect seconds before the link is down.
+        state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATED,
+                                             NM.ActiveConnectionState.DEACTIVATING))
+        if state != NM.ActiveConnectionState.DEACTIVATED:
+            raise RuntimeError("Wi-Fi did not disconnect.")
         return
     if network.profile:
         saved = client.get_connection_by_uuid(network.profile)
@@ -117,12 +143,9 @@ async def set_connection(client, device, network, password):
         active, _ = client.add_and_activate_connection2_finish(await result)
 
     # Activation returns as soon as the request is accepted, before association and DHCP.
-    changed = asyncio.Event()
-    active.connect("state-changed", lambda *_: changed.set())
-    while active.get_state() in (NM.ActiveConnectionState.ACTIVATING, NM.ActiveConnectionState.DEACTIVATING):
-        await changed.wait()
-        changed.clear()
-    if active.get_state() != NM.ActiveConnectionState.ACTIVATED:
+    state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATING,
+                                         NM.ActiveConnectionState.DEACTIVATING))
+    if state != NM.ActiveConnectionState.ACTIVATED:
         raise RuntimeError("Wi-Fi connection failed.")
 
 

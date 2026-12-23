@@ -37,7 +37,6 @@ import ctypes
 import json
 from pathlib import Path
 import signal
-import subprocess
 
 # The layer-shell library must interpose Wayland symbols before GTK is loaded.
 ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
@@ -113,7 +112,7 @@ class Panel(Gtk.ApplicationWindow):
         self.brightness_target = self.popover = self.data = None
         self.fields, self.sections, self.tiles, self.segments, self.indicators, self.bars = {}, [], {}, {}, {}, {}
         self.summaries = {}
-        self.wifi_list = self.joining = None
+        self.wifi_list = self.joining = self.network_client = None
         self.private_keyboard = self.wifi_pending = False
         overlay = Gtk.Overlay()
         self.set_child(overlay)
@@ -194,6 +193,7 @@ class Panel(Gtk.ApplicationWindow):
             self.timer = GLib.timeout_add_seconds(1, self.refresh)
 
     def hide_panel(self):
+        self.network_client = None
         self.finish_password()
         if self.timer:
             GLib.source_remove(self.timer)
@@ -226,6 +226,18 @@ class Panel(Gtk.ApplicationWindow):
         self.stack.set_visible_child_name(name)
         self.title_label.set_label(TITLES[name] if title is None else title)
         self.back.set_visible(name != "main")
+        if name == "network":
+            # The associated SSID is available from the same access point as the Wi-Fi list.
+            import wifi
+
+            def ready(source, result):
+                client = wifi.NM.Client.new_finish(result)
+                if self.get_visible() and self.stack.get_visible_child_name() == "network":
+                    self.network_client = client
+                    self.refresh()
+            wifi.NM.Client.new_async(None, ready)
+        else:
+            self.network_client = None
 
     def columns(self, name):
         scroll = Gtk.ScrolledWindow()
@@ -481,10 +493,18 @@ class Panel(Gtk.ApplicationWindow):
         usb_mode = f"{active}   ·   {role}"
         if not LIVECD and usb.get("persisted_mode") and saved != active:
             usb_mode += f"   ·   Saved {saved}"
+        primary = next((name for name, link in interfaces.items()
+                        if net["primary"] in link["v4"] or net["primary"] in link["v6"]), None)
+        primary_link = {"wlan0": "Wi-Fi", "usb0": f"usb0 · {active}",
+                        "rmnet_ipa0": "4G", "ap0": "Hotspot"}.get(primary, MISSING)
+        wifi_name = None
+        if self.network_client is not None:
+            import wifi
+            wifi_name = wifi.active_name(self.network_client)
         values = {
             "network-badge": number(net['active'], ' active', 0),
-            "network-summary": f"{net['primary'] or MISSING}  ·  usb0 · {active}",
-            "wifi-details": f"{net.get('ssid') or MISSING}   ·   {number(net.get('rssi'), ' dBm', 0)}\n"
+            "network-summary": f"{net['primary'] or MISSING}  ·  {primary_link}",
+            "wifi-details": f"{wifi_name or MISSING}   ·   {number(net.get('rssi'), ' dBm', 0)}\n"
                             f"IPv4   {addresses('wlan0')}\nIPv6   {wifi_address}\nGateway   {net['gateway'] or MISSING}",
             "usb-details": f"{addresses('usb0')}   ·   {interfaces.get('usb0', {}).get('state', 'Unavailable')}\n"
                            f"{usb_mode}\n{net['mdns_host'] or MISSING}",
@@ -633,7 +653,7 @@ class Panel(Gtk.ApplicationWindow):
     def lock_screen(self):
         self.hide_panel()
         # gtklock owns the secure session until unlock and must outlive this panel.
-        subprocess.Popen(command("lock"), start_new_session=True)
+        Gio.Subprocess.new(["/usr/bin/setsid", *command("lock")], Gio.SubprocessFlags.NONE)
 
     def dismiss_popover(self):
         if self.popover:
@@ -794,9 +814,11 @@ class Panel(Gtk.ApplicationWindow):
         if self.private_keyboard:
             if network.security == "WPA2" and not wifi.NM.utils_wpa_psk_valid(secret):
                 self.join_hint.set_label("Use 8–63 characters or a 64-digit hexadecimal key.")
+                self.password.grab_focus()
                 return
             if not secret:
                 self.join_hint.set_label("Enter the Wi-Fi password.")
+                self.password.grab_focus()
                 return
         self.show_page("wifi", title="Wi-Fi")
         self.wifi_pending = True
