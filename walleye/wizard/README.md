@@ -30,7 +30,9 @@ python3 walleye/pixel2-linux-wizard.py prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
 ```
 
-Check that all five files report `OK`. The wizard checks your local firmware before downloading the Wi-Fi file and asking you to choose a password. Use one you can type on the phone's keyboard using English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only its public key goes to the phone. For another trial, use a new `--work-dir` throughout.
+Check that all five files report `OK`. The wizard checks your local firmware before downloading the Wi-Fi file and asking you to choose a password. Use English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The terminal hides both entries. If they differ, enter your password twice again in the same window.
+
+The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only the public key goes to the phone. For another trial, use a new `--work-dir` throughout.
 
 - Already extracted the Google download? Replace `--factory-zip` and its path with `--factory-dir ./walleye-rp1a.201005.004.a1`. Leave the image ZIP inside intact.
 - For offline preparation, use `--atheros-firmware` with the [local file](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
@@ -65,6 +67,13 @@ After both file counters reach 100%, wait for the phone to verify them and prepa
 At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. The globe on the top bar opens the browser. Tap the terminal icon to switch back while keeping your page open. To close the browser, tap **×** at the right end of its toolbar. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
 If the screen stays dark after the handoff, short-press Power once. The USB SSH service starts before the display check. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit. If you cannot log in and the phone is unresponsive, hold Power until the phone restarts. Charge it and let the battery reach the allowed temperature before another attempt.
+
+### Typing on the desktop
+
+- Tap the keyboard at the top left or press **Volume Up** to show or hide the keyboard.
+- For a local web service, tap the address bar and type the private IP address and port. The browser adds `http://`. To type a colon, tap **#+= → ⇧ → :** and then **ABC** to go back to letters.
+- In the terminal, tap **CTRL** then **C** to interrupt a command. The pipe key `|` is next to **ALT**. Tap the terminal icon after `exit` to get a new prompt.
+- For long commands or Chinese input, [connect from your computer](#connect-after-login). The on-screen keyboard has no Chinese input method.
 
 ### First Wi-Fi connection
 
@@ -121,7 +130,6 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 - **Auto · Hold** means external power is connected and the charging controller has paused battery charging. In automatic mode it normally pauses at 80% and resumes at 70% when the battery temperature permits.
 - **Docker :8081** and **LXC :8082** track application endpoints. Pink is expected before you start applications on these ports.
 - **Temporary storage in RAM** shows free space for the writable system (including LXC) and for Docker. **Archive limit** estimates the room for one save under current load. These areas share the phone's RAM. Press Volume Up to hide the keyboard if you need more screen space.
-- **Terminal** on the top bar returns to your shell. Tap it after `exit` to get a prompt again. If a command is already running, the terminal keeps it running.
 
 ## Connect after login
 
@@ -202,7 +210,11 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip --timezone Asia/Shanghai
 ```
 
-确认五项校验均通过。向导先检查本地原厂文件，再按需获取 Wi-Fi 固件，最后提示设置密码。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
+确认五项校验均通过。向导先检查本地原厂文件，再按需获取 Wi-Fi 固件，最后提示设置密码。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。
+
+按提示输入两次自己设置的密码。输入时终端不会显示字符。两次不一致时，在原窗口重新输入即可。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。
+
+向导会生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
 
 原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。没有网络时，可用 `--atheros-firmware` 指定[已经备好的 Wi-Fi 固件](../byof-firmware-extractor/README.md)代替 `--fetch-wifi`。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
 
@@ -246,7 +258,13 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
 
-顶栏的地球图标打开浏览器，点终端图标切回命令行并保留网页。输入 `exit` 退出命令行后，再点终端图标即可继续输入。已有命令会继续运行。浏览器右端的 **×** 用于关闭浏览器，加载中的 **■** 用于停止载入网页。
+**桌面输入**
+
+- 点左上角键盘图标或按音量加，可以显示或隐藏键盘。
+- 点地球图标打开浏览器。访问内网网页时，在地址栏输入内网 IP 和端口即可，浏览器会补上 `http://`。输入冒号时依次点 **#+= → ⇧ → :**，再点 **ABC** 返回字母键盘。
+- 点顶栏终端图标可以切回命令行并保留网页。浏览器右端的 **×** 用于关闭浏览器，加载中的 **■** 用于停止载入网页。
+- 想中止命令时，先点 **CTRL**，再点 **C**。管道符 `|` 在 **ALT** 旁边。输入 `exit` 后，再点终端图标就能回到命令提示符。
+- 屏幕键盘没有中文输入法。输入中文或较长的命令时，可以[用电脑连接手机](#用电脑连接手机)。
 
 点按顶栏电池可以查看 **Power & Hardware**。**System + LXC** 和 **Docker** 分别显示剩余空间，二者都使用手机内存。**Archive limit** 是此时单份归档可用的容量估计。
 
