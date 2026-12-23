@@ -421,11 +421,11 @@ class Panel(Gtk.ApplicationWindow):
         for name, key in (("CPU / TSENS", "cpu_c"), ("Battery", "battery_c"), ("Skin · 0x4f", "skin_c")):
             self.row(temps, name, key)
         frame = self.card(right, "Compute & Storage")
-        for name, key in (("CPU", "cpu"), ("Frequency", "freq"), ("RAM", "ram"), ("zram0", "zram")):
+        for name, key in (("CPU", "cpu"), ("Frequency", "freq"), ("RAM used", "ram"), ("zram used", "zram")):
             self.row(frame, name, key)
         if LIVECD:
             frame.append(label("Temporary storage in RAM", "caption"))
-            mounts = {"/": "System", DOCKER: "Docker"}
+            mounts = {"/": "System + LXC", DOCKER: "Docker"}
         else:
             mounts = {mount: "UFS  " + mount for mount in (BACKING, "/")}
         for mount, name in mounts.items():
@@ -433,6 +433,8 @@ class Panel(Gtk.ApplicationWindow):
             bar = Gtk.ProgressBar()
             frame.append(bar)
             self.bars[mount] = bar
+        if LIVECD:
+            self.row(frame, "Archive limit", "archive-limit")
         frame.append(self.field("runtime", "caption"))
 
     def show_error(self, text=""):
@@ -531,6 +533,14 @@ class Panel(Gtk.ApplicationWindow):
         duration = f"{uptime // 86400}d {uptime // 3600 % 24}h {uptime // 60 % 60}m" if uptime is not None else MISSING
         wdt = {True: "OK", False: "Check", None: MISSING}[c["watchdog"]]
         values["runtime"] = f"Uptime {duration}   ·   Slot {net.get('slot') or MISSING}   ·   WDT {wdt}"
+        if LIVECD:
+            # The owner's save command reserves half of available RAM for running services.
+            temp = self.collector.io.disk("/tmp")
+            values["archive-limit"] = MISSING
+            if temp and c["ram"]:
+                used, total = c["ram"]
+                limit = min(temp.available, (total - used) // 2)
+                values["archive-limit"] = f"{limit // 2**20} MiB"
         for mount, bar in self.bars.items():
             disk = self.collector.io.disk(mount) if LIVECD else c["disks"].get(mount)
             if isinstance(disk, dict):
@@ -752,11 +762,15 @@ class Panel(Gtk.ApplicationWindow):
         def show(future):
             self.wifi_pending = False
             self.scan_button.set_sensitive(True)
+            if isinstance(future.exception(), TimeoutError):
+                self.wifi_status.set_label("Scan timed out. Tap Refresh.")
+                return
             if future.exception():
                 self.wifi_status.set_label("Wi-Fi unavailable. Try Refresh in a moment.")
                 return
-            networks = future.result()
-            self.wifi_status.set_label(self.wifi_notice or ("Nearby networks" if networks else "No networks found. Tap Refresh."))
+            networks, status = future.result()
+            text = (status or "Nearby networks") if networks else "No networks found. Tap Refresh."
+            self.wifi_status.set_label(self.wifi_notice or text)
             self.wifi_notice = None
             for network in networks:
                 item = button("", lambda n=network: self.choose_wifi(n))
@@ -846,6 +860,8 @@ class Panel(Gtk.ApplicationWindow):
             self.scan_button.set_sensitive(True)
             if isinstance(future.exception(), TimeoutError):
                 self.wifi_notice = "Wi-Fi timed out. Check the network and try again."
+            elif isinstance(future.exception(), LookupError):
+                self.wifi_notice = "Network changed. Tap Refresh and choose it again."
             elif future.exception():
                 self.wifi_notice = ("Could not disconnect. Check the current network." if network.connected else
                                     "Could not connect. Check the password or refresh the list.")

@@ -30,7 +30,7 @@ python3 walleye/pixel2-linux-wizard.py prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
 ```
 
-Check that all five files report `OK`. Choose a password you can type on the phone's keyboard using English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only its public key goes to the phone. For another trial, use a new `--work-dir` throughout.
+Check that all five files report `OK`. The wizard checks your local firmware before downloading the Wi-Fi file and asking you to choose a password. Use one you can type on the phone's keyboard using English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only its public key goes to the phone. For another trial, use a new `--work-dir` throughout.
 
 - Already extracted the Google download? Replace `--factory-zip` and its path with `--factory-dir ./walleye-rp1a.201005.004.a1`. Leave the image ZIP inside intact.
 - For offline preparation, use `--atheros-firmware` with the [local file](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
@@ -62,7 +62,7 @@ If Windows does not detect the phone in Fastboot, check Device Manager for **And
 
 After both file counters reach 100%, wait for the phone to verify them and prepare Debian. The wizard reports both steps. Leave the cable connected until the login screen appears.
 
-At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
+At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. The globe on the top bar opens the browser. Tap the terminal icon to switch back while keeping your page open. To close the browser, tap **×** at the right end of its toolbar. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
 If the screen stays dark after the handoff, short-press Power once. The USB SSH service starts before the display check. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit. If you cannot log in and the phone is unresponsive, hold Power until the phone restarts. Charge it and let the battery reach the allowed temperature before another attempt.
 
@@ -94,7 +94,7 @@ When NetworkManager manages this adapter, `nmcli device status` lists it without
 
 ```sh
 nic=NAME
-link=pixel2-trial-$
+link=pixel2-trial-$$
 sudo nmcli connection add save no type ethernet ifname "$nic" con-name "$link" \
   connection.autoconnect no ipv4.method manual ipv4.addresses 169.254.77.1/16 \
   ipv4.never-default yes ipv6.method disabled &&
@@ -105,6 +105,7 @@ ip -4 route get 169.254.77.2
 After saving your work and leaving the trial, remove this profile from the same terminal with `sudo nmcli connection delete id "$link"`.
 
 For an **unmanaged** adapter, use `sudo ip link set dev NAME up` and `sudo ip address add 169.254.77.1/16 dev NAME` with its real name, then check the route again. If the adapter is still present after use, remove only the address you added with `sudo ip address del 169.254.77.1/16 dev NAME`.
+
 **WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). The selected interface must be the phone's adapter with next hop `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
 
 If `start` is still waiting, fix the address in a second terminal and let it continue. If it stopped with **USB route not verified** before sending anything, confirm the direct route, then use the command below while the phone is still waiting. A manual boot uses the same command. The 300-second window begins at boot. Do not run two senders. If the phone has returned to Fastboot, begin again with `start`.
@@ -119,7 +120,8 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 
 - **Auto · Hold** means external power is connected and the charging controller has paused battery charging. In automatic mode it normally pauses at 80% and resumes at 70% when the battery temperature permits.
 - **Docker :8081** and **LXC :8082** track application endpoints. Pink is expected before you start applications on these ports.
-- **Temporary storage in RAM** shows separate space for the writable system and Docker. Press Volume Up to hide the keyboard if you need more room.
+- **Temporary storage in RAM** shows free space for the writable system (including LXC) and for Docker. **Archive limit** estimates the room for one save under current load. These areas share the phone's RAM. Press Volume Up to hide the keyboard if you need more screen space.
+- **Terminal** on the top bar returns to your shell. Tap it after `exit` to get a prompt again. If a command is already running, the terminal keeps it running.
 
 ## Connect after login
 
@@ -145,7 +147,7 @@ python3 walleye/pixel2-linux-wizard.py save --file notes.txt --output notes.txt
 
 The file path is relative to the phone user's home folder. Use a regular file outside hidden folders. Links and hidden files are excluded. For a regular file in the home filesystem, the wizard uses a temporary hard link so it needs no second copy of the data on the phone.
 
-To save a folder, use `--dir`. The archive contains the **contents** of the folder, including subfolders. Hidden items, links and special files stop the export. Choose a folder of ordinary files. Inspect the archive before restarting.
+To save a folder, use `--dir`. The archive contains the **contents** of the folder, including subfolders. Hidden items, symbolic links and special files stop the export. Hard links are saved as separate files. Choose a folder of ordinary files. Inspect the archive before restarting.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --dir "Trial notes" --output notes.tar
@@ -160,11 +162,13 @@ For a tagged Docker image, check free space in **Power & Hardware → Temporary 
 python3 walleye/pixel2-linux-wizard.py save --image app:1 --output image.tar
 ```
 
-For a local volume, stop all containers using it. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only. This option saves ordinary files and directories. It rejects links and omits ACLs and extended attributes. For databases or software that needs additional metadata, also use the application's own backup tools.
+**Before stopping any container**, check how its data is stored. Docker can [delete anonymous volumes when a container started with `--rm` exits](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes). For that setup, export from the running application first. For a named volume, stop all containers using it before copying. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only. This option saves ordinary files and directories. It rejects links and omits ACLs and extended attributes. For databases or software that needs additional metadata, also use the application's own backup tools.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --volume appdata --tar-image tools:local --output data.tar
 ```
+
+For a multi-container application, record each image tag, volume name and mount point. Keep the Compose file, `.env` and any credentials separately in private storage. The folder export rejects hidden files. To [restore a backup](https://docs.docker.com/engine/storage/volumes/#restore-volume-from-a-backup), load each saved image with `docker image load -i image.tar`, extract each data archive into its own new empty volume and start the application with the original mount points. Read back an item you recognize before relying on the backup.
 
 Wait for **Saved** and open the file on your computer. For an archive, inspect it with `tar -tf image.tar` or `tar -tf data.tar`. If a step fails, leave the phone running and correct the problem before restarting. When everything you need is safe, choose **Power → Restart → Restart** in Control Center.
 
@@ -198,7 +202,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip --timezone Asia/Shanghai
 ```
 
-确认五项校验均通过。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会获取 Wi-Fi 固件，生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
+确认五项校验均通过。向导先检查本地原厂文件，再按需获取 Wi-Fi 固件，最后提示设置密码。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。按提示输入两次自己设置的密码。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。向导会生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
 
 原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。没有网络时，可用 `--atheros-firmware` 指定[已经备好的 Wi-Fi 固件](../byof-firmware-extractor/README.md)代替 `--fetch-wifi`。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
 
@@ -242,6 +246,10 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
 
+顶栏的地球图标打开浏览器，点终端图标切回命令行并保留网页。输入 `exit` 退出命令行后，再点终端图标即可继续输入。已有命令会继续运行。浏览器右端的 **×** 用于关闭浏览器，加载中的 **■** 用于停止载入网页。
+
+点按顶栏电池可以查看 **Power & Hardware**。**System + LXC** 和 **Docker** 分别显示剩余空间，二者都使用手机内存。**Archive limit** 是此时单份归档可用的容量估计。
+
 **首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。等待时可以点 **Cancel** 取消。中途关闭面板后，重新打开 Wi-Fi 就能查看结果。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
 点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。真机断开需要约三秒。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
@@ -270,7 +278,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 python3 walleye/pixel2-linux-wizard.py --lang zh save --file notes.txt --output notes.txt
 ```
 
-**保存文件夹。** 归档里直接存放所选目录的内容和子目录。遇到隐藏内容、链接或特殊文件时，向导会停止，请选择普通文件组成的目录。可以用第二条命令查看归档内容。
+**保存文件夹。** 归档里直接存放所选目录的内容和子目录。目录中有隐藏内容、符号链接或特殊文件时，向导会停止。硬链接会保存为独立文件。可以用第二条命令查看归档内容。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --dir "试用笔记" --output notes.tar
@@ -285,12 +293,16 @@ tar -tf notes.tar
 python3 walleye/pixel2-linux-wizard.py --lang zh save --image app:1 --output image.tar
 ```
 
-**保存 Docker 数据卷。** 先停止使用这个本地卷的所有容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导会禁用工具容器的网络，以只读方式访问卷里的文件。
+**保存 Docker 数据卷。** 停止容器前，请先确认卷的类型。带 `--rm` 的容器退出时，Docker 可能会[同时删除匿名卷](https://docs.docker.com/engine/storage/volumes/#remove-anonymous-volumes)。这种情况请保持应用运行，先用应用自带的备份功能导出。若使用的是自己命名的卷，请先停止所有使用该卷的容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导会禁用工具容器的网络，以只读方式访问卷里的文件。
 
 这项操作用于普通文件和目录。遇到链接会停止，归档不包含扩展属性和访问控制列表。数据库或依赖特殊权限的应用，请同时使用应用自身的备份工具。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --volume appdata --tar-image tools:local --output data.tar
 ```
+
+多个容器一起运行时，先记下每个镜像的标签、卷名和挂载位置。Compose 文件、`.env` 和登录凭据请另外保存在私人目录里。向导会拒绝导出含隐藏文件的文件夹。
+
+[恢复数据](https://docs.docker.com/engine/storage/volumes/#restore-volume-from-a-backup)时，用 `docker image load -i image.tar` 逐个载入镜像，每份数据归档解开到一个新建的空卷中。按原来的挂载位置启动应用，打开一条熟悉的记录确认内容。
 
 看到“已保存到”后，在电脑上打开文件确认内容。归档可用 `tar -tf image.tar` 或 `tar -tf data.tar` 查看。保存失败时请保持手机运行，确认文件已取回再退出试用。

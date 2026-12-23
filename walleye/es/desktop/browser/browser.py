@@ -1,5 +1,6 @@
 """Single-window Wayland browser for the Pixel 2 server console."""
 from pathlib import Path
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -55,7 +56,8 @@ class Window(Gtk.ApplicationWindow):
         self.address.add_controller(self.address_focus)
         home = tool("⌂", "Home", lambda: self.open(self.home_uri))
         home.add_css_class("home")
-        for item in (self.back, self.forward, self.reload, self.address, home):
+        close = tool("×", "Close browser", self.view.try_close)
+        for item in (self.back, self.forward, self.reload, self.address, home, close):
             self.nav.append(item)
         self.progress = Gtk.ProgressBar(valign=Gtk.Align.END, can_target=False)
         overlay.add_overlay(self.progress)
@@ -65,9 +67,16 @@ class Window(Gtk.ApplicationWindow):
         self.view.connect("notify::title", lambda view, _: self.set_title(view.get_title() or "Pixel 2 Browser"))
         self.view.connect("notify::is-loading", self.update_loading)
         self.view.connect("notify::estimated-load-progress", self.update_loading)
+        self.view.connect("close", self.close_browser)
         self.view.get_back_forward_list().connect("changed", self.update_history)
         self.update_loading()
         self.update_history()
+
+    def close_browser(self, view):
+        # Let WebKit finish any unsaved-page prompt before leaving the workspace.
+        if self.is_active():
+            subprocess.run(["swaymsg", "-q", "exec pixel2-tmux-session --show"], check=True)
+        self.close()
 
     def open(self, uri):
         self.view.grab_focus()
@@ -109,7 +118,7 @@ class Window(Gtk.ApplicationWindow):
 
     def update_loading(self, *_):
         loading = self.view.is_loading()
-        self.reload.set_label("×" if loading else "↻")
+        self.reload.set_label("■" if loading else "↻")
         name = "Stop" if loading else "Reload"
         self.reload.set_tooltip_text(name)
         self.reload.update_property([Gtk.AccessibleProperty.LABEL], [name])

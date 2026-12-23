@@ -10,11 +10,13 @@ Run `bash es/desktop/build.sh OUTPUT_DIR` from the [kit root](../../README.md) w
 
 The login screen and desktop use the power key for the display. Volume Up toggles the on-screen keyboard. Volume Down rotates the display. The desktop locks and blanks after three minutes of inactivity. SSH and background services remain available.
 
-During a RAM session, the LiveCD receiver sets `/run/walleye-livecd`. The panel shows the active USB link and keeps its settings read-only so the host can stay connected. The hardware page shows the temporary space available to the system and Docker separately. Restarting or shutting down discards changes in RAM.
+During a RAM session, the LiveCD receiver sets `/run/walleye-livecd`. The panel shows the active USB link and keeps its settings read-only so the host can stay connected. The hardware page shows free space in the writable system (including LXC) and Docker separately. It also shows the archive limit based on half the available RAM and the free space in `/tmp`. Restarting or shutting down discards changes in RAM.
 
 Waybar sends actions to the panel that Sway starts at login. The window stays hidden and collects no periodic readings until opened. The panel uses Cairo for its own widgets to avoid compiling shaders on the first tap. Sway still uses the GPU for composition.
 
-The Wi-Fi page loads libnm on demand. The phone's password keyboard disables key previews. New connections belong to the logged-in user and NetworkManager removes their volatile profiles on disconnect. The USB card can show the trial's SSH host fingerprint for pairing with the computer.
+The Wi-Fi page loads libnm on demand. Close the panel to let a connection finish or tap **Cancel** to stop it. A refresh within ten seconds of a scan reports the time of that scan. The phone's password keyboard disables key previews. New connections belong to the logged-in user and NetworkManager removes their volatile profiles on disconnect. The USB card can show the trial's SSH host fingerprint for pairing with the computer.
+
+The globe opens the single-window browser. Switching workspaces keeps the current page. **■** stops a load and **×** requests [a normal page close](https://api.pygobject.gnome.org/WebKit-6.0/class-WebView.html#gi.repository.WebKit.WebView.try_close) before returning to the terminal.
 
 ## Sources and licenses
 

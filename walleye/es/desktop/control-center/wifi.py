@@ -95,13 +95,19 @@ def new_profile(network, password):
 
 
 async def scan(client, device, refresh):
-    age = time.clock_gettime(time.CLOCK_BOOTTIME) * 1000 - device.get_last_scan()
-    if refresh and age > 10000:
+    last = device.get_last_scan()
+    age = time.clock_gettime(time.CLOCK_BOOTTIME) * 1000 - last
+    status = None
+    if refresh and (last < 0 or age > 10000):
         finished = asyncio.Event()
         device.connect("notify::last-scan", lambda *_: finished.set())
         await device.request_scan_async(None)
         await asyncio.wait_for(finished.wait(), 12)
-    return available(client, device)
+        status = "Scan complete"
+    elif refresh:
+        when = time.localtime(time.time() - age / 1000)
+        status = time.strftime("Using scan from %H:%M:%S", when)
+    return available(client, device), status
 
 
 async def wait_for_state(active, pending, seconds, cancel=None):
@@ -138,18 +144,18 @@ async def set_connection(client, device, network, password, cancel):
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
             or security_of(ap) != network.security):
-        raise RuntimeError("Network changed. Refresh the Wi-Fi list.")
+        raise LookupError("Network changed. Refresh the Wi-Fi list.")
     if network.connected:
         active = device.get_active_connection()
         if not active or device.get_active_access_point() != ap:
-            raise RuntimeError("The active network changed.")
+            raise LookupError("The active network changed.")
         return await disconnect(client, active)
     if cancel.is_cancelled():
         return False
     if network.profile:
         saved = client.get_connection_by_uuid(network.profile)
         if not saved or not ap.connection_valid(saved):
-            raise RuntimeError("The saved network changed. Refresh the Wi-Fi list.")
+            raise LookupError("The saved network changed. Refresh the Wi-Fi list.")
         active = await client.activate_connection_async(saved, device, network.path, None)
     else:
         profile = new_profile(network, password)
