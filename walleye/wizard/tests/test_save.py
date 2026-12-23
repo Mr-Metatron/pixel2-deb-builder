@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise local selection and file publication without a phone or Docker."""
+import argparse
+from contextlib import redirect_stderr
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from wizard import save
+
+
+def english(en, zh):
+    return en
+
+
+class SaveTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.output = self.work / "saved copy"
+        self.local = self.work / "download"
+        self.notes = self.work / "notes.txt"
+        self.notes.write_text("试用记录\n", encoding="utf-8")
+        self.parser = argparse.ArgumentParser()
+        save.add_parser(self.parser.add_subparsers(dest="action", required=True))
+
+    def args(self, *options):
+        return self.parser.parse_args(["save", "--work-dir", str(self.work), "--output", str(self.output), *options])
+
+    def test_select_one_source(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.args("--image", "app:1", "--file", "notes.txt")
+        for options in (("--image", "app"), ("--image", "app:1;date"), ("--volume", "data"),
+                        ("--volume", "data,ro", "--tar-image", "tools:1"),
+                        ("--file", "notes.txt", "--tar-image", "tools:1")):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                save.selection(self.args(*options), english)
+        args = self.args("--image", "registry.example:5000/app:1")
+        self.assertEqual(save.selection(args, english), ("image", args.image))
+
+    def test_home_relative_files_only(self):
+        name = "Docs/试用 1.txt"
+        self.assertEqual(save.selection(self.args("--file", name), english), ("file", name))
+        for name in ("", ".", "/etc/passwd", "../notes", "Docs/../notes", ".ssh/key", "a\nb"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                save.selection(self.args("--file", name), english)
+
+    def test_unverified_session_stops_locally(self):
+        (self.work / "session.json").write_text(json.dumps({"trial_id": str(uuid.uuid4())}))
+        hosts = self.work / "known_hosts"
+        hosts.touch()
+        with self.assertRaisesRegex(ValueError, "host key"):
+            save.session(self.args("--file", "notes.txt"), english)
+        self.assertEqual(hosts.read_bytes(), b"")
+
+    def test_stage_regular_file_and_clean_up_on_success_or_disconnect(self):
+        name = "notes '1' $(date).txt"
+        self.notes.rename(self.work / name)
+        command = shlex.join(["sh", "-c", save.STAGE, "save", "file", name])
+        for reply in ("done\n", ""):
+            with self.subTest(reply=reply), subprocess.Popen(
+                ["sh", "-c", command], env=dict(os.environ, HOME=str(self.work)),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            ) as stage:
+                length, path = stage.stdout.readline().split()
+                item = Path(path)
+                self.assertEqual(int(length), (self.work / name).stat().st_size)
+                self.assertEqual(item.read_bytes(), (self.work / name).read_bytes())
+                stage.communicate(reply)
+                self.assertEqual(stage.returncode == 0, bool(reply))
+                self.assertFalse(item.parent.exists())
+
+    def test_stage_rejects_a_link_to_another_directory(self):
+        folder = self.work / "docs"
+        folder.mkdir()
+        (folder / "link").symlink_to(self.notes)
+        result = subprocess.run(["sh", "-c", save.STAGE, "save", "file", "link"],
+                                env=dict(os.environ, HOME=str(folder)), capture_output=True, input=b"done\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+
+    def test_existing_destination_or_dangling_link_stops_before_login(self):
+        args = self.args("--file", "notes.txt")
+        self.output.write_text("keep")
+        with self.assertRaisesRegex(ValueError, "new file"):
+            save.save(args, english)
+        self.assertEqual(self.output.read_text(), "keep")
+        self.output.unlink()
+        self.output.symlink_to(self.local)
+        with self.assertRaisesRegex(ValueError, "new file"):
+            save.save(args, english)
+        self.assertTrue(self.output.is_symlink())
+        self.assertFalse(self.local.exists())
+
+    def test_only_publish_a_complete_private_copy(self):
+        args = self.args("--file", "notes.txt")
+        data = self.notes.read_bytes()
+        with self.assertRaises(ValueError):
+            save.publish(self.local, len(data), args, english)
+        self.local.write_bytes(data[:-1])
+        with self.assertRaises(ValueError):
+            save.publish(self.local, len(data), args, english)
+        self.assertFalse(self.output.exists())
+        self.local.write_bytes(data)
+        save.publish(self.local, len(data), args, english)
+        self.local.unlink()
+        self.assertEqual(self.output.read_bytes(), data)
+        self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o600)
+        self.local.write_bytes(b"another file")
+        with self.assertRaises(FileExistsError):
+            save.publish(self.local, self.local.stat().st_size, args, english)
+        self.assertEqual(self.output.read_bytes(), data)
+
+    def test_volume_archive_and_incomplete_trailer(self):
+        args = self.args("--volume", "data", "--tar-image", "tools:1")
+        with tarfile.open(self.local, "x") as archive:
+            archive.add(self.notes, arcname="./notes.txt")
+            end = archive.offset
+        contents = self.local.read_bytes()
+        for broken in (contents[:end], contents[:-1], contents[:end] + b"!" + contents[end + 1:]):
+            self.local.write_bytes(broken)
+            with self.assertRaises(ValueError):
+                save.publish(self.local, len(broken), args, english)
+            self.assertFalse(self.output.exists())
+        self.local.write_bytes(contents)
+        save.publish(self.local, len(contents), args, english)
+        with tarfile.open(self.output) as archive:
+            self.assertEqual(archive.extractfile("./notes.txt").read(), self.notes.read_bytes())
+
+    def test_reject_unsafe_archive_members(self):
+        link = self.work / "link"
+        link.symlink_to(self.notes)
+        for path, name in ((self.notes, "../notes.txt"), (link, "link")):
+            with tarfile.open(self.local, "w") as archive:
+                archive.add(path, arcname=name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
+                save.check_archive(self.local, None, english)
+
+    def test_image_requires_manifest_and_all_referenced_files(self):
+        args = self.args("--image", "app:1")
+        manifest = self.work / "manifest.json"
+        manifest.write_text(json.dumps([{"RepoTags": ["app:1"], "Config": "config.json", "Layers": ["layer.tar"]}]))
+        with tarfile.open(self.local, "x") as archive:
+            archive.add(self.notes, arcname="notes.txt")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            save.publish(self.local, self.local.stat().st_size, args, english)
+        with tarfile.open(self.local, "a") as archive:
+            archive.add(manifest, arcname="manifest.json")
+            archive.add(self.notes, arcname="config.json")
+        with self.assertRaisesRegex(ValueError, "incomplete image"):
+            save.publish(self.local, self.local.stat().st_size, args, english)
+        self.assertFalse(self.output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
