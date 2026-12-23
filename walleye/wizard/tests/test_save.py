@@ -73,11 +73,12 @@ class SaveTests(unittest.TestCase):
         for key in ("es-key", "host"):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.work / key], check=True)
         for policy in ("ask", "yes"):
-            actual, options = connection.session(args, english, enroll=True)
+            actual, options = connection.session(args, english, pending=self.work / "pending")
             self.assertEqual(actual, trial)
             result = subprocess.check_output(["ssh", "-G", "-T", *options, connection.PHONE],
                                              cwd=self.work, text=True)
             self.assertIn("stricthostkeychecking " + ("true" if policy == "yes" else "ask"), result)
+            self.assertIn("userknownhostsfile " + ("known_hosts" if policy == "yes" else "pending"), result)
             if policy == "ask":
                 hosts.write_text(connection.PHONE.split("@")[1] + " " + (self.work / "host.pub").read_text())
         self.assertEqual(connection.session(args, english)[1], options)

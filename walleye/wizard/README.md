@@ -56,7 +56,7 @@ If the screen stays dark after the handoff, short-press Power once. The USB SSH 
 
 Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network is missing. Choose the network, check its security type, and enter the Wi-Fi password on the phone. Tap **Connect**. Once connected, check the network name and address on the Network page. Your computer can continue using USB.
 
-New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
+To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
 ## Manual transfer for an existing setup
 
@@ -115,13 +115,13 @@ python3 walleye/pixel2-linux-wizard.py save --file notes.txt --output notes.txt
 
 The file path is relative to the phone user's home folder. Use a regular file outside hidden folders. Links and hidden files are excluded.
 
-For a tagged Docker image, run the following command. [Saving an image](https://docs.docker.com/reference/cli/docker/image/save/) excludes changes to a running container and its mounted volumes.
+For a tagged Docker image, check free space in **Power & Hardware → Temporary storage in RAM** first. Docker can need temporary space for uncompressed layers on its own RAM disk as well as space for a complete archive in `/tmp`. [Saving an image](https://docs.docker.com/reference/cli/docker/image/save/) excludes changes to a running container and its mounted volumes.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --image app:1 --output image.tar
 ```
 
-For a local volume, stop all containers using it. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only.
+For a local volume, stop all containers using it. Choose a trusted local image with `tar` and no declared volumes. The wizard runs the tool without networking and mounts the data read-only. This option saves ordinary files and directories. It rejects links and omits ACLs and extended attributes. For databases or software that needs additional metadata, also use the application's own backup tools.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --volume appdata --tar-image tools:local --output data.tar
@@ -187,7 +187,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 **首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
-控制中心为新加入的个人网络创建临时配置。断开后会删除这份配置，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
+点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 
 **重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
 
@@ -213,13 +213,15 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 python3 walleye/pixel2-linux-wizard.py --lang zh save --file notes.txt --output notes.txt
 ```
 
-**保存 Docker 镜像。** 镜像不包含容器运行期间写入的文件和挂载卷，请另行保存。
+**保存 Docker 镜像。** 请先在控制中心的 **Power & Hardware** 页面查看临时存储空间。Docker 内存盘可能需要额外空间存放解压后的镜像层，手机的 `/tmp` 也要能容纳完整归档。镜像不包含容器运行期间写入的文件和挂载卷，请另行保存。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --image app:1 --output image.tar
 ```
 
 **保存 Docker 数据卷。** 先停止使用这个本地卷的所有容器。把 `tools:local` 换成手机上已有的可信镜像，其中需要有 `tar`，且没有声明挂载卷。向导会禁用工具容器的网络，以只读方式访问卷里的文件。
+
+这项操作用于普通文件和目录。遇到链接会停止，归档不包含扩展属性和访问控制列表。数据库或依赖特殊权限的应用，请同时使用应用自身的备份工具。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --volume appdata --tar-image tools:local --output data.tar

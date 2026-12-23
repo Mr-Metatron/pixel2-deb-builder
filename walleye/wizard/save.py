@@ -30,6 +30,7 @@ case "$1" in
         cp -- "$source" "$dir/item"
         ;;
     image)
+        df -h --output=avail,target /tmp /var/lib/docker >&2
         local_docker image save --output "$dir/item" -- "$2"
         ;;
     volume)
@@ -163,6 +164,12 @@ def save(args, tr):
     if output.exists() or output.is_symlink() or not output.parent.is_dir():
         raise SystemExit(tr("Choose a new file in an existing directory.", "请在已有目录内指定一个新文件名。"))
     print(tr("Keep writes stopped until the copy finishes…", "保存完成前请暂停写入…"), flush=True)
+    if args.image:
+        print(tr("Docker needs space in its RAM disk for image layers and in /tmp for the archive.",
+                 "Docker 内存盘需容纳镜像层，手机的 /tmp 还需容纳完整归档。"), flush=True)
+    if args.volume:
+        print(tr("This file archive excludes extended attributes and access control lists.",
+                 "本次只保存文件，归档不含扩展属性和访问控制列表。"), flush=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         local = Path(folder).absolute() / "item"
         size = download(args, item, local, tr)

@@ -108,6 +108,12 @@ def transfer_check(args, tr):
 
 def send(args, tr):
     starting = args.action == "start"
+    if not (args.work_dir / "session.json").is_file() or not (args.work_dir / "known_hosts").is_file():
+        raise SystemExit(tr("Run prepare first and use the same --work-dir.",
+                            "请先运行 prepare，并用 --work-dir 选择同一目录。"))
+    if not args.dry_run and (args.work_dir / "known_hosts").stat().st_size:
+        raise SystemExit(tr("This directory is paired with another boot. Use a fresh --work-dir with prepare.",
+                            "这个目录已经和一次启动配对。请用新的 --work-dir 重新运行 prepare。"))
     revision, usb_mode, digest = release.verify(args.release_dir, sending=True, android=starting)
     session = json.loads((args.work_dir / "session.json").read_text(encoding="ascii"))
     if session["release_sha256"] != revision or session["usb_mode"] != usb_mode:
