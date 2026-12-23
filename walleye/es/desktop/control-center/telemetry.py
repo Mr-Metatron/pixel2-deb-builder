@@ -25,6 +25,7 @@ USB_NET_STATE = "/run/pixel2/usb-net-state.json"
 RADIOS = ("cellular", "hotspot", "bluetooth")
 RADIO_STATES = {"active": True, "inactive": False, "failed": False}
 NETWORKS = ("wlan0", "usb0", "rmnet_ipa0", "ap0")
+SERVICE_LABELS = ("SSH :22", "Docker :8081", "LXC :8082", "WebUI :9091", "Proxy")
 OPTIONAL_SENSOR_ERRORS = {errno.ENOENT, errno.ENODEV, errno.ENODATA, errno.EAGAIN,
                           errno.EIO, errno.EOPNOTSUPP, errno.EACCES, errno.EINVAL}
 
@@ -36,8 +37,8 @@ class DaemonClient:
     def available(self):
         return self.path.is_socket()
 
-    def sample(self):
-        return self.request({"op": "sample"}, timeout=1.5)
+    def sample(self, *, include_controller=True):
+        return self.request({"op": "sample"}, timeout=1.5, include_controller=include_controller)
 
     def action(self, name, value=None, *, fast=False):
         payload = {"op": "action", "action": name, "value": value}
@@ -45,7 +46,7 @@ class DaemonClient:
             payload["fast"] = True
         return self.request(payload, timeout=15 if name != "brightness" else 1.5)
 
-    def request(self, request, timeout):
+    def request(self, request, timeout, *, include_controller=True):
         deadline = time.monotonic() + timeout
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(timeout)
@@ -64,7 +65,15 @@ class DaemonClient:
         reply = json.loads(response.decode("utf-8"))
         if not reply["ok"]:
             raise RuntimeError(reply["error"])
-        return reply["sample"]
+        sample = reply["sample"]
+        if sample is not None:
+            net = sample["network"]
+            # The daemon probes a fixed port. The proxy service owns the selected address.
+            del net["services"]["Proxy :9090"]
+            active = net["core"] in ("mihomo", "sing-box")
+            proxy = Sources.proxy() if include_controller and active else None
+            set_controller(net, proxy)
+        return sample
 
 
 def execute(*args, timeout=2):
@@ -195,6 +204,12 @@ def wifi_ipv6(entries):
     return [entry["local"] for entry in global_addrs]
 
 
+def set_controller(net, proxy):
+    control = proxy["control"] if proxy and proxy["active_core"] in ("mihomo", "sing-box") else None
+    net["controller"] = control["address"] if control else None
+    net["services"]["Proxy"] = control["listening"] if control else None
+
+
 def network(io, board, units):
     addr = io.command(BIN + "ip", "-j", "address")
     routes = {}
@@ -223,20 +238,19 @@ def network(io, board, units):
                 if r.get("dev") == "wlan0" and "gateway" in r and not ip_address(r["gateway"]).is_link_local]
     proxy = io.proxy()
     core = proxy.get("active_core") if proxy else None
-    controller = proxy["control"] if core in ("mihomo", "sing-box") else None
     # Only the daemon can check the destination of the current LXC forwarding rule.
     forwarding = units.get("lxc-net") == units.get("pixel2-lxc-usb-publish") == "active"
     services = {"SSH :22": io.connects("127.0.0.1", 22), "Docker :8081": io.connects("127.0.0.1", 8081),
-                "LXC :8082": None if forwarding else False, "WebUI :9091": proxy is not None,
-                "Proxy": controller["listening"] if controller else None}
+                "LXC :8082": None if forwarding else False, "WebUI :9091": proxy is not None}
     usb_state = json.loads(io.read(USB_NET_STATE) or "{}")
     usb = {**board.get("usb", {}), "net_mode": io.read(USB_NET_MODE) or "auto",
            **{key: usb_state.get(key) for key in ("effective_role", "lease_ip", "peer_ip")}}
-    return {**board, "interfaces": interfaces, "wifi_ipv6": wlan_ipv6, "active": len(active) if addr is not None else None,
-            "primary": primary, "gateway": ", ".join(gateways) or None,
-            "services": services, "core": core, "controller": controller["address"] if controller else None,
-            "usb": usb, "mdns_host": usb_state.get("mdns_host"),
-            "radios": {radio: RADIO_STATES.get(units.get("pixel2-" + radio)) for radio in RADIOS}}
+    net = {**board, "interfaces": interfaces, "wifi_ipv6": wlan_ipv6, "active": len(active) if addr is not None else None,
+           "primary": primary, "gateway": ", ".join(gateways) or None,
+           "services": services, "core": core, "usb": usb, "mdns_host": usb_state.get("mdns_host"),
+           "radios": {radio: RADIO_STATES.get(units.get("pixel2-" + radio)) for radio in RADIOS}}
+    set_controller(net, proxy)
+    return net
 
 
 def product(a, b):
@@ -323,9 +337,9 @@ class Collector:
                 "disks": {p: io.disk(p) for p in (BACKING, "/")},
                 "uptime": int(float(uptime.split()[0])) if uptime else None, "watchdog": ok}
 
-    def sample(self):
+    def sample(self, *, include_controller=True):
         if self.daemon is not None and self.daemon.available():
-            return self.daemon.sample()
+            return self.daemon.sample(include_controller=include_controller)
         io = self.io
         if self.previous_cpu is None:
             self.previous_cpu = self.cpu_ticks()

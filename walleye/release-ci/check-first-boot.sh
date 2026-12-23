@@ -53,13 +53,26 @@ test -s /etc/pixel2/proxy/controller-secret
 test "$(id -u user)" = 10000
 home=$(getent passwd user | cut -d: -f6)
 test -f "$home/.config/sway/config"
-/usr/bin/python3 -IB - <<'PY'
+# Exercise the installed daemon protocol with the same client and account as the desktop.
+mkdir -m 0755 /run/pixel2-control-center
+/usr/bin/pixel2-control-centerd &
+daemon=$!
+timeout 5 sh -c 'until test -S /run/pixel2-control-center/daemon.sock; do sleep .05; done'
+runuser -u user -- /usr/bin/python3 -IB - <<'PY'
 import sys
 sys.path.insert(0, "/usr/libexec/pixel2-control-center")
 import wifi
+from telemetry import DaemonClient, SERVICE_LABELS
 
 assert wifi.NM.Client.add_and_activate_connection2
+client = DaemonClient()
+for detailed in (False, True):
+    network = client.sample(include_controller=detailed)["network"]
+    assert "controller" in network
+    assert set(network["services"]) == set(SERVICE_LABELS)
+print("Control center daemon and desktop agree on both network views")
 PY
+kill "$daemon"
 printf '%s\0' "$(cat /login/password)" | /usr/sbin/unix_chkpwd user nullok
 echo 'Local password verified by PAM'
 sshd_settings=$(/usr/sbin/sshd -T)

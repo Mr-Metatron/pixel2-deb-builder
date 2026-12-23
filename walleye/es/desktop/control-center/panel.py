@@ -46,7 +46,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, Pango
 
 from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard
-from telemetry import BACKING, DOCKER, LIVECD, Collector, Disk, execute
+from telemetry import BACKING, DOCKER, LIVECD, SERVICE_LABELS, Collector, Disk, execute
 
 MISSING = "—"
 ICONS = {"network": "", "power": "", "cellular": "", "hotspot": "",
@@ -356,7 +356,7 @@ class Panel(Gtk.ApplicationWindow):
             self.card(right, name).append(self.field(key + "-details"))
         services = self.card(right, "Services")
         strip = Gtk.FlowBox(column_spacing=8, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
-        for name in ("SSH :22", "Docker :8081", "LXC :8082", "WebUI :9091", "Proxy"):
+        for name in SERVICE_LABELS:
             group = box(False, 3)
             dot = Gtk.Box()
             dot.set_valign(Gtk.Align.CENTER)
@@ -470,7 +470,8 @@ class Panel(Gtk.ApplicationWindow):
                 if self.data is None:
                     self.show_error()
                 self.update_sample(future.result())
-        self.submit(self.reader, self.collector.sample, finished)
+        network_page = self.stack.get_visible_child_name() == "network"
+        self.submit(self.reader, lambda: self.collector.sample(include_controller=network_page), finished)
         return True
 
     def update_sample(self, data):
