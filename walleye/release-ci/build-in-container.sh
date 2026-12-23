@@ -15,18 +15,19 @@ grep -Fxq 'VERSION_ID="13"' /usr/lib/os-release
 # This pinned OCI base contains apt and the Debian archive keyring before Python is installed.
 snapshot=https://snapshot.debian.org/archive/debian/20261129T000000Z
 rm -f /etc/apt/sources.list.d/debian.sources
-printf 'deb %s trixie main\ndeb-src %s trixie main\n' "$snapshot" "$snapshot" > /etc/apt/sources.list
+printf '%s\n' "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] $snapshot trixie main" \
+    "deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] $snapshot trixie main" > /etc/apt/sources.list
 printf 'Acquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/run/bootstrap-ca.crt";\n' \
     > /etc/apt/apt.conf.d/99-release-snapshot
 apt-get update --error-on=any
-apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils cpio \
+apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils cpio gpg acl \
     python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler shellcheck \
-    bubblewrap systemd libpam-modules-bin openssl
+    bubblewrap systemd libpam-modules-bin openssl openssh-client
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import SNAPSHOT; print(SNAPSHOT)') == "$snapshot" ]]
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import IMAGE; print(IMAGE)') == "$BUILD_IMAGE" ]]
 (cd "$kit" && python3 -B verification/check-public-tree.py --root /kit)
 (cd "$kit" && python3 -B -m unittest discover -s release-ci/tests -p 'test_*.py')
-shellcheck "$ci"/{build-in-container,assemble-open-base}.sh "$ci"/board/*.sh
+shellcheck "$ci"/*.sh "$ci"/board/*.sh
 python3 -B "$ci/release_inputs.py" fetch "$work"
 kernel="$work/debs/$(cd "$ci" && python3 -B -c 'from release_inputs import KERNEL_DEB; print(KERNEL_DEB)')"
 dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > "$work/build-tools.tsv"
@@ -46,6 +47,7 @@ for profile in core console; do
     env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$dest" -comp gzip -noappend -no-progress \
         -all-time "$SOURCE_DATE_EPOCH" -mkfs-time "$SOURCE_DATE_EPOCH"
     [[ $(stat -c %s "$dest") -le 1610612736 ]]
+    bash "$ci/check-first-boot.sh" "$profile" "$root"
     rm -rf -- "$root"
     echo '::endgroup::'
 done

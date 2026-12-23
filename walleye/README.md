@@ -28,10 +28,46 @@ Extract the entire artifact into an empty `download` directory. From the reposit
 sudo python3 -B walleye/release-ci/verify-release-clean.py release ./download
 ```
 
-The [auditor](release-ci/verify-release-clean.py) checks both compressed images, verifies the boot payload against the installed kernel and BusyBox, checks the serial console, rejects personal identities and firmware, and matches each source member to the package inventory. Hardware acceptance is a separate step.
+The [auditor](release-ci/verify-release-clean.py) checks both compressed images, verifies the boot payload against the installed kernel and BusyBox, checks the serial console, rejects personal identities and firmware, and matches each source member to the package inventory.
+
+After compression, an [isolated first-boot check](release-ci/check-first-boot.sh) enrolls a temporary user in the disposable build tree, starts OpenSSH and logs in over loopback. It checks the console password with PAM. The credentials stay outside the compressed images. Testing USB connectivity, display output and touch input requires a handset.
 
 ## Sources and licenses
 
 The [pinned inputs](release-ci/release_inputs.py) identify the kernel recipe, Linux and SMB2 sources, AOSP tools, Debian snapshot and root packages. Extract all source volumes together. The archive `project/kit.tar.gz` contains the image build directory and the workflow from the recorded commit. The container entry point is [build-in-container.sh](release-ci/build-in-container.sh).
+
+### Rebuild from a verified download
+
+Use a native ARM64 Linux host with Bash, Docker and jq. Start with a trusted, verified release in `download/`. The build needs network access to the signed Debian snapshot for distribution packages. It reuses the archived project packages and corresponding sources, including the kernel, without a GitHub token.
+
+```bash
+set -euo pipefail
+test "$(uname -m)" = aarch64
+assets=$(realpath download)
+build=$(mktemp -d "$PWD/walleye-build.XXXXXXXX")
+mkdir "$build"/{kit,work,release}
+for volume in "$assets"/walleye-sources-*.tar; do
+    tar -xf "$volume" -C "$build/work"
+done
+ln "$build/work/project/kit.tar.gz" "$build/work/kit.tar.gz"
+tar -xzf "$build/work/kit.tar.gz" -C "$build/kit"
+manifest="$assets/release-manifest.json"
+KIT_COMMIT=$(jq -er '.upstreams.kit.commit' "$manifest")
+KIT_REPOSITORY=$(jq -er '.upstreams.kit.url | sub("^https://github.com/"; "")' "$manifest")
+SOURCE_DATE_EPOCH=$(jq -er '.source_date_epoch' "$manifest")
+USB_MODE=$(jq -er '.usb_mode' "$manifest")
+BUILD_IMAGE=$(jq -er '.build_image' "$manifest")
+export KIT_COMMIT KIT_REPOSITORY SOURCE_DATE_EPOCH USB_MODE BUILD_IMAGE
+docker run --rm --privileged --platform linux/arm64 \
+    --mount "type=bind,source=$build/kit,target=/kit,readonly" \
+    --mount "type=bind,source=$build/work,target=/work" \
+    --mount "type=bind,source=$build/release,target=/release" \
+    --mount type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/run/bootstrap-ca.crt,readonly \
+    -e KIT_COMMIT -e KIT_REPOSITORY -e SOURCE_DATE_EPOCH -e USB_MODE -e BUILD_IMAGE \
+    "$BUILD_IMAGE" bash /kit/walleye/release-ci/build-in-container.sh
+printf 'Rebuilt files in %s/release\n' "$build"
+```
+
+### License notices
 
 Original image build scripts and documentation are [GPL-3.0-only](LICENSE). The [return helper](public-provisioning/return-bootloader.S) retains its MIT notice. The kernel, Debian packages and [third-party assets](release-ci/board/NOTICES.md) retain their respective licenses. Distribute the matching source volumes with any published binaries.

@@ -40,7 +40,7 @@ include=$(IFS=,; echo "${packages[*]}")
 mmdebstrap --mode=root --format=directory --architectures=arm64 --variant=minbase --components=main \
     --hook-dir=/usr/share/mmdebstrap/hooks/file-mirror-automount \
     --aptopt='APT::Install-Recommends "false"' --aptopt='Acquire::Check-Valid-Until "false"' \
-    --include="$include" trixie "$root" "deb $mirror trixie main"
+    --include="$include" trixie "$root" "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] $mirror trixie main"
 # The local-file hook unmounts its input files and leaves empty mount points.
 for name in "${local_packages[@]}"; do
     rm -- "$root$work/debs/${name}_"*.deb
@@ -187,6 +187,9 @@ rm -f -- "$root"/etc/{passwd,group,shadow,gshadow}- "$root/var/cache/ldconfig/au
 epoch_day=$((SOURCE_DATE_EPOCH / 86400))
 sed -i -E "s/^([^:]+:[^:]*:)[0-9]+:/\\1$epoch_day:/" "$root/etc/shadow"
 find "$root/var/cache/apt" "$root/var/lib/apt/lists" "$root/var/log" -type f -delete
+# SquashFS cannot store POSIX ACLs. Debian's systemd.conf reinstates these
+# journal permissions on the writable layer during boot.
+setfacl -bk "$root/var/log/journal"
 find "$root/usr" -type f -name '*.pyc' -delete
 if [[ -d "$root/var/cache/fontconfig" ]]; then find "$root/var/cache/fontconfig" -type f -delete; fi
 # The frozen snapshot identifies this build. Installed owners receive current Debian main updates.
