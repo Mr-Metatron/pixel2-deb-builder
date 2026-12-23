@@ -113,8 +113,8 @@ class Panel(Gtk.ApplicationWindow):
         self.fields, self.sections, self.tiles, self.segments, self.indicators, self.bars = {}, [], {}, {}, {}, {}
         self.summaries = {}
         self.wifi_list = self.joining = self.network_client = None
-        self.wifi_cancel = self.wifi_notice = None
-        self.private_keyboard = self.wifi_pending = False
+        self.wifi_cancel = self.wifi_notice = self.wifi_action = None
+        self.private_keyboard = self.scanning_wifi = False
         overlay = Gtk.Overlay()
         self.set_child(overlay)
         shade = button("", self.hide_panel)
@@ -576,6 +576,10 @@ class Panel(Gtk.ApplicationWindow):
             toggle_class(indicator, "offline", online is False)
             state = {True: "Online", False: "Unavailable", None: "Standby"}[online]
             indicator.get_parent().set_tooltip_text(f"{name} · {state}")
+        if self.wifi_action:
+            # The previous address can remain assigned during disconnection.
+            values["network-badge"] = "Wi-Fi"
+            values["network-summary"] = values["wifi-details"] = self.wifi_action
         for key, text in values.items():
             field = self.fields[key]
             if field.get_label() != text:
@@ -737,7 +741,7 @@ class Panel(Gtk.ApplicationWindow):
         if self.wifi_list is None:
             self.make_wifi()
         self.show_page("wifi", title="Wi-Fi")
-        if not self.wifi_pending:
+        if not self.scanning_wifi and not self.wifi_action:
             self.load_wifi(False)
 
     def refresh_or_cancel_wifi(self):
@@ -745,11 +749,12 @@ class Panel(Gtk.ApplicationWindow):
             self.load_wifi(True)
             return
         self.scan_button.set_sensitive(False)
-        self.wifi_status.set_label("Cancelling…")
+        self.wifi_action = "Cancelling…"
+        self.wifi_status.set_label(self.wifi_action)
         self.wifi_cancel.cancel()
 
     def load_wifi(self, refresh):
-        self.wifi_pending = True
+        self.scanning_wifi = True
         self.scan_button.set_sensitive(False)
         self.wifi_status.set_label("Looking for networks…")
         while child := self.wifi_list.get_first_child():
@@ -760,7 +765,7 @@ class Panel(Gtk.ApplicationWindow):
             return wifi.run(wifi.scan, refresh)
 
         def show(future):
-            self.wifi_pending = False
+            self.scanning_wifi = False
             self.scan_button.set_sensitive(True)
             if isinstance(future.exception(), TimeoutError):
                 self.wifi_status.set_label("Scan timed out. Tap Refresh.")
@@ -832,7 +837,7 @@ class Panel(Gtk.ApplicationWindow):
     def join_wifi(self):
         import wifi
         network = self.joining
-        if not network or self.wifi_pending:
+        if not network or self.scanning_wifi or self.wifi_action:
             return
         secret = self.password.get_text()
         if self.private_keyboard:
@@ -845,15 +850,18 @@ class Panel(Gtk.ApplicationWindow):
                 self.password.grab_focus()
                 return
         self.show_page("wifi", title="Wi-Fi")
-        self.wifi_pending = True
+        self.wifi_action = "Disconnecting…" if network.connected else "Connecting…"
         self.wifi_list.set_sensitive(False)
         cancel = self.wifi_cancel = None if network.connected else Gio.Cancellable()
         self.scan_button.set_label("Refresh" if network.connected else "Cancel")
         self.scan_button.set_sensitive(not network.connected)
-        self.wifi_status.set_label("Disconnecting…" if network.connected else "Connecting…")
+        self.wifi_status.set_label(self.wifi_action)
+        if self.data:
+            self.update_sample(self.data)
 
         def joined(future):
-            self.wifi_pending = False
+            self.wifi_action = None
+            self.revision += 1
             self.wifi_cancel = None
             self.wifi_list.set_sensitive(True)
             self.scan_button.set_label("Refresh")
@@ -867,7 +875,10 @@ class Panel(Gtk.ApplicationWindow):
                                     "Could not connect. Check the password or refresh the list.")
             elif future.result() is False:
                 self.wifi_notice = "Connection cancelled."
-            if not self.get_visible() or self.stack.get_visible_child_name() != "wifi":
+            if not self.get_visible():
+                return
+            if self.stack.get_visible_child_name() != "wifi":
+                self.refresh()
                 return
             if network.connected or self.wifi_notice:
                 self.load_wifi(False)
