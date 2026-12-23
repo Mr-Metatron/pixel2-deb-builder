@@ -59,7 +59,8 @@ step='checking machine identity and time zone'
 grep -Eq '^[0-9a-f]{32}$' /etc/machine-id
 test -e /etc/localtime
 step='configuring locale'
-locale-gen
+# C.UTF-8 ships with libc and requires no generated locale archive.
+if [ -s /etc/locale.gen ]; then locale-gen; fi
 requested=$(sed -n 's/^LANG=//p' /etc/locale.conf)
 # Reject syntactically valid but unavailable locales before opening login.
 locale -a | tr '[:upper:]' '[:lower:]' | grep -Fxq "$(printf '%s' "$requested" | tr '[:upper:]' '[:lower:]' | tr -d '-')"

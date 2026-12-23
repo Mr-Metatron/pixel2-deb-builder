@@ -228,7 +228,10 @@ def build(args):
                    f"ath10k_core.force_vht80=1 ath10k_core.ps_inactivity_ms=500 "
                    f"walleye.live_usb={args.usb_mode} walleye.live_timeout={args.timeout}")
         if args.stage2_timeout:
-            cmdline += f" walleye.live_stage2_timeout={args.stage2_timeout}"
+            # Guarded walleye kernels keep the PMIC armed through device shutdown.
+            # Allow the full USB transfer window plus the normal 90 s handoff.
+            cmdline += (f" pm8916_wdt.arm_on_probe=1 watchdog.open_timeout={args.timeout + 90}"
+                        f" walleye.live_stage2_timeout={args.stage2_timeout}")
         subprocess.run([*mkboot_command(args.mkbootimg), "--header_version", "0", "--base", "0",
                         "--pagesize", "4096", "--kernel_offset", "0x8000", "--ramdisk_offset",
                         "0x01000000", "--tags_offset", "0x100", "--kernel", combined, "--ramdisk",
