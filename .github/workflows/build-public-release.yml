@@ -54,11 +54,20 @@ jobs:
           printf 'KIT_COMMIT=%s\nSOURCE_DATE_EPOCH=%s\n' "$commit" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
           df -h "$RUNNER_TEMP"
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: compiler-cache
-        with:
-          path: ${{ runner.temp }}/walleye/work/ccache
-          key: walleye-trixie-arm64-${{ hashFiles('kernel/configs/embedded-server/kernel/manifest.json') }}
+      - name: Fetch the pinned ARM64 kernel package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          spec=walleye/release-ci/kernel-input.json
+          asset=$(jq -er .asset_id "$spec")
+          filename=$(jq -er .name "$spec")
+          packages="$RUNNER_TEMP/walleye/work/project/debs"
+          mkdir -p "$packages"
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset" \
+            -H 'Accept: application/octet-stream' > "$packages/$filename"
+          printf '%s  %s\n' "$(jq -er .sha256 "$spec")" "$packages/$filename" | sha256sum --check --strict
+          dpkg-deb -f "$packages/$filename" Package Version Architecture
 
       - name: Build, audit, squash and verify the final release on ARM64
         run: |
@@ -71,12 +80,20 @@ jobs:
             -e KIT_COMMIT -e KIT_REPOSITORY -e SOURCE_DATE_EPOCH -e BUILD_IMAGE -e USB_MODE \
             "$BUILD_IMAGE" /bin/bash /kit/walleye/release-ci/build-in-container.sh
 
-      - name: Preserve kernel compilation work across image builds
-        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/walleye/work/ccache
-          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+      - name: Summarize the verified release
+        working-directory: ${{ runner.temp }}/walleye/release
+        run: |
+          set -euo pipefail
+          {
+            echo '## Google Pixel 2 · Debian 13'
+            jq -r '"Kernel \(.kernel_version) · USB \(.usb_mode) · \(.source_bundles | length) source volumes"' release-manifest.json
+            echo
+            echo '| Profile | Packages | Compressed MiB |'
+            echo '| --- | ---: | ---: |'
+            jq -r '. as $m | .profiles | to_entries[] | .key as $p |
+              $m.assets["walleye-debian13-" + $p + "-base.squashfs"].bytes as $size |
+              "| \($p) | \(.value.packages | length) | \($size / 1048576 | floor) |"' release-manifest.json
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

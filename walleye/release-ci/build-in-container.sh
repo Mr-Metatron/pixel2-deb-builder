@@ -19,31 +19,16 @@ printf 'deb %s trixie main\ndeb-src %s trixie main\n' "$snapshot" "$snapshot" > 
 printf 'Acquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/run/bootstrap-ca.crt";\n' \
     > /etc/apt/apt.conf.d/99-release-snapshot
 apt-get update --error-on=any
-apt-get install -y --no-install-recommends ca-certificates tzdata curl build-essential dpkg-dev \
-    jq git patch bc bison flex libelf-dev libssl-dev libncurses-dev cpio rsync xz-utils zstd \
-    python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler kmod shellcheck \
-    bubblewrap systemd libpam-modules-bin openssl ccache
+apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils cpio \
+    python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler shellcheck \
+    bubblewrap systemd libpam-modules-bin openssl
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import SNAPSHOT; print(SNAPSHOT)') == "$snapshot" ]]
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import IMAGE; print(IMAGE)') == "$BUILD_IMAGE" ]]
 (cd "$kit" && python3 -B verification/check-public-tree.py --root /kit)
 (cd "$kit" && python3 -B -m unittest discover -s release-ci/tests -p 'test_*.py')
 shellcheck "$ci"/{build-in-container,assemble-open-base}.sh "$ci"/board/*.sh
 python3 -B "$ci/release_inputs.py" fetch "$work"
-mkdir "$work/builder"
-tar -xzf "$work/project/builder.tar.gz" -C "$work/builder" --strip-components=1
-(
-    cd "$work/builder/kernel"
-    export CCACHE_DIR="$work/ccache" CCACHE_MAXSIZE=2G CCACHE_BASEDIR="$work"
-    GITHUB_REPOSITORY=Mr-Metatron/pixel2-deb-builder \
-    GITHUB_SHA=$(cd "$ci" && python3 -B -c 'from release_inputs import REVISION; print(REVISION)') \
-        python3 -B scripts/build-es-kernel.py --native --ccache --sources "$work/project" \
-        --output "$work/kernel" --jobs "$(nproc)" --build-deb
-    ccache --show-stats
-)
-kernel=$work/debs/pixel2-walleye-kernel_6.18.64-1+esnext5.1_arm64.deb
-mv "$work/kernel/artifacts/${kernel##*/}" "$kernel"
-[[ $(dpkg-deb -f "$kernel" Version) == 6.18.64-1+esnext5.1 ]]
-rm -rf -- "$work/kernel" "$work/builder"
+kernel="$work/debs/$(cd "$ci" && python3 -B -c 'from release_inputs import KERNEL_DEB; print(KERNEL_DEB)')"
 dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > "$work/build-tools.tsv"
 
 for profile in core console; do

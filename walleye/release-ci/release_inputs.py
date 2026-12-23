@@ -20,6 +20,8 @@ AOSP = "https://android.googlesource.com/platform/system/tools/mkbootimg"
 MKBOOTIMG = "d2bb0af5ba6d3198a3e99529c97eda1be0b5a093"
 POOL = "https://mr-metatron.github.io/pixel2-deb-builder/pool/main"
 KERNEL = "6.18.64-1+esnext5.1"
+KERNEL_DEB = f"pixel2-walleye-kernel_{KERNEL}_arm64.deb"
+KERNEL_INPUT = json.loads(Path(__file__).with_name("kernel-input.json").read_text())
 # Binary, binary digest, corresponding source archive and digest at the release revision.
 PACKAGES = {
     "qbootctl": (
@@ -92,6 +94,14 @@ def fetch(work):
         "b13ceb9eb20ab4aebc6d1cbea6108012bff78d4bfabd37aa49b17777b06b982a")
     for name, (url, sha) in KERNEL_SOURCES.items():
         get(name, url, sha)
+    # The runner downloads the package before entering the credential-free container.
+    # A rebuild from source volumes already has this exact file in project/debs.
+    kernel = project / "debs" / KERNEL_DEB
+    if KERNEL_INPUT["name"] != KERNEL_DEB or digest(kernel) != KERNEL_INPUT["sha256"]:
+        raise ValueError("Kernel package differs from the pinned image input")
+    kernel_url = f"https://api.github.com/repos/Mr-Metatron/pixel2-deb-builder/releases/assets/{KERNEL_INPUT['asset_id']}"
+    files["project/debs/" + KERNEL_DEB] = dict(url=kernel_url, sha256=KERNEL_INPUT["sha256"])
+    (work / "debs" / KERNEL_DEB).hardlink_to(kernel)
     for name, (filename, sha, url, source_sha) in PACKAGES.items():
         get("debs/" + filename, f"{POOL}/{filename}", sha)
         (work / "debs" / filename).hardlink_to(project / "debs" / filename)
@@ -134,6 +144,12 @@ def inventory(work, root, profile):
     config_dest.write_bytes(config.read_bytes())
     recipe = f"{BUILDER}/tree/{REVISION}/kernel"
     files["project/kernel.config"] = dict(url=recipe, sha256=digest(config_dest))
+    metadata = json.loads((root / "usr/share/doc/pixel2-walleye-kernel/build-manifest.json").read_text())
+    if metadata["files"][str(config.relative_to(root))]["sha256"] != files["project/kernel.config"]["sha256"]:
+        raise ValueError("Installed kernel configuration differs from its build record")
+    if {item["name"]: item["sha256"] for item in metadata["archives"].values()} != {
+            name: sha for name, (_, sha) in KERNEL_SOURCES.items()}:
+        raise ValueError("Kernel package and corresponding source revisions differ")
     packages, source_sets = {}, {}
     for line in dpkg_rows(root):
         name, version, arch, src, srcver, status = line.split("\t")
@@ -149,8 +165,8 @@ def inventory(work, root, profile):
             else:
                 if version != KERNEL:
                     raise ValueError("Wrong kernel Debian revision")
-                sha = digest(work / "debs" / f"{name}_{version}_{arch}.deb")
-                url = recipe
+                sha = KERNEL_INPUT["sha256"]
+                url = files["project/debs/" + KERNEL_DEB]["url"]
                 sources = ["project/" + n for n in (*KERNEL_SOURCES, "builder.tar.gz", "kernel.config")]
             origin = "builder"
         else:
@@ -183,7 +199,8 @@ def inventory(work, root, profile):
                               origin=origin, binary_url=url, sha256=sha, sources=sources)
     # Only list project sources used by this profile and the common build tools.
     recipe_sources = ["project/kit.tar.gz", *["project/mkbootimg/" + p for p in MKBOOT_FILES]]
-    inputs = recipe_sources + ["project/debs/" + PACKAGES[n][0] for n in sorted(packages.keys() & PACKAGES.keys())]
+    inputs = [*recipe_sources, "project/debs/" + KERNEL_DEB]
+    inputs.extend("project/debs/" + PACKAGES[n][0] for n in sorted(packages.keys() & PACKAGES.keys()))
     used = set(inputs).union(*(p["sources"] for p in packages.values()))
     manifest = dict(schema=1, profile=profile, debian_snapshot=SNAPSHOT, suite="trixie", components=["main"],
                     architecture="arm64", build_image=IMAGE, upstreams=project["upstreams"], packages=packages,

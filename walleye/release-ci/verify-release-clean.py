@@ -277,11 +277,10 @@ def validate_inventory(doc, profile):
             expected = KERNEL_SOURCES if name == KERNEL else {"project/builder.tar.gz", f"project/{name}.tar.gz"}
             require(item["origin"] == "builder" and set(item["sources"]) == expected,
                     "Wrong project package provenance: " + name)
-            if name != KERNEL:
-                deb = f'project/debs/{name}_{item["version"]}_{item["architecture"]}.deb'
-                require(deb in files and files[deb]["sha256"] == item["sha256"]
-                        and files[deb]["url"] == item["binary_url"], "Missing pinned package input: " + name)
-                inputs.add(deb)
+            deb = f'project/debs/{name}_{item["version"]}_{item["architecture"]}.deb'
+            require(deb in files and files[deb]["sha256"] == item["sha256"]
+                    and files[deb]["url"] == item["binary_url"], "Missing pinned package input: " + name)
+            inputs.add(deb)
         else:
             require(item["origin"] == "debian-main" and item["binary_url"].startswith(snapshot + "/pool/main/")
                     and all(unquote(files[k]["url"]) == snapshot + "/" + k for k in item["sources"])

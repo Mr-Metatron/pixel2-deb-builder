@@ -7,6 +7,8 @@ The [ARM64 workflow](../.github/workflows/build-public-release.yml) builds two u
 
 Open **Actions → Build Pixel 2 Debian images → Run workflow**. Choose `rndis` for Windows or `ncm` for a host using CDC-NCM. A manual run with the default settings produces the `walleye-public-release` artifact. Only an explicit `publish_release` selection or a `walleye-v*` tag creates a **draft** release. Publication is a separate manual step.
 
+The image workflow uses a [pinned ARM64 kernel package](release-ci/kernel-input.json). It downloads the exact file by GitHub release asset ID and checks its digest before starting the image container. Updating the server or console leaves the kernel unchanged. The source volumes include the package under `project/debs/` so rebuilding from the extracted volumes does not require access to the maintainer's draft.
+
 | Output | Purpose |
 | --- | --- |
 | `walleye-livecd-boot.img` and `walleye-mainline-dtbo.img` | Linux 6.18.64, the USB RAM receiver and its matching board overlay |
