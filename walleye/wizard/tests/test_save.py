@@ -93,12 +93,54 @@ class SaveTests(unittest.TestCase):
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             ) as stage:
                 length, path = stage.stdout.readline().split()
-                item = Path(path)
+                item = self.work / path
                 self.assertEqual(int(length), (self.work / name).stat().st_size)
+                self.assertTrue(item.samefile(self.work / name))
                 self.assertEqual(item.read_bytes(), (self.work / name).read_bytes())
                 stage.communicate(reply)
                 self.assertEqual(stage.returncode == 0, bool(reply))
                 self.assertFalse(item.parent.exists())
+                self.assertEqual((self.work / name).stat().st_nlink, 1)
+
+    def test_stage_directory_and_restore_contents(self):
+        folder = self.work / "Trial notes"
+        (folder / "empty").mkdir(parents=True)
+        (folder / "资料").mkdir()
+        file = folder / "资料/随手记 1.txt"
+        file.write_bytes(self.notes.read_bytes())
+        file.chmod(0o640)
+        args = self.args("--dir", folder.name)
+        item = save.selection(args, english)
+        with subprocess.Popen(["sh", "-c", save.STAGE, "save", *item], env=dict(os.environ, HOME=str(self.work)),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as stage:
+            length, path = stage.stdout.readline().split()
+            self.local.write_bytes(Path(path).read_bytes())
+            stage.communicate("done\n")
+            self.assertEqual(stage.returncode, 0)
+        self.assertFalse(Path(path).parent.exists())
+        save.publish(self.local, int(length), args, english)
+        with tarfile.open(self.output) as archive:
+            self.assertTrue(archive.getmember("./empty").isdir())
+            member = archive.getmember("./资料/随手记 1.txt")
+            self.assertEqual(member.mode, 0o640)
+            self.assertEqual(archive.extractfile(member).read(), file.read_bytes())
+
+    def test_reject_hidden_link_and_oversized_directory_before_copy(self):
+        folder = self.work / "project"
+        folder.mkdir()
+        for name, reason in ((".env", "hidden"), ("link", "links"), ("sparse", "MiB required")):
+            path = folder / name
+            if name == "link":
+                path.symlink_to(self.notes)
+            else:
+                with path.open("xb") as stream:
+                    stream.truncate(1 << 40 if name == "sparse" else 0)
+            result = subprocess.run(["sh", "-c", save.STAGE, "save", "dir", folder.name],
+                                    env=dict(os.environ, HOME=str(self.work)), capture_output=True, input="done\n", text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(result.stdout)
+            path.unlink()
 
     def test_stage_rejects_a_link_to_another_directory(self):
         folder = self.work / "docs"

@@ -137,13 +137,22 @@ Compare the full `SHA256:` fingerprint on both screens. Only type `yes` if they 
 
 ## Save your work
 
-**Restarting clears the trial.** After [checking the phone](#connect-after-login), run only the commands you need on your computer. Use your own names and a new output file each time. Stop writes first. Keep enough free space on the phone for one temporary copy or archive.
+**Restarting clears the trial.** After [checking the phone](#connect-after-login), run only the commands you need on your computer. Use your own names and a new output file each time. Stop writes first and keep the USB cable connected until the transfer finishes.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py save --file notes.txt --output notes.txt
 ```
 
-The file path is relative to the phone user's home folder. Use a regular file outside hidden folders. Links and hidden files are excluded.
+The file path is relative to the phone user's home folder. Use a regular file outside hidden folders. Links and hidden files are excluded. For a regular file in the home filesystem, the wizard uses a temporary hard link so it needs no second copy of the data on the phone.
+
+To save a folder, use `--dir`. The archive contains the **contents** of the folder, including subfolders. Hidden items, links and special files stop the export. Choose a folder of ordinary files. Inspect the archive before restarting.
+
+```sh
+python3 walleye/pixel2-linux-wizard.py save --dir "Trial notes" --output notes.tar
+tar -tf notes.tar
+```
+
+The phone stages each archive in `/tmp`. The archive size limit is the smaller of free space there and half the currently available RAM. This leaves memory for active services. If a folder is too large, save smaller folders or individual files.
 
 For a tagged Docker image, check free space in **Power & Hardware → Temporary storage in RAM** first. Docker can need temporary space for uncompressed layers on its own RAM disk as well as space for a complete archive in `/tmp`. [Saving an image](https://docs.docker.com/reference/cli/docker/image/save/) excludes changes to a running container and its mounted volumes.
 
@@ -253,13 +262,22 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 
 ### 把试用数据保存到电脑
 
-先核对手机身份，暂停写入，确认手机内存能临时容纳一份副本。下面三条命令按需选用。请替换成自己的名称，每次指定一个还不存在的输出文件。
+先核对手机身份，暂停写入，保持 USB 连接。下面四种方式按需选用。请替换成自己的名称，每次指定一个还不存在的输出文件。
 
-**保存普通文件。** 路径从手机用户的主目录开始，支持子目录。隐藏文件、隐藏目录和链接不在范围内。
+**保存普通文件。** 路径从手机用户的主目录开始，支持子目录。隐藏文件、隐藏目录和链接不在范围内。导出主目录所在文件系统中的单个文件时，手机无需再存一份副本。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh save --file notes.txt --output notes.txt
 ```
+
+**保存文件夹。** 归档里直接存放所选目录的内容和子目录。遇到隐藏内容、链接或特殊文件时，向导会停止，请选择普通文件组成的目录。可以用第二条命令查看归档内容。
+
+```sh
+python3 walleye/pixel2-linux-wizard.py --lang zh save --dir "试用笔记" --output notes.tar
+tar -tf notes.tar
+```
+
+手机会在 `/tmp` 暂存归档。向导取该目录剩余容量和当前可用内存的一半中较小的值作为归档上限，给运行中的服务留出内存。目录太大时，请分批保存子目录或单个文件。
 
 **保存 Docker 镜像。** 请先在控制中心的 **Power & Hardware** 页面查看临时存储空间。Docker 内存盘可能需要额外空间存放解压后的镜像层，手机的 `/tmp` 也要能容纳完整归档。镜像不包含容器运行期间写入的文件和挂载卷，请另行保存。
 

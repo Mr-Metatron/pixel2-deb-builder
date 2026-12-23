@@ -5,6 +5,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -16,10 +17,34 @@ from .connection import PHONE, VERIFY_SESSION, add_options, session
 STAGE = r"""
 set -eu
 umask 077
-dir=$(mktemp -d /tmp/walleye-save.XXXXXXXXXX)
+if [ "$1" = file ]; then
+    # /tmp is a separate tmpfs. Keep the link on the user's filesystem.
+    cd "$HOME"
+    dir=$(mktemp -d .walleye-save.XXXXXXXXXX)
+else
+    dir=$(mktemp -d /tmp/walleye-save.XXXXXXXXXX)
+fi
 trap 'rm -f -- "$dir/item"; rmdir -- "$dir"' EXIT
 trap 'exit 1' HUP INT TERM
-local_docker() { docker --host unix:///run/docker.sock "$@"; }
+if [ "$1" != file ]; then
+    free=$(df -B1 --output=avail "$dir" | tail -1)
+    memory=$(awk '$1 == "MemAvailable:" {print $2}' /proc/meminfo)
+    test "$free" -gt 0
+    test "$memory" -gt 0
+    # Both the archive and active workloads need RAM while SSH is copying.
+    limit=$((memory * 1024 / 2))
+    if [ "$free" -lt "$limit" ]; then limit=$free; fi
+    printf 'Archive limit / 归档上限 %s MiB\n' "$((limit / 1048576))" >&2
+fi
+check_size() {
+    if [ "$1" -gt "$limit" ]; then
+        mib=$((($1 + 1048575) / 1048576))
+        printf 'At least %s MiB required. 归档至少需要 %s MiB，请先分批保存。\n' \
+            "$mib" "$mib" >&2
+        exit 1
+    fi
+}
+local_docker() { prlimit --fsize="$limit" -- docker --host unix:///run/docker.sock "$@"; }
 case "$1" in
     file)
         source=$HOME/$2
@@ -27,11 +52,28 @@ case "$1" in
             echo 'Choose a regular file without links. 请选择不经过链接的普通文件。' >&2
             exit 1
         fi
-        cp -- "$source" "$dir/item"
+        ln -- "$source" "$dir/item"
+        ;;
+    dir)
+        source=$HOME/$2
+        if [ ! -d "$source" ] || [ "$(realpath -e -- "$source")" != "$source" ]; then
+            echo 'Choose a folder without links. 请选择不经过链接的目录。' >&2
+            exit 1
+        fi
+        invalid=$(find "$source" -mindepth 1 \( -name '.*' -o \( ! -type f ! -type d \) \) -printf x -quit)
+        if [ -n "$invalid" ]; then
+            echo 'Folder contains hidden items, links or special files. 目录包含隐藏内容、链接或特殊文件。' >&2
+            exit 1
+        fi
+        usage=$(du --apparent-size --count-links --block-size=1 --summarize -- "$source")
+        check_size "${usage%%[[:space:]]*}"
+        prlimit --fsize="$limit" -- tar --hard-dereference -cf "$dir/item" -C "$source" .
         ;;
     image)
         df -h --output=avail,target /tmp /var/lib/docker >&2
-        local_docker image save --output "$dir/item" -- "$2"
+        bytes=$(local_docker image inspect --format '{{.Size}}' -- "$2")
+        check_size "$bytes"
+        local_docker image save -- "$2" > "$dir/item"
         ;;
     volume)
         mount=/var/lib/docker/volumes/$2/_data
@@ -70,6 +112,7 @@ def add_parser(actions):
     cmd.add_argument("--output", type=Path, required=True, help="New file on this computer · 本机新文件路径")
     source = cmd.add_mutually_exclusive_group(required=True)
     source.add_argument("--file", help="Regular file relative to the phone user's home · 手机主目录内的普通文件")
+    source.add_argument("--dir", help="Archive a folder under the phone user's home as tar · 将手机主目录中的文件夹保存为 tar")
     source.add_argument("--image", metavar="NAME:TAG",
                         help="Local image only, excludes container changes and volumes · 仅镜像，不含容器改动与卷")
     source.add_argument("--volume", help="Unused local volume · 已停止使用的普通本地卷")
@@ -84,13 +127,14 @@ def selection(args, tr):
     for image in (args.image, args.tar_image):
         if image is not None and not re.fullmatch(r"[a-z0-9][a-z0-9./_:-]*:\w[\w.-]*", image, re.ASCII):
             raise ValueError(tr("Specify one local image as NAME:TAG.", "请用 名称:标签 指定一个本地镜像。"))
-    if args.file is not None:
-        path = PurePosixPath(args.file)
-        if (not path.parts or path.is_absolute() or str(path) != args.file or not args.file.isprintable()
+    if args.file is not None or args.dir is not None:
+        kind, name = ("file", args.file) if args.file is not None else ("dir", args.dir)
+        path = PurePosixPath(name)
+        if (not path.parts or path.is_absolute() or str(path) != name or not name.isprintable()
                 or any(part.startswith(".") for part in path.parts)):
-            raise ValueError(tr("Choose a non-hidden file relative to the phone user's home.",
-                                "请使用手机主目录下非隐藏文件的相对路径。"))
-        return "file", args.file
+            raise ValueError(tr("Choose a non-hidden path relative to the phone user's home.",
+                                "请使用手机主目录下非隐藏文件或目录的相对路径。"))
+        return kind, name
     if args.volume is not None:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", args.volume):
             raise ValueError(tr("Specify one local volume name.", "请指定一个本地卷名。"))
@@ -105,10 +149,14 @@ def download(args, item, local, tr):
         options += ["-o", f"ControlPath={control}/socket"]
         with subprocess.Popen(["ssh", "-M", "-T", *options, PHONE, command], cwd=args.work_dir,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as ssh:
-            ready = re.fullmatch(r"(\d+) (/tmp/walleye-save\.[A-Za-z0-9]{10}/item)\n", ssh.stdout.readline())
+            base = r"\.walleye-save" if args.file is not None else "/tmp/walleye-save"
+            ready = re.fullmatch(r"(\d+) (" + base + r"\.[A-Za-z0-9]{10}/item)\n", ssh.stdout.readline())
             if not ready:
                 raise SystemExit(tr("Could not prepare the selected item.", "手机未能准备所选内容。"))
             size, remote = ready.groups()
+            if int(size) > shutil.disk_usage(local.parent).free:
+                raise SystemExit(tr("Not enough space on the computer. Free space and retry before restarting.",
+                                    "电脑空间不足。请先腾出空间再保存，保持手机运行。"))
             # Use this same connection only. A lost master must not start another login.
             subprocess.run(["scp", *options, "-o", "ProxyCommand=false", f"{PHONE}:{remote}", local],
                            cwd=args.work_dir, check=True)
@@ -167,7 +215,7 @@ def save(args, tr):
     if args.image:
         print(tr("Docker needs space in its RAM disk for image layers and in /tmp for the archive.",
                  "Docker 内存盘需容纳镜像层，手机的 /tmp 还需容纳完整归档。"), flush=True)
-    if args.volume:
+    if args.volume or args.dir:
         print(tr("This file archive excludes extended attributes and access control lists.",
                  "本次只保存文件，归档不含扩展属性和访问控制列表。"), flush=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
