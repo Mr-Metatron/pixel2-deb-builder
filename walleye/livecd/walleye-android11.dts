@@ -21,7 +21,10 @@
         firmware {
             firmware_android: android {};
         };
-        ramoops: ramoops {};
+        /* Linux discovers ramoops globally, even below a disabled bus. */
+        ramoops: ramoops {
+            status = "disabled";
+        };
         reserved_memory: reserved-memory {
             modem_mem: modem_region@8cc00000 {};
             pil_ipa_gpu_mem: pil_ipa_gpu_region@95200000 {};

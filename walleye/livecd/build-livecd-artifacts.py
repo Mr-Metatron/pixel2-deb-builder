@@ -183,10 +183,13 @@ def android11_dtb(work, base):
     subprocess.run(["dtc", "-@", "-Wno-unit_address_vs_reg", "-Wno-unit_address_format",
                     "-I", "dts", "-O", "dtb", "-o", symbols, HERE / "walleye-android11.dts"], check=True)
     subprocess.run(["fdtoverlay", "-i", base, "-o", output, symbols], check=True)
-    status = subprocess.check_output(["fdtget", output, "/android-bootloader", "status"], text=True)
+    for node in ("/android-bootloader", "/android-bootloader/ramoops"):
+        status = subprocess.check_output(["fdtget", output, node, "status"], text=True)
+        if status.strip() != "disabled":
+            raise ValueError(f"Android overlay target {node} must stay disabled")
     labels = subprocess.check_output(["fdtget", "-p", output, "/__symbols__"], text=True)
-    if status.strip() != "disabled" or len(labels.splitlines()) != 138:
-        raise ValueError("Expected the disabled walleye Android 11 subtree with all 138 bindings")
+    if len(labels.splitlines()) != 138:
+        raise ValueError("Expected all 138 walleye Android 11 bindings")
     return output
 
 

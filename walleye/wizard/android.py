@@ -19,6 +19,10 @@ do {
     foreach ($nic in $usb) {
         $parent = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Parent).Data
         if ($parent -ne 'USB\VID_1D6B&PID_0104\walleye-livecd') { continue }
+        $ready = Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+            $_.InterfaceIndex -eq $nic.InterfaceIndex -and $_.AddressState -eq 'Preferred'
+        }
+        if (-not $ready) { continue }
         $route = Find-NetRoute -RemoteIPAddress $args[0] | Where-Object { $_.NextHop -eq '0.0.0.0' }
         if ($route.InterfaceIndex -eq $nic.InterfaceIndex) { exit 0 }
     }
