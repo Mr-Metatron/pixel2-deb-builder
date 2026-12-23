@@ -8,6 +8,8 @@
 
 ## Try it
 
+**Charge before starting.** The desktop needs at least 30% battery and a battery temperature of 0 °C to below 42 °C. Leave a margin for startup. Fastboot can accept the boot image before these desktop conditions are met. The USB tests used Windows networking with WSL 2.
+
 1. Download **`pixel2-es-v1.0-android-trial.zip`** and extract it on Linux or WSL 2. Older `pixel2-es-v1.0-livecd.zip` archives require a prepared Linux slot. Keep the two packages separate.
 2. Follow `walleye/wizard/README.md` in the ZIP. Prepare your own [Google factory image](https://developers.google.com/android/images#walleye) and choose a password. The wizard can use the original ZIP or its extracted folder. It can fetch the extra Wi-Fi file and generate a new SSH key pair. Keep `session/` private.
 3. Enter Fastboot. Connect only the intended phone using a trusted data cable. The initial transfer is unencrypted. The `start` command verifies the phone and boots from RAM. Use `start --check` for a read-only device check.
@@ -21,6 +23,8 @@ The startup transfer has a 300-second limit. The desktop has no scheduled reboot
 **这是原厂 Android 11 的首次试用候选包。** 适用于已经解锁、能够正常启动的小屏 Pixel 2（`walleye`），版本号为 `RP1A.201005.004.A1`。从原厂 Android 进入试用、退出后返回 Android 仍需真机确认。请使用备用机。大屏 Pixel 2 XL 不适用。
 
 **引导程序未解锁时请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。** 向导从内存启动，不会解锁、刷写分区或切换启动槽。随包的 DTBO 文件留在电脑上即可。
+
+**先给手机充好电。** 桌面启动时需至少 30% 电量，电池温度不低于 0 ℃ 且低于 42 ℃。请为开机耗电留出余量。Fastboot 允许启动时，桌面仍可能因电量或温度不合适而无法显示。实测环境是 Windows 管理 USB 网络、WSL 2 运行向导。
 
 1. 下载 **`pixel2-es-v1.0-android-trial.zip`**，在 Linux 或 WSL 2 的主目录下解压。旧版 `pixel2-es-v1.0-livecd.zip` 仅适用于已经准备好 Linux 启动槽的手机。请分开保存。
 2. 打开包里的 `walleye/wizard/README.md`，按[中文步骤](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#中文说明)准备自己的 [Google 原厂包](https://developers.google.com/android/images#walleye)和登录密码。原厂包已经解压也可以使用。向导可自动下载 Wi-Fi 固件并创建 SSH 密钥。请将私人目录 `session/` 留在电脑上。

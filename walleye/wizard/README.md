@@ -30,6 +30,8 @@ Check that all five files report `OK`. Set the password for local login and sudo
 
 ## Start from Android
 
+**Charge first.** The desktop checks for at least 30% battery and a battery temperature of 0 °C to below 42 °C. Allow extra charge for startup. Fastboot's battery check alone cannot confirm these conditions.
+
 Power off the [Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/), then hold **Volume Down + Power** until Fastboot appears. Check for the unlocked device state. Connect just this phone with a trusted data cable. The first transfer is unencrypted. No USB debugging is needed.
 
 Run **one** of the commands below. On Linux, put `fastboot` on your PATH. With Windows managing the USB connection, use the second command in WSL 2 and replace the example with your own path to `fastboot.exe`.
@@ -46,6 +48,19 @@ Add `--check` for a read-only check in Fastboot. Run without `--check` to start.
 
 At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
+If the screen stays dark after the handoff, short-press Power once. The USB SSH service starts before the display check. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit. If you cannot log in and the phone is unresponsive, hold Power until the phone restarts. Charge it and let the battery reach the allowed temperature before another attempt.
+
+### First Wi-Fi connection
+
+The USB link lets the computer reach the phone. For Internet access, open the phone terminal. Replace the example with your Wi-Fi name. Use the [NetworkManager password prompt](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html) to keep the password out of command history. Control Center can select saved profiles and open networks. It has no prompt for a new Wi-Fi password.
+
+```sh
+nmcli device wifi list ifname wlan0
+sudo nmcli --ask device wifi connect "Your Wi-Fi" ifname wlan0
+```
+
+Enter the phone login password if sudo asks, then the Wi-Fi password when NetworkManager asks. The saved profile disappears on reboot.
+
 ## Manual transfer for an existing setup
 
 For a previously prepared Linux slot, the manual procedure also works. Confirm the original slot and matching mainline DTBO first. Keep a single unlocked walleye connected. Use `fastboot.exe` and a path converted with `wslpath -w` if Windows owns the phone.
@@ -60,12 +75,12 @@ fastboot boot download/walleye-livecd-boot.img
 
 ### Check the USB route
 
-The phone appears as a USB network adapter. Keep an existing working link-local address. The default build uses NCM. Do not probe port 8099. The wizard needs the first connection.
+The phone appears as a USB network adapter. The default build uses NCM. The device tests used Windows with WSL 2. Native Linux USB networking still needs a hardware test. Keep an existing working link-local address. Do not probe port 8099. The wizard needs the first connection.
 
 - **Linux** — find the new adapter with `ip -br link`. Check `ip -4 route get 169.254.77.2`. The route should use that adapter directly. If the phone's adapter has no IPv4 address, replace `NAME` in the next commands with its actual name. Run `sudo ip link set dev NAME up` and `sudo ip address add 169.254.77.1/16 dev NAME`. Check the route again. Only if you added that address yourself, remove it after use with `sudo ip address del 169.254.77.1/16 dev NAME`.
 - **WSL 2** — Windows owns the USB adapter. In Windows PowerShell run `Get-NetAdapter` and [`Find-NetRoute -RemoteIPAddress 169.254.77.2`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute). The selected interface must be the phone's adapter with next hop `0.0.0.0`. WSL with NAT can show its virtual gateway. Leave that virtual adapter unchanged. Run the wizard in WSL.
 
-For a manual boot only, send as soon as the route is ready.
+If `start` is still waiting, fix the address in a second terminal and let it continue. If it stopped with **USB route not verified** before sending anything, confirm the direct route, then use the command below while the phone is still waiting. A manual boot uses the same command. The 300-second window begins at boot. Do not run two senders. If the phone has returned to Fastboot, begin again with `start`.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir session
@@ -143,6 +158,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
 
 ### 第二步　从手机内存启动
 
+**先充好电，再进入 Fastboot。** 桌面启动时要求电量至少 30%，电池温度不低于 0 ℃ 且低于 42 ℃。请为启动耗电留出余量。Fastboot 的电量检查通过时，桌面的要求仍可能未满足。
+
 [小屏 Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/) 关机后，同时按住**音量减和电源键**进入 Fastboot。确认显示 `unlocked`。电脑只连接这台手机，使用可信的数据线。首次 USB 传输未经加密。无需开启 Android 的 USB 调试。
 
 下面两条命令**只选一条**。Linux 的 `fastboot` 已经加入搜索路径时，运行第一条。
@@ -159,9 +176,20 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 加上 `--check` 可以先读取手机状态，手机会停留在 Fastboot。正式试用时去掉这个参数。向导检查机型、解锁状态、引导程序、基带、当前启动槽和电池状态，确认 USB 网络直接通往试用系统后自动发送文件。请保持连接，不要同时运行 `send`。若网络没有准备好，参照 [USB 连接说明](#check-the-usb-route)检查手机对应的网卡。
 
+**USB 网络没有就绪时。** 实测使用 Windows 管理 USB、WSL 2 运行向导，原生 Linux 联机仍待实测。若 Linux 没有给手机网卡分配 IPv4 地址，在另一个终端按[USB 步骤](#check-the-usb-route)给对应网卡临时配置地址。向导仍在等待时，交给它继续。若 `start` 已因无法确认 USB 直连而停止，且尚未发送文件，请先确认路由直接通往试用手机。在手机启动起算的 300 秒内，可以用 `python3 walleye/pixel2-linux-wizard.py --lang zh send` 接着发送。自定义过 `--work-dir` 时请沿用同一目录。已经回到 Fastboot 时，重新执行 `start`。
+
 ### 登录和退出
 
 看到 `OK SWITCH_ROOT` 后等待登录页，输入 `user` 和刚才设置的密码。短按电源键可以熄屏或亮屏，音量加控制屏幕键盘，音量减旋转屏幕。右上角的控制中心提供亮度、锁屏和重启等操作。桌面闲置三分钟后会锁屏，后台服务继续工作。
+
+如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
+
+**首次连接有密码的 Wi-Fi。** USB 直连用于电脑访问手机。需要上网时，在手机终端运行以下命令，把示例改为自己的网络名称。若 sudo 提示输入密码，先输入手机登录密码，再按网络管理器的提示输入 Wi-Fi 密码。控制中心可以选择已保存的网络或开放网络，没有首次输入 Wi-Fi 密码的窗口。重启后试用期间保存的网络配置会消失。
+
+```sh
+nmcli device wifi list ifname wlan0
+sudo nmcli --ask device wifi connect "你的 Wi-Fi 名称" ifname wlan0
+```
 
 **重启会清除试用期间的文件、容器和数据卷。** 请先[导出需要的内容](#save-your-work)。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
 

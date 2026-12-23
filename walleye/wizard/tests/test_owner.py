@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise enrollment and tar permissions using disposable OpenSSH credentials."""
 from configparser import ConfigParser
+import os
 from pathlib import Path
 import secrets
 import stat
@@ -16,6 +17,14 @@ sys.path.insert(0, str(KIT))
 
 from wizard import cli, release
 from owner_overlay import password_hash, public_key, write_livecd_overlay
+from walleye_firmware import tool
+
+
+class FactoryTools(unittest.TestCase):
+    def test_debugfs_with_a_regular_user_path(self):
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        subprocess.run([tool("debugfs", "e2fsprogs"), "-V"], check=True, capture_output=True)
 
 
 class OwnerEnrollment(unittest.TestCase):

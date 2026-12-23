@@ -27,7 +27,7 @@ printf 'Acquire::Check-Valid-Until "false";\nAcquire::https::CaInfo "/run/bootst
     > /etc/apt/apt.conf.d/99-release-snapshot
 apt-get update --error-on=any
 apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils cpio gpg acl \
-    python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler shellcheck \
+    python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler shellcheck e2fsprogs \
     bubblewrap systemd libpam-modules-bin openssl openssh-client gcc libc6-dev unzip kmod
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import SNAPSHOT; print(SNAPSHOT)') == "$snapshot" ]]
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import IMAGE; print(IMAGE)') == "$BUILD_IMAGE" ]]

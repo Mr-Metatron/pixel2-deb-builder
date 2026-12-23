@@ -18,7 +18,8 @@ WIFI_URL = ("https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/l
 
 
 def tool(name, package):
-    program = shutil.which(name)
+    # Debian installs debugfs in /usr/sbin. Reading an image needs no sudo.
+    program = shutil.which(name, path=os.pathsep.join((os.environ["PATH"], "/usr/sbin")))
     if not program:
         raise ValueError(f"{name} is required here. Install {package}, or use "
                          "--vendor-dir and --modem-dir for unpacked files.")

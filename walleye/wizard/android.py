@@ -113,5 +113,7 @@ def start(program, image, host, check_only, tr):
     else:
         connected = linux_link(host)
     if not connected:
-        raise SystemExit(tr("USB route not verified. No private files sent. See the USB section in wizard/README.md.",
-                            "未能确认手机的 USB 直连网络，未发送私人文件。请查看 wizard/README.md 的 USB 说明。"))
+        raise SystemExit(tr("USB route not verified. No private files sent. Check the USB guide in wizard/README.md. "
+                            "Once the direct link is ready, use send within the 300-second startup window.",
+                            "未确认 USB 直连，未发送私人文件。请按 wizard/README.md 检查 USB 网卡。"
+                            "确认直连后，在启动起算的 300 秒内用 send 继续。"))

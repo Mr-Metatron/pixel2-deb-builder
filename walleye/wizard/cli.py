@@ -71,6 +71,8 @@ def prepare(args, tr):
                  f"新建的 SSH 私钥保存在本机的 {work / 'es-key'}。"))
     print(tr("Check the device requirements in wizard/README.md before booting.",
              "启动前请先核对 wizard/README.md 中的机型和版本要求。"))
+    print(tr("Charge before entering Fastboot. The desktop needs at least 30% charge and a battery at 0 to under 42 °C.",
+             "进入 Fastboot 前请先充好电。桌面启动时，电量需至少 30%，电池温度需在 0 ℃ 至 42 ℃ 之间（不含 42 ℃）。"))
 
 
 def send(args, tr):
