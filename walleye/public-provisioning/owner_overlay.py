@@ -30,11 +30,13 @@ def symlink(root, path, dest):
 
 
 def public_key(path):
+    if not path.is_file():
+        raise SystemExit("Check the --authorized-key path. 请检查 --authorized-key 指定的公钥路径。")
     lines = path.read_text(encoding="utf-8").splitlines()
     fields = lines[0].split(maxsplit=2) if len(lines) == 1 else []
-    if len(fields) < 2 or not fields[0].startswith(("ssh-", "ecdsa-", "sk-")):
-        raise ValueError("Supply one OpenSSH public key (.pub).")
-    subprocess.run(["ssh-keygen", "-l", "-f", path], check=True, stdout=subprocess.DEVNULL)
+    if (len(fields) < 2 or not fields[0].startswith(("ssh-", "ecdsa-", "sk-"))
+            or subprocess.run(["ssh-keygen", "-l", "-f", path], stdout=subprocess.DEVNULL).returncode):
+        raise SystemExit("Supply one OpenSSH public key (.pub). 请选择只含一条 OpenSSH 公钥的 .pub 文件。")
     return " ".join(fields[:2]) + "\n"
 
 

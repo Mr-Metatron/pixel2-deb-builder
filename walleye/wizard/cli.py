@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import runpy
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -47,31 +46,31 @@ def hidden_input(prompt):
 
 
 def read_password(path, tr):
-    if path:
-        mode = path.lstat().st_mode
-        if not stat.S_ISREG(mode) or mode & 0o077:
-            raise ValueError(tr("Choose a private password file and run chmod 600 on it.",
-                                "请选择本机密码文件，并用 chmod 600 限制访问权限。"))
-    elif not sys.stdin.isatty():
-        raise ValueError(tr("Use a terminal or supply --password-file.",
-                            "请在终端中输入密码或指定 --password-file。"))
+    if path and (not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077):
+        raise SystemExit(tr("Check --password-file and run chmod 600 on the private file.",
+                            "请检查 --password-file 指定的文件，并用 chmod 600 限制访问权限。"))
 
     print(tr("For login and unlock, use English letters, digits, spaces or ASCII punctuation. "
              "Tap #+= on the phone for symbols.",
              "登录和解锁时，屏幕键盘可以输入英文字母、数字、半角空格和半角符号。点按 #+= 切换到符号键盘。"),
           flush=True)
-    if path:
-        password = path.read_text(encoding="utf-8", errors="surrogateescape").removesuffix("\n")
-    else:
-        password = hidden_input(tr("Set the phone login password  ", "设置手机登录密码  "))
-
     # Both layers in wvkbd/login-keys.h are shared with the lock screen.
-    if not password or not password.isascii() or not password.isprintable():
-        raise SystemExit(tr("Choose a nonempty, single-line password the on-screen keyboard can type.",
-                            "请使用屏幕键盘能输入的字符设置密码。密码不能为空或包含换行。"))
-    if not path and password != hidden_input(tr("Repeat the password  ", "再次输入密码  ")):
-        raise ValueError(tr("Passwords differ.", "两次密码不一致。"))
-    return password
+    while True:
+        if path:
+            password = path.read_text(encoding="utf-8", errors="surrogateescape").removesuffix("\n")
+        else:
+            password = hidden_input(tr("Set the phone login password  ", "设置手机登录密码  "))
+        if not password or not password.isascii() or not password.isprintable():
+            message = tr("Choose a nonempty, single-line password the on-screen keyboard can type.",
+                         "请使用屏幕键盘能输入的字符设置密码。密码不能为空或包含换行。")
+            if path:
+                raise SystemExit(message)
+            print(message, file=sys.stderr)
+        elif path or password == hidden_input(tr("Repeat the password  ", "再次输入密码  ")):
+            return password
+        else:
+            print(tr("Passwords differ. Set the password again.", "两次输入不一致，请重新设置密码。"),
+                  file=sys.stderr)
 
 
 def prepare(args, tr):
@@ -88,6 +87,12 @@ def prepare(args, tr):
     if args.atheros_firmware and not args.atheros_firmware.is_file():
         raise SystemExit(tr(f"Cannot find the Wi-Fi firmware at {args.atheros_firmware.absolute()}.",
                             f"找不到 Wi-Fi 固件 {args.atheros_firmware.absolute()}。"))
+    # Validate supplied credentials before unpacking. Prompt only once firmware is ready.
+    key = public_key(args.authorized_key) if args.authorized_key else None
+    if not args.password_file and not sys.stdin.isatty():
+        raise SystemExit(tr("Use a terminal or supply --password-file.",
+                            "请在终端中输入密码或指定 --password-file。"))
+    hashed = password_hash(read_password(args.password_file, tr)) if args.password_file else None
     print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
     revision, usb_mode, _ = release.verify(args.release_dir, timezone=args.timezone)
     work.parent.mkdir(parents=True, exist_ok=True)
@@ -101,10 +106,9 @@ def prepare(args, tr):
                                 "这里无法限制 SSH 私钥的访问权限，请使用 Linux 主目录下的新目录，例如 --work-dir ~/pixel2-session。"))
         print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
         stage_firmware(args, root, scratch, tools)
-        hashed = password_hash(read_password(args.password_file, tr))
-        if args.authorized_key:
-            key = public_key(args.authorized_key)
-        else:
+        if hashed is None:
+            hashed = password_hash(read_password(None, tr))
+        if key is None:
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "walleye-livecd",
                             "-f", result / "es-key"], check=True)
             key = public_key(result / "es-key.pub")

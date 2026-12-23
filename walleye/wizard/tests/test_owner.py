@@ -23,6 +23,24 @@ from owner_overlay import password_hash, public_key, write_livecd_overlay
 
 
 class FactoryTools(unittest.TestCase):
+    def test_rejects_unusable_credentials_before_opening_the_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            private = Path(folder) / "password"
+            private.touch()
+            private.chmod(0o644)
+            for options, hint in (([], "--password-file"), (["--password-file", str(private)], "chmod 600"),
+                                  (["--authorized-key", "missing.pub"], "--authorized-key")):
+                with self.subTest(options=options):
+                    result = subprocess.run([sys.executable, "-B", KIT / "pixel2-linux-wizard.py",
+                                             "--lang", "zh", "prepare", "--firmware-dir", folder,
+                                             "--release-dir", folder, *options],
+                                            cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(hint, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertNotIn("正在核对", result.stdout)
+                    self.assertFalse((Path(folder) / "session").exists())
+
     def test_preflight_before_password_or_download(self):
         with tempfile.TemporaryDirectory() as folder:
             for mode, factory in ((["--factory-zip", "walleye.zip", "--fetch-wifi"], True),
@@ -114,12 +132,12 @@ class OwnerEnrollment(unittest.TestCase):
             self.assertEqual(bytes.fromhex(address.replace(":", ""))[0] & 3, 2)
 
     def test_rejects_private_key_or_readable_password(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(SystemExit, "OpenSSH public key"):
             public_key(self.key)
         password_file = self.work / "password"
         password_file.write_text(self.password)
         password_file.chmod(0o644)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(SystemExit, "chmod 600"):
             cli.read_password(password_file, lambda en, zh: en)
 
     def test_password_file_preserves_every_login_key_and_spaces(self):
