@@ -68,7 +68,7 @@ If the screen stays dark after the handoff, short-press Power once. The USB SSH 
 
 ### First Wi-Fi connection
 
-Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network is missing. Choose the network, check its security type, and enter the Wi-Fi password on the phone. Tap **Connect**. Once connected, check the network name and address on the Network page. Your computer can continue using USB.
+Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network is missing. Choose the network, check its security type, and enter the Wi-Fi password on the phone. Tap **Connect**. You can tap **Cancel** while waiting for a connection. If you leave the panel, reopen Wi-Fi to check the result. Once connected, check the network name and address on the Network page. Your computer can continue using USB.
 
 To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. Allow about three seconds for the phone to disconnect. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
@@ -242,7 +242,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
 
-**首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
+**首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。等待时可以点 **Cancel** 取消。中途关闭面板后，重新打开 Wi-Fi 就能查看结果。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
 点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。真机断开需要约三秒。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 

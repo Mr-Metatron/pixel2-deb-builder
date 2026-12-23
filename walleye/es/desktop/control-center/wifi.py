@@ -104,16 +104,37 @@ async def scan(client, device, refresh):
     return available(client, device)
 
 
-async def wait_for_state(active, pending):
+async def wait_for_state(active, pending, seconds, cancel=None):
     changed = asyncio.Event()
-    active.connect("state-changed", lambda *_: changed.set())
-    while active.get_state() in pending:
-        await changed.wait()
-        changed.clear()
-    return active.get_state()
+    signal = active.connect("state-changed", lambda *_: changed.set())
+    loop = asyncio.get_running_loop()
+    # The Cancel button belongs to GTK's thread, not this libnm context.
+    wake = cancel.connect(lambda: loop.call_soon_threadsafe(changed.set)) if cancel else None
+    try:
+        async with asyncio.timeout(seconds):
+            while active.get_state() in pending:
+                if cancel and cancel.is_cancelled():
+                    return None
+                await changed.wait()
+                changed.clear()
+            return active.get_state()
+    finally:
+        if wake:
+            cancel.disconnect(wake)
+        active.disconnect(signal)
 
 
-async def set_connection(client, device, network, password):
+async def disconnect(client, active):
+    await client.deactivate_connection_async(active, None)
+    # NetworkManager can acknowledge Disconnect seconds before the link is down.
+    state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATING,
+                                         NM.ActiveConnectionState.ACTIVATED,
+                                         NM.ActiveConnectionState.DEACTIVATING), 12)
+    if state != NM.ActiveConnectionState.DEACTIVATED:
+        raise RuntimeError("Wi-Fi did not disconnect.")
+
+
+async def set_connection(client, device, network, password, cancel):
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
             or security_of(ap) != network.security):
@@ -122,13 +143,9 @@ async def set_connection(client, device, network, password):
         active = device.get_active_connection()
         if not active or device.get_active_access_point() != ap:
             raise RuntimeError("The active network changed.")
-        await client.deactivate_connection_async(active, None)
-        # NetworkManager can acknowledge Disconnect seconds before the link is down.
-        state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATED,
-                                             NM.ActiveConnectionState.DEACTIVATING))
-        if state != NM.ActiveConnectionState.DEACTIVATED:
-            raise RuntimeError("Wi-Fi did not disconnect.")
-        return
+        return await disconnect(client, active)
+    if cancel.is_cancelled():
+        return False
     if network.profile:
         saved = client.get_connection_by_uuid(network.profile)
         if not saved or not ap.connection_valid(saved):
@@ -143,10 +160,18 @@ async def set_connection(client, device, network, password):
         active, _ = client.add_and_activate_connection2_finish(await result)
 
     # Activation returns as soon as the request is accepted, before association and DHCP.
-    state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATING,
-                                         NM.ActiveConnectionState.DEACTIVATING))
+    try:
+        state = await wait_for_state(active, (NM.ActiveConnectionState.ACTIVATING,
+                                             NM.ActiveConnectionState.DEACTIVATING), 60, cancel)
+    finally:
+        # Cancel this specific request, leaving any other active network alone.
+        if active.get_state() == NM.ActiveConnectionState.ACTIVATING:
+            await disconnect(client, active)
+    if state is None:
+        return False
     if state != NM.ActiveConnectionState.ACTIVATED:
         raise RuntimeError("Wi-Fi connection failed.")
+    return True
 
 
 def run(operation, *args):
