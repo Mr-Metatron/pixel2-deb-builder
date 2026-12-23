@@ -67,7 +67,7 @@ from telemetry import DaemonClient, SERVICE_LABELS
 assert wifi.NM.Client.add_and_activate_connection2
 client = DaemonClient()
 for detailed in (False, True):
-    network = client.sample(include_controller=detailed)["network"]
+    network = client.sample(network_details=detailed)["network"]
     assert "controller" in network
     assert set(network["services"]) == set(SERVICE_LABELS)
 print("Control center daemon and desktop agree on both network views")

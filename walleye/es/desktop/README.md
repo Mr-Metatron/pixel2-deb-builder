@@ -10,7 +10,9 @@ Run `bash es/desktop/build.sh OUTPUT_DIR` from the [kit root](../../README.md) w
 
 The login screen and desktop use the power key for the display. Volume Up toggles the on-screen keyboard. Volume Down rotates the display. The desktop locks and blanks after three minutes of inactivity. SSH and background services remain available.
 
-The RAM trial login bar shows the username and **Exit trial**. Its confirmation defaults to **Cancel**. The greeter uses the existing local session's reboot permission without changing system policy.
+The RAM trial login bar shows the SSH service state, username and **Exit trial**. Its confirmation defaults to **Cancel**. The greeter uses the existing local session's reboot permission without changing system policy.
+
+The trial's Network Details page checks the Docker, LXC and LXC bridge services. Owners choose their own application ports. The main page skips these extra service queries and the proxy controller lookup.
 
 During a RAM session, the LiveCD receiver sets `/run/walleye-livecd`. The panel shows the active USB link and keeps its settings read-only so the host can stay connected. The hardware page shows free space in the writable system (including LXC) and Docker separately. It also shows the archive limit based on half the available RAM and the free space in `/tmp`. Restarting or shutting down discards changes in RAM.
 

@@ -471,7 +471,7 @@ class Panel(Gtk.ApplicationWindow):
                     self.show_error()
                 self.update_sample(future.result())
         network_page = self.stack.get_visible_child_name() == "network"
-        self.submit(self.reader, lambda: self.collector.sample(include_controller=network_page), finished)
+        self.submit(self.reader, lambda: self.collector.sample(network_details=network_page), finished)
         return True
 
     def update_sample(self, data):
@@ -875,7 +875,7 @@ class Panel(Gtk.ApplicationWindow):
                 self.wifi_notice = "Network changed. Tap Refresh and choose it again."
             elif future.exception():
                 self.wifi_notice = ("Could not disconnect. Check the current network." if network.connected else
-                                    "Could not connect. Check the password or refresh the list.")
+                                    "Could not connect. Check that the network is available and try again.")
             elif future.result() is False:
                 self.wifi_notice = "Connection cancelled."
             if not self.get_visible():

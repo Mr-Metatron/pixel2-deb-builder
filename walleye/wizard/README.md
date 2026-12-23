@@ -150,7 +150,7 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 ### Reading Control Center
 
 - **Auto · Hold** means external power is connected and the charging controller has paused battery charging. In automatic mode it normally pauses at 80% and resumes at 70% when the battery temperature permits.
-- **Docker :8081** and **LXC :8082** track application endpoints. Pink is expected before you start applications on these ports.
+- **Docker** checks the Docker service. **LXC** checks LXC startup and its network bridge service. A green dot means these services are active. Check the application at its own address and port.
 - **Temporary storage in RAM** shows free space for the writable system (including LXC) and for Docker. **Archive limit** estimates the room for one save under current load. These areas share the phone's RAM. Press Volume Up to hide the keyboard if you need more screen space.
 
 ## Connect after login
@@ -311,6 +311,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 - 屏幕键盘没有中文输入法。输入中文或较长的命令时，可以[用电脑连接手机](#用电脑连接手机)。
 
 点按顶栏电池可以查看 **Power & Hardware**。**System + LXC** 和 **Docker** 分别显示剩余空间，二者都使用手机内存。**Archive limit** 是此时单份归档可用的容量估计。
+
+在控制中心打开 **Network**。**Docker** 旁的绿点表示 Docker 服务正在运行。**LXC** 旁的绿点表示 LXC 启动服务和网桥服务都已启用。查看应用时，请使用它自己的地址和端口。
 
 **首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。等待时可以点 **Cancel** 取消。中途关闭面板后，重新打开 Wi-Fi 就能查看结果。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
