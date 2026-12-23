@@ -12,6 +12,10 @@ The login screen and desktop use the power key for the display. Volume Up toggle
 
 During a RAM session, the LiveCD receiver sets `/run/walleye-livecd`. The panel shows the active USB link and keeps its settings read-only so the host can stay connected. The hardware page shows the temporary space available to the system and Docker separately. Restarting or shutting down discards changes in RAM.
 
+Waybar sends actions to the panel that Sway starts at login. The window stays hidden and collects no periodic readings until opened. The panel uses Cairo for its own widgets to avoid compiling shaders on the first tap. Sway still uses the GPU for composition.
+
+The Wi-Fi page loads libnm on demand. The phone's password keyboard disables key previews. New connections belong to the logged-in user and NetworkManager removes their volatile profiles on disconnect. The USB card can show the trial's SSH host fingerprint for pairing with the computer.
+
 ## Sources and licenses
 
 These scripts and configuration files use the [GNU GPL version 3](../../LICENSE) only. Both packages include the [MIT notice for the Catppuccin palette](../../release-ci/board/NOTICES.md).

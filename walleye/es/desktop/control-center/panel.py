@@ -46,7 +46,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, Pango
 
-from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard, wifi_choices
+from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard
 from telemetry import BACKING, DOCKER, LIVECD, Collector, Disk, execute
 
 MISSING = "—"
@@ -111,6 +111,8 @@ class Panel(Gtk.ApplicationWindow):
         self.brightness_target = self.popover = self.data = None
         self.fields, self.sections, self.tiles, self.segments, self.indicators, self.bars = {}, [], {}, {}, {}, {}
         self.summaries = {}
+        self.wifi_list = self.joining = None
+        self.private_keyboard = self.wifi_pending = False
         overlay = Gtk.Overlay()
         self.set_child(overlay)
         shade = button("", self.hide_panel)
@@ -125,7 +127,7 @@ class Panel(Gtk.ApplicationWindow):
         overlay.add_overlay(self.sheet)
         header = box()
         self.sheet.append(header)
-        self.back = button("‹ Back", lambda: self.show_page("main"))
+        self.back = button("‹ Back", self.go_back)
         header.append(self.back)
         self.title_label = label("", "title", True)
         self.title_label.set_hexpand(True)
@@ -190,6 +192,7 @@ class Panel(Gtk.ApplicationWindow):
             self.timer = GLib.timeout_add_seconds(1, self.refresh)
 
     def hide_panel(self):
+        self.finish_password()
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
@@ -207,7 +210,16 @@ class Panel(Gtk.ApplicationWindow):
         self.reader.shutdown(wait=False, cancel_futures=True)
         self.writer.shutdown(wait=False, cancel_futures=True)
 
+    def go_back(self):
+        current = self.stack.get_visible_child_name()
+        if current == "join":
+            self.show_page("wifi", title="Wi-Fi")
+        else:
+            self.show_page("network" if current == "wifi" else "main")
+
     def show_page(self, name, *, title=None):
+        if name != "join":
+            self.finish_password()
         self.stack.set_visible_child_name(name)
         self.title_label.set_label(TITLES[name] if title is None else title)
         self.back.set_visible(name != "main")
@@ -657,15 +669,136 @@ class Panel(Gtk.ApplicationWindow):
                 message.set_label("None available")
         self.submit(self.writer, load, done)
 
+    def make_wifi(self):
+        info, self.wifi_list = self.columns("wifi")
+        row = box()
+        self.wifi_status = label("", "caption", True)
+        self.wifi_status.set_hexpand(True)
+        row.append(self.wifi_status)
+        self.scan_button = button("Refresh", lambda: self.load_wifi(True))
+        row.append(self.scan_button)
+        info.append(row)
+
+        details, form = self.columns("join")
+        self.join_name = label("", "heading", True)
+        details.append(self.join_name)
+        self.join_hint = label("", "caption", True)
+        details.append(self.join_hint)
+        self.password = Gtk.PasswordEntry(placeholder_text="Wi-Fi password", show_peek_icon=True)
+        self.password.add_css_class("wifi-password")
+        self.password.set_size_request(-1, 44)
+        self.password.connect("activate", lambda *_: self.join_wifi())
+        form.append(self.password)
+        self.join_button = button("Connect", self.join_wifi)
+        form.append(self.join_button)
+        self.resize_sheet()
+
     def wifi_menu(self):
-        def rows(items, profiles):
-            previous = None
-            for operation, value, name in profiles:
-                if operation != previous:
-                    items.append(label("Saved networks" if operation == "wifi" else "Nearby networks", "caption"))
-                    previous = operation
-                items.append(button(name, lambda op=operation, v=value: self.action(op, v)))
-        self.select_menu(self.wifi, "Connect to Wi-Fi", wifi_choices, rows)
+        if self.wifi_list is None:
+            self.make_wifi()
+        self.show_page("wifi", title="Wi-Fi")
+        if not self.wifi_pending:
+            self.load_wifi(False)
+
+    def load_wifi(self, refresh):
+        self.wifi_pending = True
+        self.scan_button.set_sensitive(False)
+        self.wifi_status.set_label("Looking for networks…")
+        while child := self.wifi_list.get_first_child():
+            self.wifi_list.remove(child)
+
+        def load():
+            import wifi
+            return wifi.run(wifi.scan, refresh)
+
+        def show(future):
+            self.wifi_pending = False
+            self.scan_button.set_sensitive(True)
+            if future.exception():
+                self.wifi_status.set_label("Wi-Fi unavailable. Try Refresh in a moment.")
+                return
+            networks = future.result()
+            self.wifi_status.set_label("Nearby networks" if networks else "No networks found. Tap Refresh.")
+            for network in networks:
+                item = button("", lambda n=network: self.choose_wifi(n))
+                row = box()
+                title = label(network.name, "reading")
+                title.set_hexpand(True)
+                title.set_ellipsize(Pango.EllipsizeMode.END)
+                row.append(title)
+                state = "Connected" if network.connected else "Saved" if network.profile else network.security
+                if state == "Other":
+                    state = "Unsupported"
+                row.append(label(f"{state}  ·  {network.strength}%", "caption"))
+                item.set_sensitive(not network.connected and state != "Unsupported")
+                item.set_child(row)
+                self.wifi_list.append(item)
+        self.submit(self.writer, load, show)
+
+    def choose_wifi(self, network):
+        self.joining = network
+        self.join_name.set_label(network.name)
+        needs_password = not network.profile and network.security != "Open"
+        self.join_hint.set_label("Use the saved connection." if network.profile else
+                                 "Open network. Traffic is not encrypted by Wi-Fi." if not needs_password else
+                                 f"{network.security} Personal · Disconnecting forgets this password.")
+        self.password.set_visible(needs_password)
+        self.password.set_sensitive(False)
+        self.join_button.set_sensitive(not needs_password)
+        self.show_page("join", title="Join Wi-Fi")
+        if needs_password:
+            self.private_keyboard = True
+
+            def ready(future):
+                if self.joining is not network:
+                    return
+                if future.exception():
+                    self.join_hint.set_label("Private keyboard unavailable.")
+                    return
+                self.password.set_sensitive(True)
+                self.password.grab_focus()
+                self.join_button.set_sensitive(True)
+            self.submit(self.writer, lambda: execute("/usr/bin/pixel2-osk-toggle", "--privacy"), ready)
+
+    def finish_password(self):
+        self.joining = None
+        if self.private_keyboard:
+            self.private_keyboard = False
+            self.password.set_text("")
+            self.password.get_delegate().set_visibility(False)
+            self.submit(self.writer, lambda: execute("/usr/bin/pixel2-osk-toggle", "--daemon"),
+                        lambda result: self.report_action_error(result.exception()))
+
+    def join_wifi(self):
+        import wifi
+        network = self.joining
+        if not network or self.wifi_pending:
+            return
+        secret = self.password.get_text()
+        if self.private_keyboard:
+            if network.security == "WPA2" and not wifi.NM.utils_wpa_psk_valid(secret):
+                self.join_hint.set_label("Use 8–63 characters or a 64-digit hexadecimal key.")
+                return
+            if not secret:
+                self.join_hint.set_label("Enter the Wi-Fi password.")
+                return
+        self.show_page("wifi", title="Wi-Fi")
+        self.wifi_pending = True
+        self.wifi_list.set_sensitive(False)
+        self.scan_button.set_sensitive(False)
+        self.wifi_status.set_label("Connecting…")
+
+        def joined(future):
+            self.wifi_pending = False
+            self.wifi_list.set_sensitive(True)
+            self.scan_button.set_sensitive(True)
+            if future.exception():
+                self.wifi_status.set_label("Could not connect. Check the password or refresh the list.")
+                return
+            if self.get_visible() and self.stack.get_visible_child_name() == "wifi":
+                self.show_page("network")
+                self.refresh()
+        self.submit(self.writer, lambda: wifi.run(wifi.join, network, secret), joined)
 
     def keyboard_hold(self, gesture, x, y):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)

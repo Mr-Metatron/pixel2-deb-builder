@@ -1,9 +1,8 @@
-"""Fixed management commands. Wi-Fi and paired keyboard selection run as user."""
+"""Fixed management commands and paired keyboard selection."""
 import os
 from pathlib import Path
 import re
 import time
-from uuid import UUID
 
 from telemetry import BIN, LIVECD, DaemonClient, execute
 
@@ -35,10 +34,6 @@ def command(action, value=None):
         return (BIN + "pixel2-usb-net", "set", value)
     if action == "brightness" and type(value) is int and 1 <= value <= 100:
         return (BIN + "brightnessctl", "--device=c994000.dsi.0", "set", f"{value}%")
-    if action == "wifi":
-        return (BIN + "nmcli", "--wait", "12", "connection", "up", "uuid", str(UUID(value)), "ifname", "wlan0")
-    if action == "access-point" and re.fullmatch(MAC, value):
-        return (BIN + "nmcli", "--wait", "12", "device", "wifi", "connect", value, "ifname", "wlan0")
     if action in ("connect", "disconnect") and re.fullmatch(MAC, value):
         return (BIN + "bluetoothctl", "--timeout", "8", action, value)
     if action in ("reboot", "poweroff") and value is None:
@@ -48,25 +43,6 @@ def command(action, value=None):
     if action in ("rotate", "lock") and value is None:
         return (BIN + ("pixel2-display-rotate" if action == "rotate" else "pixel2-lock-screen"),)
     raise ValueError(f"Invalid control center action: {action}")
-
-
-def wifi_choices(run=execute):
-    rows = run(BIN + "nmcli", "-t", "--escape", "no", "-f", "UUID,TYPE,NAME", "connection", "show")
-    profiles = []
-    for line in rows.splitlines():
-        uuid, kind, name = line.split(":", 2)
-        if kind == "802-11-wireless":
-            profiles.append(("wifi", str(UUID(uuid)), name))
-    aps = run(BIN + "nmcli", "-t", "--escape", "no", "-f", "BSSID,SSID,SIGNAL", "device", "wifi",
-              "list", "ifname", "wlan0", "--rescan", "auto", timeout=6)
-    strongest = {}
-    for row in aps.splitlines():
-        ap = re.fullmatch(f"({MAC}):(.+):(\\d+)", row)
-        if ap and (ap[2] not in strongest or int(ap[3]) > strongest[ap[2]][0]):
-            strongest[ap[2]] = (int(ap[3]), ap[1])
-    for name, (signal, address) in sorted(strongest.items(), key=lambda item: -item[1][0]):
-        profiles.append(("access-point", address, f"{name}  ·  {signal}%"))
-    return profiles
 
 
 def keyboards(run=execute):

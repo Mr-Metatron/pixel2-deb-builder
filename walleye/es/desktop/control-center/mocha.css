@@ -29,6 +29,8 @@ progressbar.warning progress { background: #fab387; }
 .dot.offline { background: #f38ba8; }
 .service { font-size: 11px; color: #bac2de; }
 .error { color: #fab387; }
+.wifi-password { background: #242436; color: #cdd6f4; border-radius: 12px; padding: 0 10px; }
+.wifi-password:focus-within { outline: 2px solid #b4befe; outline-offset: -2px; }
 popover contents { padding: 10px; border: 1px solid #45475a; border-radius: 14px; background: #242436; color: #cdd6f4; }
 
 .panel .network-page .card, .panel .network-page button.summary { padding: 8px 12px; }

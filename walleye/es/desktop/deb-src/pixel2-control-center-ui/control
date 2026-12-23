@@ -1,9 +1,9 @@
 Package: pixel2-control-center-ui
-Version: 0.2.0-3+live1
+Version: 0.2.0-3+live2
 Section: x11
 Priority: optional
 Architecture: all
 Maintainer: Pixel 2 Linux project <noreply@localhost>
-Depends: pixel2-walleye-base (>= 1.1-2), pixel2-embedded-ui, pixel2-control-centerd (>= 1.0.0-6), python3, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gtk4layershell-1.0, libgtk4-layer-shell0, brightnessctl, brightness-udev, systemd, polkitd, iproute2, iw, bluez, network-manager
+Depends: pixel2-walleye-base (>= 1.1-2), pixel2-embedded-ui, pixel2-control-centerd (>= 1.0.0-6), python3 (>= 3.12), python3-gi (>= 3.50), python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gtk4layershell-1.0, gir1.2-nm-1.0, libgtk4-layer-shell0, brightnessctl, brightness-udev, systemd, polkitd, iproute2, iw, bluez, network-manager
 Description: Touch control center for the Pixel 2 embedded server
  Three GTK4 layer-shell views for network, power and hardware management.

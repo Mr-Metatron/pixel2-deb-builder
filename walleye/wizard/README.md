@@ -54,14 +54,9 @@ If the screen stays dark after the handoff, short-press Power once. The USB SSH 
 
 ### First Wi-Fi connection
 
-The USB link lets the computer reach the phone. For Internet access, open the phone terminal. Replace the example with your Wi-Fi name. Use the [NetworkManager password prompt](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html) to keep the password out of command history. Control Center can select saved profiles and open networks. It has no prompt for a new Wi-Fi password.
+Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network is missing. Choose the network, check its security type, and enter the Wi-Fi password on the phone. Tap **Connect**. Once connected, check the network name and address on the Network page. Your computer can continue using USB.
 
-```sh
-nmcli device wifi list ifname wlan0
-sudo nmcli --ask device wifi connect "Your Wi-Fi" ifname wlan0
-```
-
-Enter the phone login password if sudo asks, then the Wi-Fi password when NetworkManager asks. The saved profile disappears on reboot.
+New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
 ## Manual transfer for an existing setup
 
@@ -190,12 +185,9 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
 
-**首次连接有密码的 Wi-Fi。** USB 直连用于电脑访问手机。需要上网时，在手机终端运行以下命令，把示例改为自己的网络名称。若 sudo 提示输入密码，先输入手机登录密码，再按网络管理器的提示输入 Wi-Fi 密码。控制中心可以选择已保存的网络或开放网络，没有首次输入 Wi-Fi 密码的窗口。重启后试用期间保存的网络配置会消失。
+**首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
-```sh
-nmcli device wifi list ifname wlan0
-sudo nmcli --ask device wifi connect "你的 Wi-Fi 名称" ifname wlan0
-```
+控制中心为新加入的个人网络创建临时配置。断开后会删除这份配置，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 
 **重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
 

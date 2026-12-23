@@ -47,6 +47,13 @@ test -s /etc/pixel2/proxy/controller-secret
 test "$(id -u user)" = 10000
 home=$(getent passwd user | cut -d: -f6)
 test -f "$home/.config/sway/config"
+/usr/bin/python3 -IB - <<'PY'
+import sys
+sys.path.insert(0, "/usr/libexec/pixel2-control-center")
+import wifi
+
+assert wifi.NM.Client.add_and_activate_connection2
+PY
 printf '%s\0' "$(cat /login/password)" | /usr/sbin/unix_chkpwd user nullok
 echo 'Local password verified by PAM'
 sshd_settings=$(/usr/sbin/sshd -T)

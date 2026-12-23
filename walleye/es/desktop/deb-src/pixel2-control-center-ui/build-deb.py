@@ -21,7 +21,7 @@ def build(output: Path) -> Path:
         "usr/local/bin/pixel2-control-center": src / "pixel2-control-center",
         "usr/lib/systemd/system/pixel2-control-center@.service": src / "pixel2-control-center@.service",
     }
-    for name in ("telemetry.py", "actions.py", "panel.py", "mocha.css", "pixel2-control-center-helper"):
+    for name in ("telemetry.py", "actions.py", "wifi.py", "panel.py", "mocha.css", "pixel2-control-center-helper"):
         files[f"{lib}/{name}"] = src / name
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pixel2-control-center-") as tmp:
