@@ -12,9 +12,26 @@ from gi.repository import Gdk, GLib, Gtk
 
 
 def answer(dialog, result):
-    loop.quit()
-    if dialog.choose_finish(result) == 1:
-        subprocess.run(["systemctl", "--no-wall", "--no-ask-password", "reboot"], check=True)
+    if dialog.choose_finish(result) != 1:
+        loop.quit()
+        return
+
+    # Ask logind as the active greeter. systemctl also checks other sessions on a TTY.
+    restart = subprocess.run([
+        "/usr/bin/busctl", "--system", "--allow-interactive-authorization=no", "--timeout=5",
+        "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager", "Reboot", "b", "false",
+    ])
+    if restart.returncode == 0:
+        loop.quit()
+        return
+
+    error = Gtk.AlertDialog(
+        message="Could not restart",
+        detail="Save your work and close other sessions before trying again. You can also sign in to restart.",
+        buttons=["Close"], cancel_button=0, default_button=0,
+    )
+    error.choose(None, None, lambda *_: loop.quit())
 
 
 if Path("/run/walleye-livecd").read_text().strip() != "1":
@@ -28,7 +45,7 @@ Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style, Gtk.
 loop = GLib.MainLoop()
 prompt = Gtk.AlertDialog(
     message="Exit this trial?",
-    detail="Restart the phone to return to the original system. Files and containers in RAM will be lost.",
+    detail="Restarting returns to the original system. SSH sessions will end. Files and containers in RAM will be lost.",
     buttons=["Cancel", "Restart"],
     cancel_button=0, default_button=0,
 )

@@ -68,6 +68,8 @@ At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the passwor
 
 **To leave before signing in**, tap **Exit trial → Restart** on the login screen. **Cancel** keeps the trial running. If you forgot the password, start the next trial with a new directory, for example `--work-dir session2` on both `prepare` and `start`. If you have already signed in and the screen is locked, save your work from a paired computer before restarting.
 
+If you see **Could not restart**, finish any transfers and close other sessions before trying again. You can also sign in, save your work and use **Control Center → Power → Restart**.
+
 **If the screen stays dark after handoff**, short-press Power once. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit.
 
 If account setup completed, the cable also provides a USB serial console. In a serial terminal, select the port that appeared for this trial (Windows Device Manager lists it under **Ports**). Use 115200 baud, 8 data bits, no parity, one stop bit and no flow control. Press Enter. At `walleye-server login:` enter `user`, then your trial password. Use `sudo systemctl reboot` to restart, or type `exit` and wait for the login prompt before closing the terminal. Closing the serial window alone can leave you signed in.
@@ -295,6 +297,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 看到 `OK SWITCH_ROOT` 后等待登录页，输入 `user` 和刚才设置的密码。短按电源键可以熄屏或亮屏，音量加控制屏幕键盘，音量减旋转屏幕。右上角的控制中心提供亮度、锁屏和重启等操作。桌面闲置三分钟后会锁屏，后台服务继续工作。
 
 **还没登录就想退出，或忘记刚设置的密码**，点登录页右上角 **Exit trial → Restart**。点 **Cancel** 可以继续试用。下次用新目录重新设置密码，例如给 `prepare` 和 `start` 都加上 `--work-dir session2`。如果已经进入过桌面，只是忘了锁屏密码，请先从已配对的电脑取回需要的文件。
+
+如果看到 **Could not restart**，请先等文件传完，退出其他登录会话再试。也可以登录桌面，保存文件后从控制中心选择 **Power → Restart**。
 
 **交接后一直黑屏时**，先短按一次电源键。已经核实本次 SSH 身份的电脑可以运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。
 
