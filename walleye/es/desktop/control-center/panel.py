@@ -1,4 +1,4 @@
-"""Three Wayland layer-shell pages for the walleye server console."""
+"""Wayland layer-shell control center for the walleye server console."""
 import sys
 
 import gi
@@ -147,6 +147,7 @@ class Panel(Gtk.ApplicationWindow):
         self.make_main()
         self.make_network()
         self.make_power()
+        self.make_power_menu()
         self.show_page(page)
         self.monitor = self.get_display().get_monitors().get_item(0)
         Layer.set_monitor(self, self.monitor)
@@ -202,9 +203,9 @@ class Panel(Gtk.ApplicationWindow):
         self.reader.shutdown(wait=False, cancel_futures=True)
         self.writer.shutdown(wait=False, cancel_futures=True)
 
-    def show_page(self, name):
+    def show_page(self, name, *, title=None):
         self.stack.set_visible_child_name(name)
-        self.title_label.set_label(TITLES[name])
+        self.title_label.set_label(TITLES[name] if title is None else title)
         self.back.set_visible(name != "main")
 
     def columns(self, name):
@@ -291,7 +292,8 @@ class Panel(Gtk.ApplicationWindow):
         footer = box()
         footer.set_homogeneous(True)
         for name, key, handler in (("Rotate", "rotate", lambda: self.action("rotate")),
-                                   ("Lock", "lock", self.lock_screen), ("Power", "power-menu", self.power_menu)):
+                                   ("Lock", "lock", self.lock_screen),
+                                   ("Power", "power-menu", lambda: self.show_page("session", title="Power"))):
             item = button("", handler)
             group = box(False, 5)
             group.set_halign(Gtk.Align.CENTER)
@@ -299,8 +301,6 @@ class Panel(Gtk.ApplicationWindow):
             group.append(label(name))
             item.set_child(group)
             footer.append(item)
-            if key == "power-menu":
-                self.power_button = item
         controls.append(footer)
 
     def make_network(self):
@@ -650,19 +650,26 @@ class Panel(Gtk.ApplicationWindow):
                 items.append(button(f"{verb.title()}  {name}", lambda a=address, v=verb: self.action(v, a)))
         self.select_menu(self.tiles["bluetooth"], "Paired keyboards", keyboards, rows)
 
-    def power_menu(self):
-        pop, items = self.menu(self.power_button, "Power")
-        def confirm(action, name):
-            while child := items.get_first_child():
-                items.remove(child)
-            items.append(label(f"{name} this server?", "heading"))
-            if LIVECD:
-                items.append(label("This will erase changes in RAM.", "caption", True))
-            items.append(button("Cancel", pop.popdown))
-            items.append(button(name, lambda: self.action(action)))
+    def make_power_menu(self):
+        # The keyboard can change the available height while a confirmation
+        # is open. Keep both steps inside the panel's scrollable pages.
+        options, info = self.columns("session")
+        choices = box()
+        choices.set_homogeneous(True)
+        options.append(choices)
+        if LIVECD:
+            info.append(label("Save your work before leaving the live session.", "caption", True))
         for action, name in (("reboot", "Restart"), ("poweroff", "Shut down")):
-            items.append(button(name, lambda a=action, n=name: confirm(a, n)))
-        pop.popup()
+            choices.append(button(name, lambda a=action: self.show_page(a, title="Power")))
+            prompt, controls = self.columns(action)
+            card = self.card(prompt, f"{name} this server?")
+            if LIVECD:
+                card.append(label("Files and containers in RAM will be lost.", "caption", True))
+            row = box()
+            row.set_homogeneous(True)
+            row.append(button("Cancel", lambda: self.show_page("main")))
+            row.append(button(name, lambda a=action: self.action(a)))
+            controls.append(row)
 
 
 def load_style():

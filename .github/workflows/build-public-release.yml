@@ -161,6 +161,6 @@ jobs:
             options=(--target "$BUILD_COMMIT")
           fi
           tar -xOzf walleye-livecd-tools.tar.gz walleye/README.md > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$tag" --draft "${options[@]}" --title "Pixel 2 · Debian 13 ES v1.0 LiveCD · $tag" \
+          gh release create "$tag" --draft "${options[@]}" --title "Pixel 2 · Debian 13 ES v1.0 LiveCD" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             ./*

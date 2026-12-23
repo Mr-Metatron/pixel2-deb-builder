@@ -71,6 +71,12 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 
 `OK SWITCH_ROOT` marks the handoff to Debian. Wait for the phone's login page, then sign in as `user` with your chosen password. Press Power briefly to turn the display off or on. The public image has no automatic desktop reboot timer. If the first stage stops in Fastboot, verify the original slot before restarting it normally. Do not switch slots to retry a transfer.
 
+### Reading Control Center
+
+- **Auto · Hold** means external power is connected and the charging controller has paused battery charging. In automatic mode it normally pauses at 80% and resumes at 70% when the battery temperature permits.
+- **Docker :8081** and **LXC :8082** track application endpoints. Pink is expected before you start applications on these ports.
+- **Temporary storage in RAM** shows separate space for the writable system and Docker. Press Volume Up to hide the keyboard if you need more room.
+
 ## Connect after login
 
 On the phone, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the terminal. On the computer, the following Bash commands use the trial's own host-key file. Compare the fingerprint with the phone before accepting it. Stop if the fingerprint or trial identifier differs. The final optional command sets the RAM session's clock from the computer. It prompts for the phone's sudo password.
@@ -119,3 +125,5 @@ Open the files on your computer and check the archive listings before restarting
 6. 看到 `OK SWITCH_ROOT` 后等待手机出现登录页。账户名为 `user`，使用刚才设置的密码。短按电源键控制亮屏和熄屏。连接 SSH 时，先在手机终端执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，再按[连接步骤](#connect-after-login)核对主机指纹和试用标识。核对一致后可以校时。
 7. [保存文件和容器数据](#save-your-work)时按需选用命令，将示例名称换成自己的。导出前确认手机内存空间足够，并停止向数据卷写入。使用手机已有、包含 `tar` 的镜像代替 `tools:local`。镜像导出不包含容器内新增的文件和挂载卷，请单独保存，在电脑上打开文件并检查归档内容。
 8. 公开镜像进入桌面后不会定时重启。结束时打开控制中心，选择 **Power → Restart → Restart**。重启后试用数据会消失，手机按原选定槽位启动。若传输失败后停在 Fastboot，请确认原槽位后再正常重启。
+
+**控制中心小提示。** 按音量加可以收起键盘。`Auto · Hold` 表示已接电，暂时停止充电。自动模式通常在 80% 暂停，降到 70% 且电池温度合适时恢复。`Docker :8081` 和 `LXC :8082` 显示应用能否访问。在相应端口启动应用前，圆点显示粉色是正常的。临时容量分别列出系统和 Docker 的可用空间。
