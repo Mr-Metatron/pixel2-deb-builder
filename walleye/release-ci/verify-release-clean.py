@@ -508,7 +508,7 @@ def seal(directory, work, usb_mode):
     assets = records(directory, names)
     console = profiles["console"]
     manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
-                    android_trial="RP1A.201005.004.A1",
+                    android_trial="RP1A.201005.004.A1", livecd_protocol=2,
                     architecture="arm64", compression="gzip", build_image=console["build_image"],
                     source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
@@ -591,7 +591,7 @@ def verify_sources(directory, manifest):
     require(seen == expected.keys(), "Missing corresponding source files")
 
 
-def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial):
+def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, protocol):
     require(0 < boot.stat().st_size <= 32 << 20, "Boot image exceeds board limit")
     folder = tmp / "android"
     cmdline = subprocess.check_output(["unpack_bootimg", "--boot_img", boot, "--out", folder,
@@ -604,10 +604,10 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial):
                 set(args), "ES boot requires early protection and the complete USB transfer window")
     require(all(value == "walleye.live_stage2_timeout=0" for value in args
                 if value.startswith("walleye.live_stage2_timeout=")), "Public release enables a stage-two deadline")
+    builder = runpy.run_path(str(Path(__file__).resolve().parents[1] / "livecd/build-livecd-artifacts.py"))
     if android_trial is not None:
         require(schema == 2 and android_trial == "RP1A.201005.004.A1", "Unknown Android trial build")
-        builder = Path(__file__).resolve().parents[1] / "livecd/build-livecd-artifacts.py"
-        dtb = runpy.run_path(str(builder))["android11_dtb"](tmp, dtb)
+        dtb = builder["android11_dtb"](tmp, dtb)
         verify_dtb(dtb)
     require((folder / "kernel").read_bytes() == image.read_bytes() + dtb.read_bytes(),
             "Boot payload differs from the root's kernel and address-free DTB")
@@ -617,12 +617,20 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial):
     top = {"init", "lib/livecd-transfer.sh", "sbin/return-bootloader", "bin/busybox"}
     dirs = {".", "bin", "sbin", "dev", "lib", "proc", "sys", "run", "newroot", "mnt",
             "mnt/live-image", "mnt/live-ro", "mnt/live-rw"}
-    applets = ("awk cat chmod chroot cp dd grep hexdump ip ln mkdir mktemp mount nc reboot rm rmdir "
-               "sh sha256sum sleep stat switch_root tar timeout tr").split()
+    applets = set(builder["APPLETS"])
+    binaries = {"bin/busybox": "usr/bin/busybox"}
+    if protocol == 2:
+        dirs.add("lib/aarch64-linux-gnu")
+        binaries.update(builder["CHECKSUM_FILES"])
+        top.update(binaries)
+    else:
+        require(protocol == 1, "Unknown LiveCD protocol")
+        applets.add("sha256sum")
     require(len(names) == len(set(names)) and set(names) == dirs | top | {"bin/" + a for a in applets},
             "Unexpected LiveCD initramfs contents")
-    busybox = subprocess.check_output([*command, "-i", "--to-stdout", "bin/busybox"], input=archive)
-    require(busybox == rooted(root, "usr/bin/busybox").read_bytes(), "Uninventoried initramfs BusyBox")
+    for name, source in binaries.items():
+        data = subprocess.check_output([*command, "-i", "--to-stdout", name], input=archive)
+        require(data == rooted(root, source).read_bytes(), "Initramfs does not match Debian: " + name)
 
 
 def verify_release(directory):
@@ -651,7 +659,7 @@ def verify_release(directory):
             require(doc["schema"] == manifest["schema"], "Release and inventory schemas differ")
             if profile == profiles[0]:
                 verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"], manifest["schema"],
-                            manifest.get("android_trial"))
+                            manifest.get("android_trial"), manifest.get("livecd_protocol", 1))
                 kernel_pair = sha256(image), sha256(dtb)
             else:
                 require((sha256(image), sha256(dtb)) == kernel_pair, "Console kernel differs from boot image")

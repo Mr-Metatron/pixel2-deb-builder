@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -31,6 +32,45 @@ class DirectoryTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+
+class LiveTransferTests(DirectoryTest):
+    def test_sender_and_ram_receiver_agree_on_time_and_payloads(self):
+        live = KIT / "livecd"
+        sender = runpy.run_path(str(live / "send-livecd-over-usb.py"))
+        system = self.directory / "system.squashfs"
+        subprocess.run(["mksquashfs", KIT / "LICENSE", system, "-comp", "gzip", "-processors", "1",
+                        "-noappend", "-no-progress", "-quiet"], check=True)
+        overlay = self.directory / "files.tar"
+        with tarfile.open(overlay, "w") as archive:
+            archive.add(KIT / "LICENSE", arcname="usr/share/doc/walleye/LICENSE")
+        receive = r"""
+            . "$1"
+            read_offer header
+            receive_file system "$squashfs_bytes"
+            verify_digest system "$squashfs_sha256"
+            if [ "$overlay_bytes" -gt 0 ]; then
+                receive_file overlay "$overlay_bytes"
+                verify_digest overlay "$overlay_sha256"
+            fi
+            echo "$host_utc"
+        """
+        with system.open("rb") as image, overlay.open("rb") as files:
+            parts = [sender["inspect_payload"]("squashfs", image)]
+            for include_overlay in (False, True):
+                if include_overlay:
+                    parts.append(sender["inspect_payload"]("overlay", files))
+                before = int(time.time())
+                data = sender["offer"](parts) + system.read_bytes()
+                if include_overlay:
+                    data += overlay.read_bytes()
+                stamp = subprocess.check_output(["sh", "-eu", "-c", receive, "receiver",
+                                                 live / "livecd-transfer.sh"], input=data, cwd=self.directory)
+                self.assertLessEqual(before, int(stamp))
+                self.assertLessEqual(int(stamp), int(time.time()))
+                self.assertEqual(system.read_bytes(), (self.directory / "system").read_bytes())
+                self.assertEqual((self.directory / "overlay").exists(), include_overlay)
+        self.assertEqual(overlay.read_bytes(), (self.directory / "overlay").read_bytes())
 
 
 class PrivacyGateTests(DirectoryTest):

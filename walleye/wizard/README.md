@@ -30,6 +30,8 @@ Check that all five files report `OK`. Choose a password you can type on the pho
 
 ## Start from Android
 
+Keep the wizard and the `download/` directory from the same ZIP together. Check the computer's clock before you start. The phone uses this time for the offline trial and the time zone chosen during preparation.
+
 **Charge first.** The desktop checks for at least 30% battery and a battery temperature of 0 °C to below 42 °C. Allow extra charge for startup. Fastboot's battery check alone cannot confirm these conditions.
 
 Power off the [Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/), then hold **Volume Down + Power** until Fastboot appears. Check for the unlocked device state. Connect just this phone with a trusted data cable. The first transfer is unencrypted. No USB debugging is needed.
@@ -47,6 +49,8 @@ python3 walleye/pixel2-linux-wizard.py start --fastboot /mnt/c/platform-tools/fa
 Add `--check` for a read-only check in Fastboot. Run without `--check` to start. The wizard checks the release, phone model, unlock state, bootloader, radio, current slot and battery status. It boots from RAM and checks that the direct USB route points to the LiveCD before sending the system and owner files. Keep the cable attached. Do not use `send` while `start` is running.
 
 If Windows does not detect the phone in Fastboot, check Device Manager for **Android Bootloader Interface**. Install the [Google USB Driver](https://developer.android.com/studio/run/win-usb) if needed. Repeat the check with the same Fastboot program.
+
+After both file counters reach 100%, wait for the phone to verify them and prepare Debian. The wizard reports both steps. Leave the cable connected until the login screen appears.
 
 At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
@@ -157,6 +161,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
 
 ### 第二步　从手机内存启动
 
+请使用同一份 ZIP 里的向导和 `download/` 目录。开始前看一下电脑时间是否准确。离线试用时，手机采用电脑发送文件时的时间和准备时选择的时区。
+
 **先充好电，再进入 Fastboot。** 桌面启动时要求电量至少 30%，电池温度不低于 0 ℃ 且低于 42 ℃。请为启动耗电留出余量。Fastboot 的电量检查通过时，桌面的要求仍可能未满足。
 
 [小屏 Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/) 关机后，同时按住**音量减和电源键**进入 Fastboot。确认显示 `unlocked`。电脑只连接这台手机，使用可信的数据线。首次 USB 传输未经加密。无需开启 Android 的 USB 调试。
@@ -180,6 +186,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 如果 Windows 没有检测到手机，请在设备管理器里查找 **Android Bootloader Interface**。缺少驱动时安装 [Google USB 驱动](https://developer.android.com/studio/run/win-usb)，再用同一个 Fastboot 程序检查。手动执行 `send` 时，向导也会核对 USB 设备和直连网络。
 
 ### 登录和退出
+
+两项进度都到 100% 后，手机还要核对文件并准备 Debian。向导会提示这两个步骤。请保持数据线连接，等待登录页出现。
 
 看到 `OK SWITCH_ROOT` 后等待登录页，输入 `user` 和刚才设置的密码。短按电源键可以熄屏或亮屏，音量加控制屏幕键盘，音量减旋转屏幕。右上角的控制中心提供亮度、锁屏和重启等操作。桌面闲置三分钟后会锁屏，后台服务继续工作。
 

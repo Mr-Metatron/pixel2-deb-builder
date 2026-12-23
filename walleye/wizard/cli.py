@@ -149,7 +149,7 @@ def send(args, tr):
         command.append("--dry-run")
 
     sender = runpy.run_path(str(KIT / "livecd/send-livecd-over-usb.py"))
-    sender["main"](command, before_transfer=transfer_check(args, tr))
+    sender["main"](command, before_transfer=transfer_check(args, tr), tr=tr)
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))

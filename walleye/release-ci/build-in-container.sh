@@ -47,7 +47,7 @@ bash "$kit/es/proxy/build-zashboard.sh" "$work/project" "$work/debs"
 root=$work/root-console
 bash "$ci/assemble-open-base.sh" "$work" "$root"
 python3 -B "$kit/livecd/build-livecd-artifacts.py" --output-dir "$work/livecd" \
-    --kernel-deb "$kernel" --busybox-bin "$root/usr/bin/busybox" \
+    --kernel-deb "$kernel" --busybox-bin "$root/usr/bin/busybox" --boot-root "$root" \
     --mkbootimg "$work/project/mkbootimg/mkbootimg.py" --usb-mode "$USB_MODE" --android11
 mv "$work/livecd"/walleye-{livecd-boot,mainline-dtbo}.img "$release/"
 dest="$release/walleye-debian13-console-base.squashfs"

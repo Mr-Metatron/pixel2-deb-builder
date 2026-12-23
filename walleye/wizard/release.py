@@ -25,6 +25,8 @@ def verify(directory, *, sending=False, android=False):
         raise ValueError("Select the full ES LiveCD release for walleye. 请选择小屏 Pixel 2 的完整 ES 发行包。")
     if android and data.get("android_trial") != "RP1A.201005.004.A1":
         raise SystemExit("This release lacks Android 11 trial support. 此发行包缺少原厂 Android 11 试用支持。")
+    if data.get("livecd_protocol") != 2:
+        raise SystemExit("Use the wizard and download folder from the same ZIP. 请使用同一份 ZIP 中的向导和 download 目录。")
 
     sums = (directory / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
     revision = digest(manifest)

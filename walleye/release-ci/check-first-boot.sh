@@ -8,6 +8,11 @@ kit=$(dirname "$(dirname "$(realpath "$0")")")
 test -s "/release/walleye-debian13-console-base.squashfs"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+# Run the actual verifier before any library from the USB system is available.
+unpack_bootimg --boot_img /release/walleye-livecd-boot.img --out "$scratch/boot" >/dev/null
+mkdir "$scratch/ramdisk"
+(cd "$scratch/ramdisk" && gzip -dc ../boot/ramdisk | cpio --quiet -id --no-absolute-filenames)
+chroot "$scratch/ramdisk" /bin/sha256sum --version
 mkdir -m 700 "$scratch/login"
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$scratch/login/key"
 cd "$kit/public-provisioning"

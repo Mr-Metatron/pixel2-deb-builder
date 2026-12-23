@@ -22,8 +22,17 @@ MANIFEST = "livecd-manifest.json"
 MIB = 1 << 20
 APPLETS = (
     "awk cat chmod chroot cp dd grep hexdump ip ln mkdir mktemp mount nc reboot rm rmdir "
-    "sh sha256sum sleep stat switch_root tar timeout tr"
+    "sh sleep stat switch_root tar timeout tr"
 ).split()
+# Keep the verifier independent of the unverified USB image. These paths come
+# from the same pinned Debian user space that supplies the console.
+MULTIARCH = "lib/aarch64-linux-gnu"
+CHECKSUM_FILES = {
+    "bin/sha256sum": "usr/bin/sha256sum",
+    "lib/ld-linux-aarch64.so.1": f"usr/{MULTIARCH}/ld-linux-aarch64.so.1",
+    **{f"{MULTIARCH}/{lib}": f"usr/{MULTIARCH}/{lib}"
+       for lib in ("libc.so.6", "libcrypto.so.3", "libz.so.1", "libzstd.so.1")},
+}
 REVISIONS = (0, 1, 2, 3, 4, 0x80)
 BOOTLOADER_RETURN = HERE.parent / "public-provisioning/return-bootloader.S"
 
@@ -49,7 +58,7 @@ def prefix(path, size):
 def check_arm64_binary(path):
     data = prefix(path, 20)
     if data[:6] != b"\x7fELF\x02\x01" or data[18:20] != struct.pack("<H", 183):
-        raise ValueError(f"Expected a little-endian ARM64 ELF BusyBox: {path.name}")
+        raise ValueError(f"Expected a little-endian ARM64 ELF file: {path.name}")
 
 
 def check_kernel(path):
@@ -105,11 +114,11 @@ def validate(args):
     output = args.output_dir.resolve()
     if output.exists() and not output.is_dir():
         raise ValueError("--output-dir must be a directory")
-    if args.rootfs_dir:
-        if not args.rootfs_dir.is_dir():
-            raise ValueError("--rootfs-dir must be a directory")
-        if output.is_relative_to(args.rootfs_dir.resolve()):
-            raise ValueError("Keep --output-dir outside --rootfs-dir")
+    root = args.rootfs_dir or args.boot_root
+    if not root.is_dir() or output.is_relative_to(root.resolve()):
+        raise ValueError("Supply a Debian system directory separate from --output-dir")
+    for path in CHECKSUM_FILES.values():
+        check_arm64_binary(root / path)
     mkboot_command(args.mkbootimg)
 
 
@@ -146,7 +155,7 @@ def input_files(args, work):
     return kernel, dtb, busybox
 
 
-def build_ramdisk(work, busybox):
+def build_ramdisk(work, busybox, debian):
     root = work / "initramfs"
     for name in ("bin", "sbin", "lib", "dev", "proc", "sys", "run", "newroot",
                  "mnt/live-image", "mnt/live-ro", "mnt/live-rw"):
@@ -155,6 +164,11 @@ def build_ramdisk(work, busybox):
     (root / "bin/busybox").chmod(0o755)
     for applet in APPLETS:
         (root / "bin" / applet).symlink_to("busybox")
+    for name, source in CHECKSUM_FILES.items():
+        target = root / name
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(debian / source, target)
+        target.chmod(0o755 if name in ("bin/sha256sum", "lib/ld-linux-aarch64.so.1") else 0o644)
     shutil.copyfile(HERE / "livecd-init.sh", root / "init")
     (root / "init").chmod(0o755)
     shutil.copyfile(HERE / "livecd-transfer.sh", root / "lib/livecd-transfer.sh")
@@ -233,7 +247,7 @@ def build(args):
         kernel, dtb, busybox = input_files(args, work)
         if args.android11:
             dtb = android11_dtb(work, dtb)
-        ramdisk = build_ramdisk(work, busybox)
+        ramdisk = build_ramdisk(work, busybox, args.rootfs_dir or args.boot_root)
         combined = work / "Image.gz-dtb"
         # Reading through gzip to EOF verifies integrity and rejects an
         # already-appended DTB before creating the one-DTB boot payload.
@@ -287,7 +301,9 @@ def main():
     box = parser.add_mutually_exclusive_group(required=True)
     box.add_argument("--busybox-deb", type=Path)
     box.add_argument("--busybox-bin", type=Path)
-    parser.add_argument("--rootfs-dir", type=Path)
+    root = parser.add_mutually_exclusive_group(required=True)
+    root.add_argument("--rootfs-dir", type=Path, help="Debian root for the boot image and SquashFS")
+    root.add_argument("--boot-root", type=Path, help="Debian root for the boot image only")
     parser.add_argument("--max-squashfs-mib", type=int, default=1024)
     parser.add_argument("--dtbo-dts", type=Path, default=HERE / "walleye-mainline-overlay.dts")
     parser.add_argument("--android11", action="store_true",

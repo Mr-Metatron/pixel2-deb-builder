@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # shellcheck shell=sh
 # A single connection owns stdin/stdout. Diagnostics go to stderr.
-# The caller supplies prepare_image(bytes) and activate_root(upper_bytes, overlay_bytes, docker_bytes).
+# The caller supplies prepare_image(bytes) and activate_root(upper_bytes, overlay_bytes, docker_bytes, boot_epoch).
 reject() {
     transfer_step=$*
     exit 1
@@ -28,24 +28,29 @@ read_offer() {
     # The alphabet above excludes shell glob characters. Split the ASCII fields.
     # shellcheck disable=SC2086
     set -- $header
-    [ "$#" -eq 3 ] || [ "$#" -eq 5 ] || reject 'invalid field count'
-    [ "$1" = WALLEYE-LIVE/1 ] || reject 'unsupported protocol'
-    case "$2 $3" in
+    [ "$#" -eq 4 ] || [ "$#" -eq 6 ] || reject 'invalid field count'
+    [ "$1" = WALLEYE-LIVE/2 ] || reject 'unsupported protocol'
+    case "$2" in utc=*) host_utc=${2#utc=} ;; *) reject 'missing host time' ;; esac
+    valid_size "$host_utc" || reject 'invalid host time'
+    [ "${#host_utc}" -eq 10 ] || reject 'invalid host time'
+    read -r started _ < /proc/uptime
+    shift 2
+    case "$1 $2" in
         squashfs_bytes=*' squashfs_sha256='*) ;;
         *) reject 'missing squashfs fields' ;;
     esac
-    squashfs_bytes=${2#squashfs_bytes=}
-    squashfs_sha256=${3#squashfs_sha256=}
+    squashfs_bytes=${1#squashfs_bytes=}
+    squashfs_sha256=${2#squashfs_sha256=}
     valid_size "$squashfs_bytes" || reject 'invalid squashfs size'
     valid_digest "$squashfs_sha256" || reject 'invalid squashfs digest'
     overlay_bytes=0
-    if [ "$#" -eq 5 ]; then
-        case "$4 $5" in
+    if [ "$#" -eq 4 ]; then
+        case "$3 $4" in
             overlay_bytes=*' overlay_sha256='*) ;;
             *) reject 'missing overlay fields' ;;
         esac
-        overlay_bytes=${4#overlay_bytes=}
-        overlay_sha256=${5#overlay_sha256=}
+        overlay_bytes=${3#overlay_bytes=}
+        overlay_sha256=${4#overlay_sha256=}
         valid_size "$overlay_bytes" || reject 'invalid overlay size'
         valid_digest "$overlay_sha256" || reject 'invalid overlay digest'
     fi
@@ -59,7 +64,7 @@ receive_file() {
 }
 
 verify_digest() {
-    actual=$(sha256sum "$1") || reject "cannot hash ${1##*/}"
+    actual=$(/bin/sha256sum "$1") || reject "cannot hash ${1##*/}"
     [ "${actual%% *}" = "$2" ] || reject "SHA-256 mismatch for ${1##*/}"
 }
 
@@ -108,10 +113,12 @@ run_receiver() {
     [ ! -s "$control_dir/end" ] || reject 'trailing payload'
     rm "$control_dir/header" "$control_dir/end"
     transfer_step='verifying payload'
+    printf 'VERIFYING\n'
     verify_digest "$image_dir/rootfs.squashfs" "$squashfs_sha256"
     if [ "$overlay_bytes" -gt 0 ]; then verify_digest "$image_dir/overlay.tar" "$overlay_sha256"; fi
     transfer_step='preparing new root'
-    activate_root "$upper_bytes" "$overlay_bytes" "$docker_bytes"
+    printf 'STARTING\n'
+    activate_root "$upper_bytes" "$overlay_bytes" "$docker_bytes" "$((host_utc - ${started%.*}))"
     printf 'OK SWITCH_ROOT\n'
     trap - EXIT
 }

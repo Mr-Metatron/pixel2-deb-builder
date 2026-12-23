@@ -153,6 +153,12 @@ activate_root() {
         [ "$3" -gt 0 ] || reject 'insufficient Docker RAM'
         chroot /newroot "$tool" mount -i -t tmpfs -o "mode=0710,size=$3,nr_inodes=32768" tmpfs /var/lib/docker
     fi
+    # The PMIC clock has no Android offset here. Give systemd a current lower
+    # bound in the RAM overlay, without changing the RTC or claiming NTP sync.
+    phase 'setting the initial clock'
+    read -r now _ < /proc/uptime
+    epoch=$(($4 + ${now%.*}))
+    chroot /newroot "$tool" touch -m -d "@$epoch" /usr/lib/clock-epoch
     rm "$helper/busybox"
     rmdir "$helper"
 

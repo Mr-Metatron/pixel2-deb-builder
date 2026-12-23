@@ -48,7 +48,7 @@ def inspect_payload(name, stream):
 
 
 def offer(payloads):
-    fields = ["WALLEYE-LIVE/1"]
+    fields = ["WALLEYE-LIVE/2", f"utc={int(time.time())}"]
     for part in payloads:
         fields.extend((f"{part.name}_bytes={part.size}", f"{part.name}_sha256={part.digest}"))
     line = " ".join(fields).encode("ascii")
@@ -92,7 +92,7 @@ def send_file(conn, part):
             last_report = now
 
 
-def upload(args, payloads):
+def upload(args, payloads, tr):
     print(f"Waiting for {args.host}:{args.port}", file=sys.stderr)
     with connect(args.host, args.port, args.wait_seconds) as conn, conn.makefile("rb") as reader:
         conn.settimeout(args.wait_seconds)
@@ -101,11 +101,17 @@ def upload(args, payloads):
         for part in payloads:
             send_file(conn, part)
         conn.shutdown(socket.SHUT_WR)
+        expect(reader, b"VERIFYING")
+        print(tr("The phone is verifying the files. Keep USB connected.",
+                 "手机正在核对文件，请保持 USB 连接。"), file=sys.stderr)
+        expect(reader, b"STARTING")
+        print(tr("Files verified. Preparing Debian in memory…",
+                 "文件核对通过，正在内存中准备 Debian…"), file=sys.stderr)
         expect(reader, b"OK SWITCH_ROOT")
     print("OK SWITCH_ROOT")
 
 
-def main(argv=None, *, before_transfer=None):
+def main(argv=None, *, before_transfer=None, tr=lambda en, zh: en):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--squashfs", type=Path)
     parser.add_argument("--overlay-tar", type=Path)
@@ -137,7 +143,7 @@ def main(argv=None, *, before_transfer=None):
         if args.dry_run and not before_transfer:
             print(f"Dry run: {args.host}:{args.port}, wait {args.wait_seconds}s, no connection")
         elif not args.dry_run:
-            upload(args, payloads)
+            upload(args, payloads, tr)
 
 
 if __name__ == "__main__":

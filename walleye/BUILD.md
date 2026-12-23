@@ -16,6 +16,12 @@ The [binding source](livecd/walleye-android11.dts) uses the paths from the [MSM8
 
 `build-livecd-artifacts.py --android11` applies these bindings under the disabled `/android-bootloader` node of the RAM image. The bootloader can apply its normal overlay there, leaving the mainline nodes, memory reservations and device references in place. The release audit repeats this step from the kernel package's DTB and compares the complete kernel payload. The on-device DTBO partitions stay intact. No Google factory images are needed for this build.
 
+## USB transfer and offline clock
+
+Use one release for both the RAM boot image and the sender. Protocol `WALLEYE-LIVE/2` includes the computer's UTC timestamp in the fixed-length header. The phone reports receipt, verification and startup separately. Before starting Debian, it adds elapsed boot time since receiving the header and updates systemd's clock epoch in the RAM overlay. This sets an initial offline time. Network time synchronization remains independent.
+
+The boot image contains Debian's ARM64 GNU `sha256sum` and its runtime libraries, taken from the same pinned packages as the console. The receiver checks both files before mounting the USB payload. The release audit compares the embedded binaries with the corresponding files from Debian, and the native build starts the verifier with only the unpacked initial filesystem available.
+
 ## Verify an entire release
 
 Use the source checkout for the same build revision on Linux with Python 3.11+, dpkg, systemd, device-tree-compiler, cpio, unpack_bootimg and squashfs-tools installed. Only verify trusted artifacts as root. The auditor needs to preserve package file ownership and device nodes.
