@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import stat
 import subprocess
 import sys
@@ -19,7 +20,23 @@ from . import android, connection, release, save
 KIT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KIT / "public-provisioning"), str(KIT / "byof-firmware-extractor")]
 from owner_overlay import password_hash, public_key, write_livecd_overlay
-from walleye_firmware import stage_firmware
+from walleye_firmware import required_tools, stage_firmware
+
+
+def prepare_tools(args, tr):
+    firmware = required_tools(args)
+    packages = {"openssl": "openssl", "ssh-keygen": "openssh-client", **firmware}
+    # Debian installs debugfs in /usr/sbin. Reading a local image needs no sudo.
+    path = os.environ["PATH"]
+    tools = {name: shutil.which(name, path=path + os.pathsep + "/usr/sbin" if name in firmware else path)
+             for name in packages}
+    missing = [name for name in packages if not tools[name]]
+    if missing:
+        commands = ", ".join(missing)
+        install = "sudo apt install " + " ".join(packages[name] for name in missing)
+        raise SystemExit(tr(f"Please install {commands} before preparing the trial. On Debian or Ubuntu run\n{install}",
+                            f"请先安装缺少的工具（{'、'.join(missing)}）。在 Debian 或 Ubuntu 中运行以下命令\n{install}"))
+    return tools
 
 
 def hidden_input(prompt):
@@ -61,6 +78,7 @@ def prepare(args, tr):
     work = args.work_dir
     if work.exists() or work.is_symlink():
         raise ValueError(tr("Choose a new, unused --work-dir.", "请为这次试用指定新的 --work-dir 目录。"))
+    tools = prepare_tools(args, tr)
     print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
     revision, usb_mode, _ = release.verify(args.release_dir)
     hashed = password_hash(read_password(args.password_file, tr))
@@ -77,7 +95,7 @@ def prepare(args, tr):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "walleye-livecd",
                             "-f", result / "es-key"], check=True)
             key = public_key(result / "es-key.pub")
-        stage_firmware(args, root, scratch)
+        stage_firmware(args, root, scratch, tools)
         trial_id = write_livecd_overlay(root, hashed, key, usb_mode, args.timezone)
         release.pack(root, result / release.OVERLAY)
         record = dict(release_sha256=revision, trial_id=trial_id, usb_mode=usb_mode)

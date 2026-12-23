@@ -15,15 +15,11 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 WIFI_URL = ("https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/"
             "+/refs/tags/20250410/ath10k/WCN3990/hw1.0/firmware-5.bin?format=TEXT")
+SPARSE_MAGIC = bytes.fromhex("3aff26ed")
 
 
-def tool(name, package):
-    # Debian installs debugfs in /usr/sbin. Reading an image needs no sudo.
-    program = shutil.which(name, path=os.pathsep.join((os.environ["PATH"], "/usr/sbin")))
-    if not program:
-        raise ValueError(f"{name} is required here. Install {package}, or use "
-                         "--vendor-dir and --modem-dir for unpacked files.")
-    return program
+def load_catalog():
+    return json.loads((HERE / "walleye-files.json").read_text(encoding="utf-8"))
 
 
 def run_reader(argv, description):
@@ -66,13 +62,13 @@ def copy_member(archive, member, dest):
         shutil.copyfileobj(source, output, 1 << 20)
 
 
-def raw_image(image):
+def raw_image(image, tools):
     with image.open("rb") as f:
-        sparse = f.read(4) == bytes.fromhex("3aff26ed")
+        sparse = f.read(4) == SPARSE_MAGIC
     if not sparse:
         return image
     raw = image.with_suffix(".raw")
-    run_reader([tool("simg2img", "android-sdk-libsparse-utils"), image, raw],
+    run_reader([tools["simg2img"], image, raw],
                "Cannot convert Android sparse image " + image.name)
     return raw
 
@@ -97,9 +93,28 @@ def vendor_file(debugfs, image, source):
     raise ValueError(f"Vendor symlink loop at {source}")
 
 
+def factory_inner_name(catalog):
+    return "image-walleye-" + catalog["build"].lower() + ".zip"
+
+
+def required_tools(args):
+    """The supported factory ZIP ships a sparse vendor image. Unpacked files need no tools."""
+    if not (args.factory_zip or args.factory_dir):
+        return {}
+    packages = {"debugfs": "e2fsprogs", "mtype": "mtools"}
+    if args.factory_dir:
+        inner = args.factory_dir / factory_inner_name(load_catalog())
+        if inner.is_file():
+            with ZipFile(inner) as images, images.open(select_member(images, {"vendor.img"})) as vendor:
+                if vendor.read(4) != SPARSE_MAGIC:
+                    return packages
+    packages["simg2img"] = "android-sdk-libsparse-utils"
+    return packages
+
+
 def factory_images(args, catalog, work):
     """Open the same Android 11 inputs from the original ZIP or its extracted folder."""
-    inner_name = "image-walleye-" + catalog["build"].lower() + ".zip"
+    inner_name = factory_inner_name(catalog)
     radio_name = "radio-walleye-g8998-00034-2006052136.img"
     if args.factory_dir:
         images = args.factory_dir / inner_name
@@ -120,21 +135,21 @@ def factory_images(args, catalog, work):
     return images, radio
 
 
-def factory_reader(args, catalog, work):
+def factory_reader(args, catalog, work, tools):
     inner, radio = factory_images(args, catalog, work)
     vendor = work / "vendor.img"
     with ZipFile(inner) as images:
         copy_member(images, select_member(images, {"vendor.img"}), vendor)
     if args.factory_zip:
         inner.unlink()
-    vendor = raw_image(vendor)
+    vendor = raw_image(vendor, tools)
     with radio.open("rb") as f:
         if f.read(8) != b"BOOTLDR!":
             raise ValueError("Expected the walleye Android 11 factory radio image.")
     # This build places the modem FAT filesystem first, at byte 4096.
     fat_image = str(radio) + "@@4096"
-    debugfs = tool("debugfs", "e2fsprogs")
-    mtype = tool("mtype", "mtools")
+    debugfs = tools["debugfs"]
+    mtype = tools["mtype"]
 
     def read(partition, source):
         if partition == "vendor":
@@ -154,9 +169,9 @@ def stage_file(root, entry, data):
     path.chmod(0o444 if entry["target"].startswith("usr/share/pixel2/modem-mcfg/") else 0o644)
 
 
-def stage_firmware(args, root, scratch):
+def stage_firmware(args, root, scratch, tools):
     """Copy only catalog entries. Preserve the MCFG subtree used by tqftpserv."""
-    catalog = json.loads((HERE / "walleye-files.json").read_text(encoding="utf-8"))
+    catalog = load_catalog()
     if args.firmware_dir:
         for item in [*catalog["files"], catalog["atheros"]]:
             path = args.firmware_dir / item["target"]
@@ -172,7 +187,7 @@ def stage_firmware(args, root, scratch):
         wifi = args.atheros_firmware.read_bytes()
     stage_file(root, catalog["atheros"], wifi)
     if args.factory_zip or args.factory_dir:
-        read = factory_reader(args, catalog, scratch)
+        read = factory_reader(args, catalog, scratch, tools)
     else:
         partitions = {"vendor": args.vendor_dir, "modem": args.modem_dir}
 

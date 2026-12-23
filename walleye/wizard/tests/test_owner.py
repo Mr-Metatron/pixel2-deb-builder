@@ -20,14 +20,25 @@ sys.path.insert(0, str(KIT))
 
 from wizard import android, cli, release
 from owner_overlay import password_hash, public_key, write_livecd_overlay
-from walleye_firmware import tool
 
 
 class FactoryTools(unittest.TestCase):
-    def test_debugfs_with_a_regular_user_path(self):
-        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
-        os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
-        subprocess.run([tool("debugfs", "e2fsprogs"), "-V"], check=True, capture_output=True)
+    def test_preflight_before_password_or_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for mode, factory in ((["--factory-zip", "walleye.zip", "--fetch-wifi"], True),
+                                  (["--firmware-dir", folder], False)):
+                with self.subTest(mode=mode):
+                    result = subprocess.run([sys.executable, "-B", KIT / "pixel2-linux-wizard.py",
+                                             "--lang", "zh", "prepare", *mode], cwd=folder,
+                                            env={"PATH": folder, "LC_ALL": "C"}, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("sudo apt install openssl openssh-client", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertNotIn("debugfs", result.stderr)
+                    self.assertEqual("android-sdk-libsparse-utils" in result.stderr, factory)
+                    self.assertEqual("mtools" in result.stderr, factory)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse((Path(folder) / "session").exists())
 
 
 class TransferChecks(unittest.TestCase):
