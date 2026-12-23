@@ -15,14 +15,47 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 WIFI_URL = ("https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/"
             "+/refs/tags/20250410/ath10k/WCN3990/hw1.0/firmware-5.bin?format=TEXT")
+SPARSE_MAGIC = bytes.fromhex("3aff26ed")
+FACTORY_TOOLS = (
+    ("simg2img", "android-sdk-libsparse-utils"),
+    ("debugfs", "e2fsprogs"),
+    ("mtype", "mtools"),
+)
 
 
-def tool(name, package):
+def load_catalog():
+    return json.loads((HERE / "walleye-files.json").read_text(encoding="utf-8"))
+
+
+def find_tool(name):
     # Debian installs debugfs in /usr/sbin. Reading an image needs no sudo.
-    program = shutil.which(name, path=os.pathsep.join((os.environ["PATH"], "/usr/sbin")))
+    search = os.pathsep.join(part for part in (os.environ.get("PATH", os.defpath), "/usr/sbin") if part)
+    return shutil.which(name, path=search)
+
+
+def format_missing_tools(missing, tr=None, *, unpacked_hint=False):
+    if tr is None:
+        tr = lambda en, zh: f"{en}\n{zh}"
+    commands_en = ", ".join(name for name, _ in missing)
+    commands_zh = "、".join(name for name, _ in missing)
+    packages = " ".join(dict.fromkeys(package for _, package in missing))
+    noun = "command" if len(missing) == 1 else "commands"
+    en = (f"Missing required host {noun}: {commands_en}.\n"
+          f"On Debian or Ubuntu, run: sudo apt install {packages}")
+    zh = (f"缺少所需的本机命令：{commands_zh}。\n"
+          f"在 Debian 或 Ubuntu 上运行：sudo apt install {packages}")
+    if unpacked_hint:
+        en += ("\nIf you already have unpacked files, use --vendor-dir and --modem-dir, "
+               "or --firmware-dir for a complete firmware tree, to skip the factory image tools.")
+        zh += ("\n如果已经解包固件，可以改用 --vendor-dir 和 --modem-dir，或用 --firmware-dir "
+               "提供完整固件目录，不需要安装原厂镜像提取工具。")
+    return tr(en, zh)
+
+
+def tool(name, package, *, tr=None):
+    program = find_tool(name)
     if not program:
-        raise ValueError(f"{name} is required here. Install {package}, or use "
-                         "--vendor-dir and --modem-dir for unpacked files.")
+        raise SystemExit(format_missing_tools([(name, package)], tr, unpacked_hint=True))
     return program
 
 
@@ -66,13 +99,14 @@ def copy_member(archive, member, dest):
         shutil.copyfileobj(source, output, 1 << 20)
 
 
-def raw_image(image):
+def raw_image(image, *, simg2img=None, tr=None):
     with image.open("rb") as f:
-        sparse = f.read(4) == bytes.fromhex("3aff26ed")
+        sparse = f.read(4) == SPARSE_MAGIC
     if not sparse:
         return image
     raw = image.with_suffix(".raw")
-    run_reader([tool("simg2img", "android-sdk-libsparse-utils"), image, raw],
+    program = simg2img or tool("simg2img", "android-sdk-libsparse-utils", tr=tr)
+    run_reader([program, image, raw],
                "Cannot convert Android sparse image " + image.name)
     return raw
 
@@ -97,9 +131,49 @@ def vendor_file(debugfs, image, source):
     raise ValueError(f"Vendor symlink loop at {source}")
 
 
+def factory_inner_name(catalog):
+    return "image-walleye-" + catalog["build"].lower() + ".zip"
+
+
+def vendor_is_sparse(images_zip):
+    with ZipFile(images_zip) as images, images.open(select_member(images, {"vendor.img"})) as stream:
+        return stream.read(4) == SPARSE_MAGIC
+
+
+def required_tools(args, catalog=None):
+    """Return (command, Debian package) pairs needed for the chosen firmware input."""
+    if not (args.factory_zip or args.factory_dir):
+        return ()
+    need_simg2img = True
+    if args.factory_dir:
+        catalog = catalog or load_catalog()
+        images = args.factory_dir / factory_inner_name(catalog)
+        if images.is_file():
+            need_simg2img = vendor_is_sparse(images)
+    return FACTORY_TOOLS if need_simg2img else FACTORY_TOOLS[1:]
+
+
+def missing_tools(args, catalog=None):
+    return [(name, package) for name, package in required_tools(args, catalog) if not find_tool(name)]
+
+
+def resolve_tools(args, catalog=None, *, tr=None):
+    resolved = {}
+    missing = []
+    for name, package in required_tools(args, catalog):
+        program = find_tool(name)
+        if program:
+            resolved[name] = program
+        else:
+            missing.append((name, package))
+    if missing:
+        raise SystemExit(format_missing_tools(missing, tr, unpacked_hint=True))
+    return resolved
+
+
 def factory_images(args, catalog, work):
     """Open the same Android 11 inputs from the original ZIP or its extracted folder."""
-    inner_name = "image-walleye-" + catalog["build"].lower() + ".zip"
+    inner_name = factory_inner_name(catalog)
     radio_name = "radio-walleye-g8998-00034-2006052136.img"
     if args.factory_dir:
         images = args.factory_dir / inner_name
@@ -120,21 +194,23 @@ def factory_images(args, catalog, work):
     return images, radio
 
 
-def factory_reader(args, catalog, work):
+def factory_reader(args, catalog, work, *, tools=None, tr=None):
+    if tools is None:
+        tools = resolve_tools(args, catalog, tr=tr)
     inner, radio = factory_images(args, catalog, work)
     vendor = work / "vendor.img"
     with ZipFile(inner) as images:
         copy_member(images, select_member(images, {"vendor.img"}), vendor)
     if args.factory_zip:
         inner.unlink()
-    vendor = raw_image(vendor)
+    vendor = raw_image(vendor, simg2img=tools.get("simg2img"), tr=tr)
     with radio.open("rb") as f:
         if f.read(8) != b"BOOTLDR!":
             raise ValueError("Expected the walleye Android 11 factory radio image.")
     # This build places the modem FAT filesystem first, at byte 4096.
     fat_image = str(radio) + "@@4096"
-    debugfs = tool("debugfs", "e2fsprogs")
-    mtype = tool("mtype", "mtools")
+    debugfs = tools["debugfs"]
+    mtype = tools["mtype"]
 
     def read(partition, source):
         if partition == "vendor":
@@ -154,9 +230,9 @@ def stage_file(root, entry, data):
     path.chmod(0o444 if entry["target"].startswith("usr/share/pixel2/modem-mcfg/") else 0o644)
 
 
-def stage_firmware(args, root, scratch):
+def stage_firmware(args, root, scratch, *, tr=None):
     """Copy only catalog entries. Preserve the MCFG subtree used by tqftpserv."""
-    catalog = json.loads((HERE / "walleye-files.json").read_text(encoding="utf-8"))
+    catalog = load_catalog()
     if args.firmware_dir:
         for item in [*catalog["files"], catalog["atheros"]]:
             path = args.firmware_dir / item["target"]
@@ -165,6 +241,7 @@ def stage_firmware(args, root, scratch):
             stage_file(root, item, path.read_bytes())
         return
 
+    tools = resolve_tools(args, catalog, tr=tr)
     if args.fetch_wifi:
         with urlopen(WIFI_URL, timeout=30) as response:
             wifi = base64.b64decode(response.read(), validate=True)
@@ -172,7 +249,7 @@ def stage_firmware(args, root, scratch):
         wifi = args.atheros_firmware.read_bytes()
     stage_file(root, catalog["atheros"], wifi)
     if args.factory_zip or args.factory_dir:
-        read = factory_reader(args, catalog, scratch)
+        read = factory_reader(args, catalog, scratch, tools=tools, tr=tr)
     else:
         partitions = {"vendor": args.vendor_dir, "modem": args.modem_dir}
 
