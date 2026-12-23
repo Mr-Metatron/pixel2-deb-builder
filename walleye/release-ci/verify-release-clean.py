@@ -220,7 +220,8 @@ def required_files(root, profile):
              "usr/share/common-licenses/GPL-3", "etc/systemd/system/multi-user.target.wants/walleye-ups.service",
              "etc/systemd/system/multi-user.target.wants/walleye-usb.service",
              "etc/systemd/system.conf.d/90-walleye-watchdog.conf", "usr/bin/python3",
-             "usr/libexec/walleye/battery_ups_guard.py", "etc/battery-ups-guard.conf"]
+             "usr/libexec/walleye/battery_ups_guard.py", "etc/battery-ups-guard.conf",
+             "etc/systemd/system/pixel2-bluetooth.service", "usr/bin/btmgmt"]
     if profile == "console":
         paths += ["usr/bin/walleye-browser", "usr/bin/walleye-controls", "etc/walleye/mocha.css"]
     for rel in paths:

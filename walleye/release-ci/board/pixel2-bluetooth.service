@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=Initialize the walleye WCN3990 controller before BlueZ
+Requires=walleye-first-boot.service
+After=walleye-first-boot.service
+Before=bluetooth.service
+Wants=bluetooth.service
+ConditionPathExists=/etc/walleye/bluetooth-address
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe -a pwrseq_core bluetooth btqca hci_uart hidp
+ExecStart=/usr/bin/udevadm wait --initialized=no --timeout=12 /sys/class/bluetooth/hci0
