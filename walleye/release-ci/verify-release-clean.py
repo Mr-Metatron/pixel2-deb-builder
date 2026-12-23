@@ -25,7 +25,6 @@ INPUTS = runpy.run_path(str(Path(__file__).with_name("release_inputs.py")))
 PROFILES = ("console",)
 ARCHIVED_PROFILES = ("core", "console")
 TOOLS = "walleye-livecd-tools.tar.gz"
-BUNDLE = "pixel2-es-v1.0-livecd.zip"
 BOOT = "walleye-livecd-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 # The six entries point at the same identity-only overlay from the kit's DTS.
@@ -454,10 +453,17 @@ def bundle_entries(directory, manifest):
                     yield "README.md", data, None
 
 
+def bundle_name(manifest):
+    if "android_trial" in manifest:
+        return "pixel2-es-v1.0-android-trial.zip"
+    return "pixel2-es-v1.0-livecd.zip"
+
+
 def write_bundle(directory, manifest):
     # The inner checksum list covers the five runnable assets. The outer
     # list additionally covers this ZIP and all the source volumes.
-    with zipfile.ZipFile(directory / BUNDLE, "x") as target:
+    bundle = bundle_name(manifest)
+    with zipfile.ZipFile(directory / bundle, "x") as target:
         for name, data, _ in bundle_entries(directory, manifest):
             info = zipfile.ZipInfo(name)
             info.external_attr = 0o100644 << 16
@@ -467,11 +473,11 @@ def write_bundle(directory, manifest):
                 with data.open("rb") as src, target.open(info, "w") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
     with (directory / SUMS).open("a", encoding="ascii") as out:
-        out.write(checksum_text(records(directory, [BUNDLE])))
+        out.write(checksum_text(records(directory, [bundle])))
 
 
 def verify_bundle(directory, manifest):
-    with zipfile.ZipFile(directory / BUNDLE) as package:
+    with zipfile.ZipFile(directory / bundle_name(manifest)) as package:
         names = []
         for name, data, digest in bundle_entries(directory, manifest):
             names.append(name)
@@ -518,7 +524,7 @@ def verify_checksums(directory):
     names = release_names(manifest["schema"], manifest["source_bundles"])
     require(manifest["source_bundles"] and all(map(payload_name, names)) and set(manifest["assets"]) == names,
             "Unexpected release asset list")
-    extra = {BUNDLE} if manifest["schema"] == 2 else set()
+    extra = {bundle_name(manifest)} if manifest["schema"] == 2 else set()
     require({p.name for p in directory.iterdir()} == names | {SUMS, MANIFEST} | extra,
             "Unexpected or missing release entry")
     actual = records(directory, names)

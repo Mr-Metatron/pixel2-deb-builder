@@ -105,7 +105,7 @@ def upload(args, payloads):
     print("OK SWITCH_ROOT")
 
 
-def main():
+def main(argv=None, *, before_transfer=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--squashfs", type=Path)
     parser.add_argument("--overlay-tar", type=Path)
@@ -114,7 +114,7 @@ def main():
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--wait-seconds", type=int, default=90)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.squashfs and not args.dry_run:
         parser.error("--squashfs is required for transfer")
     if not 1 <= args.port <= 65535 or args.wait_seconds <= 0 or not args.host:
@@ -131,9 +131,12 @@ def main():
                 print(f"{label}: {part.size} bytes, SHA-256 {part.digest}", file=sys.stderr)
         if sum((p.size + 4095) // 4096 * 4096 for p in payloads) > MAX_TRANSFER:
             raise ValueError("Combined payload exceeds the 1536 MiB RAM budget")
-        if args.dry_run:
+        # Complete all file checks before the wizard starts the USB deadline.
+        if before_transfer:
+            before_transfer(args.host)
+        if args.dry_run and not before_transfer:
             print(f"Dry run: {args.host}:{args.port}, wait {args.wait_seconds}s, no connection")
-        else:
+        elif not args.dry_run:
             upload(args, payloads)
 
 

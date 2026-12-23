@@ -1,54 +1,33 @@
 # Pixel 2 · Debian 13 ES LiveCD
 
-**For the 5-inch Google Pixel 2 (`walleye`) with an unlocked bootloader and a working slot already prepared with a matching mainline device tree.** This release cannot prepare a stock Android phone. Do not use it on a Pixel 2 XL (`taimen`). The included DTBO is for comparing an existing setup. Keep the system you normally boot intact.
+[中文说明](#中文说明) · [First trial](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md)
 
-Start with the original touch terminal, keyboard and status bar. Open the browser in its own workspace or use Control Center to change brightness and orientation. Docker CE, LXC and key-only SSH start independently of the desktop. Short-press Power to toggle the screen. Volume Up toggles the keyboard. Volume Down rotates the screen.
+**For the 5-inch Google Pixel 2 (`walleye`) with an already unlocked bootloader.** This Android 11 trial targets build `RP1A.201005.004.A1`. Booting directly from stock Android and returning to it still needs hardware confirmation. Use a spare phone with a known working system. The Pixel 2 XL is unsupported.
+
+**If your bootloader is locked, stop here. [Unlocking erases your data](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking).** The wizard uses a temporary RAM boot. It leaves the slot selection and partition images in place. Keep the reference DTBO file on the computer.
 
 ## Try it
 
-**Download `pixel2-es-v1.0-livecd.zip`** and extract it on a Linux filesystem. It contains the ready-to-run wizard in `walleye/` and all six required files in `download/`. The system image runs from RAM. Keep several GiB of disk space available on the host for firmware preparation. From the extracted folder, check that all five assets report `OK`, then open [the guide](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md).
+1. Download **`pixel2-es-v1.0-android-trial.zip`** and extract it on Linux or WSL 2. Older `pixel2-es-v1.0-livecd.zip` archives require a prepared Linux slot. Keep the two packages separate.
+2. Follow `walleye/wizard/README.md` in the ZIP. Prepare your own [Google factory image](https://developers.google.com/android/images#walleye) and choose a password. The wizard can use the original ZIP or its extracted folder. It can fetch the extra Wi-Fi file and generate a new SSH key pair. Keep `session/` private.
+3. Enter Fastboot. Connect only the intended phone using a trusted data cable. The initial transfer is unencrypted. The `start` command verifies the phone and boots from RAM. Use `start --check` for a read-only device check.
+4. Sign in as `user` with your chosen password. Open Control Center at the top right. Short-press Power to toggle the screen. Volume Up toggles the keyboard and Volume Down rotates the display. Docker CE, LXC and key-only SSH run independently of the desktop.
+5. [Save your files and volumes](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#save-your-work) before choosing **Power → Restart → Restart**. Restarting clears the trial. If you reach Fastboot, choose **Start** to boot the original slot.
 
-```sh
-(cd download && sha256sum --check --strict SHA256SUMS.txt)
-python3 walleye/pixel2-linux-wizard.py --help
-```
-
-<details>
-<summary>Using separate downloads</summary>
-
-Collect these six files from the same release into `download/`.
-
-- `walleye-livecd-tools.tar.gz`
-- `walleye-livecd-boot.img`
-- `walleye-mainline-dtbo.img`
-- `walleye-debian13-console-base.squashfs`
-- `release-manifest.json`
-- `SHA256SUMS.txt`
-
-On Linux or WSL, run these commands from the parent directory. Check that all five assets report `OK` before extracting the tools.
-
-```sh
-(cd download && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
-tar -xzf download/walleye-livecd-tools.tar.gz
-python3 walleye/pixel2-linux-wizard.py --help
-```
-
-</details>
-
-Follow `walleye/wizard/README.md` for the English and Chinese instructions. Have your own [factory image](https://developers.google.com/android/images#walleye), Wi-Fi firmware, SSH public key and a trusted USB connection ready. The wizard prepares a local session with your own password, firmware and radio addresses. Keep the private session directory on your computer. The initial USB transfer is unencrypted. Do not send an owner archive to anyone.
-
-The account is `user`. Use the password you chose on the phone. SSH requires your key. The screen locks after three minutes. The server stays awake. The USB protocol is read-only during a session so the management link stays connected.
-
-**Restarting clears the session**, including new files, containers and volumes. Export your work first. Choose **Power → Restart → Restart** in Control Center to return to the existing system on the selected slot. The 300-second startup limit covers the USB transfer. The desktop has no scheduled reboot.
+The startup transfer has a 300-second limit. The desktop has no scheduled reboot. The screen locks after three minutes and the server stays awake.
 
 ## 中文说明
 
-仅适用于已解锁、当前启动槽具备匹配 Linux 设备树的小屏 Pixel 2。原厂 Android 手机和 Pixel 2 XL 请勿直接使用。工具只准备和发送试用文件，不提供刷写或切槽功能。
+**这是原厂 Android 11 的首次试用候选包。** 适用于已经解锁、能够正常启动的小屏 Pixel 2（`walleye`），版本号为 `RP1A.201005.004.A1`。从原厂 Android 进入试用、退出后返回 Android 仍需真机确认。请使用备用机。大屏 Pixel 2 XL 不适用。
 
-建议只下载 `pixel2-es-v1.0-livecd.zip`，在 Linux 或 WSL 的主目录下解压。里面已经有 `walleye/` 和 `download/` 两个目录，无需单独下载其他附件或再次解压工具包。打开 `walleye/wizard/README.md` 查看中文步骤。固件、登录密码和密钥由你在自己的电脑上准备。首次传输未经加密，请使用可信的 USB 直连。登录名为 `user`，密码由你自己设置。
+**引导程序未解锁时请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。** 向导从内存启动，不会解锁、刷写分区或切换启动槽。随包的 DTBO 文件留在电脑上即可。
 
-短按电源键亮屏或熄屏，音量加切换屏幕键盘，音量减旋转屏幕。闲置三分钟后自动锁屏，后台服务继续运行。退出前请先[将文件和容器数据保存到电脑](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#save-your-work)。打开控制中心，选择 **Power → Restart → Restart**。重启会清除试用期间的所有改动。
+1. 下载 **`pixel2-es-v1.0-android-trial.zip`**，在 Linux 或 WSL 2 的主目录下解压。旧版 `pixel2-es-v1.0-livecd.zip` 仅适用于已经准备好 Linux 启动槽的手机。请分开保存。
+2. 打开包里的 `walleye/wizard/README.md`，按[中文步骤](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/wizard/README.md#中文说明)准备自己的 [Google 原厂包](https://developers.google.com/android/images#walleye)和登录密码。原厂包已经解压也可以使用。向导可自动下载 Wi-Fi 固件并创建 SSH 密钥。请将私人目录 `session/` 留在电脑上。
+3. 手机进入 Fastboot 后，用可信的数据线只连接这一台。首次传输未经加密。`start --check` 只读取手机状态。运行 `start` 会检查机型、解锁状态、版本、电量和当前启动槽，再启动并发送文件。
+4. 用 `user` 和自选密码登录。右上角可以打开控制中心。短按电源键熄屏或亮屏，音量加控制键盘，音量减旋转屏幕。锁屏后 Docker、LXC 和 SSH 服务继续工作。
+5. **重启会清除试用期间的改动。** 先导出需要的文件和容器数据，再选择 **Power → Restart → Restart**。若停留在 Fastboot，选择 **Start** 启动原来的系统。
 
 ## Sources
 
-For auditing or rebuilding, download all `walleye-sources-*.tar` volumes. They include the matching Debian sources, the project recipes, upstream archives, the kernel and selected package inputs. The manifest maps each installed package to its inputs. Third-party binaries are supplied by their respective projects. Rebuilding the system from the archived inputs requires access to the pinned Debian repositories. See the [build guide](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/BUILD.md) and the licenses in the image.
+The four source volumes contain the Debian sources, project recipes, kernel and selected package inputs. The release manifest maps the installed packages to their inputs. Third-party binaries are supplied by their respective projects. See the [build guide](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/BUILD.md) and the licenses in the image. The Android 11 device tree bindings in `walleye/livecd/walleye-android11.dts` use GPL-2.0-only. The license is included as `walleye/livecd/COPYING`.

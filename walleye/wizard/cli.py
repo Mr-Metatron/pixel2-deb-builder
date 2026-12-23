@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Local preparation and USB transfer for a preconfigured walleye boot slot."""
+"""Prepare a walleye ES session and start the USB transfer."""
 import argparse
 from getpass import getpass
 import json
 import os
 from pathlib import Path
+import runpy
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 
-from . import release
+from . import android, release
 
 KIT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KIT / "public-provisioning"), str(KIT / "byof-firmware-extractor")]
@@ -41,17 +42,22 @@ def prepare(args, tr):
         raise ValueError(tr("Choose a new, unused --work-dir.", "请为这次试用指定新的 --work-dir 目录。"))
     print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
     revision, usb_mode, _ = release.verify(args.release_dir)
-    key = public_key(args.authorized_key)
     hashed = password_hash(read_password(args.password_file, tr))
     print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
     work.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work.parent) as folder:
         scratch = Path(folder)
         root = scratch / "root"
-        stage_firmware(args, root, scratch)
-        trial_id = write_livecd_overlay(root, hashed, key, usb_mode, args.timezone)
         result = scratch / "session"
         result.mkdir(mode=0o700)
+        if args.authorized_key:
+            key = public_key(args.authorized_key)
+        else:
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "walleye-livecd",
+                            "-f", result / "es-key"], check=True)
+            key = public_key(result / "es-key.pub")
+        stage_firmware(args, root, scratch)
+        trial_id = write_livecd_overlay(root, hashed, key, usb_mode, args.timezone)
         release.pack(root, result / release.OVERLAY)
         record = dict(release_sha256=revision, trial_id=trial_id, usb_mode=usb_mode)
         (result / "session.json").write_text(json.dumps(record, indent=2) + "\n", encoding="ascii")
@@ -60,12 +66,16 @@ def prepare(args, tr):
 
     print(tr(f"Ready for {usb_mode.upper()}. Keep {work} private.",
              f"已按 {usb_mode.upper()} 准备完成。请将 {work} 留在本机。"))
-    print(tr("Use only a walleye already set up with the matching Linux DTBO. See wizard/README.md.",
-             "仅适用于已配置对应 Linux DTBO 的小屏 Pixel 2。使用前请阅读 wizard/README.md。"))
+    if not args.authorized_key:
+        print(tr(f"Your new SSH private key stays on this computer in {work / 'es-key'}.",
+                 f"新建的 SSH 私钥保存在本机的 {work / 'es-key'}。"))
+    print(tr("Check the device requirements in wizard/README.md before booting.",
+             "启动前请先核对 wizard/README.md 中的机型和版本要求。"))
 
 
 def send(args, tr):
-    revision, usb_mode, digest = release.verify(args.release_dir, sending=True)
+    starting = args.action == "start"
+    revision, usb_mode, digest = release.verify(args.release_dir, sending=True, android=starting)
     session = json.loads((args.work_dir / "session.json").read_text(encoding="ascii"))
     if session["release_sha256"] != revision or session["usb_mode"] != usb_mode:
         raise ValueError(tr("Prepare a new session with the selected release.",
@@ -76,12 +86,16 @@ def send(args, tr):
         if trial_id != session["trial_id"]:
             raise ValueError(tr("The selected owner archive belongs to another session.",
                                 "这个机主包属于另一次试用。"))
-    command = [sys.executable, "-B", KIT / "livecd/send-livecd-over-usb.py",
-               "--squashfs", args.release_dir / release.SQUASH, "--squashfs-sha256", digest,
-               "--overlay-tar", overlay, "--wait-seconds", str(args.wait_seconds)]
+    command = ["--squashfs", str(args.release_dir / release.SQUASH), "--squashfs-sha256", digest,
+               "--overlay-tar", str(overlay), "--wait-seconds", str(args.wait_seconds)]
     if args.dry_run:
         command.append("--dry-run")
-    subprocess.run(command, check=True)
+
+    def boot(host):
+        android.start(args.fastboot, args.release_dir / release.BOOT, host, args.dry_run, tr)
+
+    sender = runpy.run_path(str(KIT / "livecd/send-livecd-over-usb.py"))
+    sender["main"](command, before_transfer=boot if starting else None)
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
@@ -94,10 +108,11 @@ def main():
     parser.add_argument("--lang", choices=["en", "zh"], default="zh" if language.startswith("zh") else "en")
     actions = parser.add_subparsers(dest="action", required=True)
     prepare_cmd = actions.add_parser("prepare", help="Prepare locally without a phone · 在电脑上准备，不连接手机")
+    start_cmd = actions.add_parser("start", help="Check an unlocked Pixel 2 and boot from RAM · 检查手机并从内存启动")
     send_cmd = actions.add_parser("send", help="Send to the USB receiver · 发送到已启动的 USB 接收器")
-    for cmd in (prepare_cmd, send_cmd):
-        cmd.add_argument("--release-dir", required=True, type=Path, help="Release files · 发行文件目录")
-        cmd.add_argument("--work-dir", required=True, type=Path, help="Private session · 私有试用目录")
+    for cmd in (prepare_cmd, start_cmd, send_cmd):
+        cmd.add_argument("--release-dir", default=KIT.parent / "download", type=Path, help="Release files · 发行文件目录")
+        cmd.add_argument("--work-dir", default=Path("session"), type=Path, help="Private session · 私有试用目录")
     sources = prepare_cmd.add_mutually_exclusive_group(required=True)
     sources.add_argument("--factory-zip", type=Path, help="Original walleye RP1A.201005.004.A1 ZIP · 原厂压缩包")
     sources.add_argument("--factory-dir", type=Path, help="Folder with the image ZIP and radio image · 原厂解压目录")
@@ -108,10 +123,14 @@ def main():
     wifi.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin")
     wifi.add_argument("--fetch-wifi", action="store_true",
                       help="Fetch firmware-5.bin from linux-firmware · 从上游下载 Wi-Fi 固件")
-    prepare_cmd.add_argument("--authorized-key", type=Path, required=True, help="OpenSSH public key · SSH 公钥文件")
+    prepare_cmd.add_argument("--authorized-key", type=Path, help="Use an existing SSH public key · 使用已有 SSH 公钥")
     prepare_cmd.add_argument("--password-file", type=Path, help="One local password line, mode 600 · 单行密码文件")
     prepare_cmd.add_argument("--timezone", default="UTC", help="IANA time zone · 时区名称")
-    send_cmd.add_argument("--wait-seconds", type=int, default=170, help="USB wait time · 等待 USB 的秒数")
+    start_cmd.add_argument("--fastboot", default="fastboot", help="Fastboot program · Fastboot 程序路径")
+    start_cmd.add_argument("--check", action="store_true", dest="dry_run",
+                           help="Read Fastboot variables without booting · 只读取手机状态，不启动")
+    for cmd in (send_cmd, start_cmd):
+        cmd.add_argument("--wait-seconds", type=int, default=170, help="USB wait time · 等待 USB 的秒数")
     send_cmd.add_argument("--dry-run", action="store_true", help="Check without connecting · 仅检查文件")
     args = parser.parse_args()
 

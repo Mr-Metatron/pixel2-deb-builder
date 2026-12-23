@@ -16,13 +16,15 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, *, sending=False):
+def verify(directory, *, sending=False, android=False):
     """Verify only the files needed to run the console, without downloading sources."""
     manifest = directory / MANIFEST
     data = json.loads(manifest.read_text(encoding="utf-8"))
     if (data["schema"] != 2 or data["board"] != "walleye" or data["architecture"] != "arm64"
             or data["usb_mode"] not in ("ncm", "rndis") or set(data["profiles"]) != {"console"}):
         raise ValueError("Select the full ES LiveCD release for walleye. 请选择小屏 Pixel 2 的完整 ES 发行包。")
+    if android and data.get("android_trial") != "RP1A.201005.004.A1":
+        raise SystemExit("This release lacks Android 11 trial support. 此发行包缺少原厂 Android 11 试用支持。")
 
     sums = (directory / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
     revision = digest(manifest)

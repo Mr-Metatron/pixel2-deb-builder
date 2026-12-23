@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check one walleye in the bootloader, boot from RAM and locate the USB receiver."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+
+POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+USB_SERIAL = "walleye-livecd"
+WINDOWS_LINK = r"""
+$ErrorActionPreference = 'Stop'
+$deadline = [DateTime]::UtcNow.AddSeconds(120)
+do {
+    $usb = Get-NetAdapter | Where-Object {
+        $_.PnPDeviceID -like 'USB\VID_1D6B&PID_0104&MI_00\*' -and $_.Status -eq 'Up'
+    }
+    foreach ($nic in $usb) {
+        $parent = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Parent).Data
+        if ($parent -ne 'USB\VID_1D6B&PID_0104\walleye-livecd') { continue }
+        $route = Find-NetRoute -RemoteIPAddress $args[0] | Where-Object { $_.NextHop -eq '0.0.0.0' }
+        if ($route.InterfaceIndex -eq $nic.InterfaceIndex) { exit 0 }
+    }
+    Start-Sleep -Seconds 1
+} while ([DateTime]::UtcNow -lt $deadline)
+exit 1
+"""
+
+
+def check_phone(program, tr):
+    """Bind all subsequent commands to the one device seen at entry."""
+    devices = subprocess.check_output([program, "devices"], text=True, timeout=10).splitlines()
+    phones = [line.split() for line in devices if line.strip()]
+    if len(phones) != 1 or len(phones[0]) != 2 or phones[0][1] != "fastboot":
+        raise SystemExit(tr("Connect only the intended phone and leave it on the Fastboot screen.",
+                            "请只连接要试用的手机，并停留在 Fastboot 界面。"))
+    target = [program, "-s", phones[0][0]]
+
+    def query(name):
+        result = subprocess.run([*target, "getvar", name], text=True, timeout=10,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        prefix = name + ":"
+        values = [s.removeprefix(prefix).strip() for s in result.stdout.splitlines() if s.startswith(prefix)]
+        if result.returncode or len(values) != 1:
+            raise SystemExit(tr(f"Cannot check {name} in Fastboot. Stopping.",
+                                f"Fastboot 无法读取 {name}，已停止。"))
+        return values[0]
+
+    if query("product") != "walleye":
+        raise SystemExit(tr("Use only the 5-inch Pixel 2 (walleye).", "仅支持小屏 Pixel 2（walleye）。"))
+    if query("unlocked") != "yes":
+        raise SystemExit(tr("The bootloader is locked. Unlocking erases phone data. The wizard has stopped.",
+                            "引导程序未解锁。解锁会清空手机数据，向导已停止。"))
+    if query("version-bootloader") != "mw8998-003.0085.00" or query("version-baseband") != "g8998-00034-2006052136":
+        raise SystemExit(tr("This trial requires the Android 11 RP1A.201005.004.A1 bootloader and radio.",
+                            "引导程序或基带版本与 Android 11 RP1A.201005.004.A1 不符，已停止。"))
+    slot = query("current-slot")
+    if slot not in ("a", "b") or query("slot-successful:" + slot) != "yes" or query("slot-unbootable:" + slot) != "no":
+        raise SystemExit(tr("The current slot is not confirmed bootable. Start Android normally first.",
+                            "当前启动槽未确认能正常启动，请先正常进入 Android。"))
+    if query("battery-soc-ok") != "yes":
+        raise SystemExit(tr("Charge the phone before starting.", "请先给手机充电。"))
+    print(tr(f"Unlocked Pixel 2. The original slot {slot.upper()} is bootable.",
+             f"小屏 Pixel 2 已解锁，原来的 {slot.upper()} 槽可启动。"), flush=True)
+    return target
+
+
+def linux_link(host):
+    """Match the kernel's chosen direct route to the live gadget in sysfs."""
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        result = subprocess.run(["ip", "-j", "-4", "route", "get", host], capture_output=True, text=True, timeout=5)
+        if result.returncode == 0:
+            route, = json.loads(result.stdout)
+            if "gateway" not in route:
+                device = Path("/sys/class/net", route["dev"], "device").resolve()
+                for parent in device.parents:
+                    serial = parent / "serial"
+                    if serial.is_file() and serial.read_text().strip() == USB_SERIAL:
+                        return True
+        time.sleep(1)
+    return False
+
+
+def start(program, image, host, check_only, tr):
+    if not shutil.which(program):
+        raise SystemExit(tr("Use --fastboot to specify the platform-tools fastboot executable.",
+                            "请用 --fastboot 指定平台工具中的 fastboot 程序。"))
+    windows = program.lower().endswith(".exe")
+    if windows:
+        if not POWERSHELL.is_file() or not shutil.which("wslpath"):
+            raise SystemExit(tr("Use Windows Fastboot from WSL.", "请在 WSL 中使用 Windows 版 Fastboot。"))
+        image = subprocess.check_output(["wslpath", "-w", image.resolve()], text=True).strip()
+    elif not shutil.which("ip"):
+        raise SystemExit(tr("Install iproute2 on the Linux host.", "请在 Linux 上安装 iproute2。"))
+    target = check_phone(program, tr)
+    if check_only:
+        print(tr("Checks passed. The phone is still in Fastboot.", "检查通过，手机仍停留在 Fastboot。"))
+        return
+    print(tr("Booting from RAM. Keep the USB cable connected.",
+             "正在从内存启动，请保持 USB 连接。"), flush=True)
+    subprocess.run([*target, "boot", image], check=True, timeout=45)
+    print(tr("Waiting for the phone's direct USB connection…", "正在确认手机的 USB 直连网络…"), flush=True)
+    if windows:
+        script = "& { " + WINDOWS_LINK + " } '" + host + "'"
+        result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script], timeout=140)
+        connected = result.returncode == 0
+    else:
+        connected = linux_link(host)
+    if not connected:
+        raise SystemExit(tr("USB route not verified. No private files sent. See the USB section in wizard/README.md.",
+                            "未能确认手机的 USB 直连网络，未发送私人文件。请查看 wizard/README.md 的 USB 说明。"))
