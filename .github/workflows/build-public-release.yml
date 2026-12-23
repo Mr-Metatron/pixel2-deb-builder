@@ -27,7 +27,36 @@ defaults:
     shell: bash
 
 jobs:
+  kernel-input:
+    # GitHub limits access to a draft's assets to maintainers. Run no project
+    # code with this token. The image builder receives only the checked file.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Retrieve the pinned kernel from the staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/walleye/release-ci/kernel-input.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > kernel-input.json
+          asset=$(jq -er .asset_id kernel-input.json)
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset" \
+            -H 'Accept: application/octet-stream' > kernel.deb
+          printf '%s  kernel.deb\n' "$(jq -er .sha256 kernel-input.json)" | sha256sum --check --strict
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walleye-kernel-input
+          path: kernel.deb
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   build:
+    needs: kernel-input
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 330
     env:
@@ -54,19 +83,18 @@ jobs:
           printf 'KIT_COMMIT=%s\nSOURCE_DATE_EPOCH=%s\n' "$commit" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
           df -h "$RUNNER_TEMP"
 
-      - name: Fetch the pinned ARM64 kernel package
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: walleye-kernel-input
+          path: ${{ runner.temp }}/walleye/work
+
+      - name: Stage the ARM64 kernel package
         run: |
           set -euo pipefail
-          spec=walleye/release-ci/kernel-input.json
-          asset=$(jq -er .asset_id "$spec")
-          filename=$(jq -er .name "$spec")
+          filename=$(jq -er .name walleye/release-ci/kernel-input.json)
           packages="$RUNNER_TEMP/walleye/work/project/debs"
           mkdir -p "$packages"
-          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset" \
-            -H 'Accept: application/octet-stream' > "$packages/$filename"
-          printf '%s  %s\n' "$(jq -er .sha256 "$spec")" "$packages/$filename" | sha256sum --check --strict
+          mv "$RUNNER_TEMP/walleye/work/kernel.deb" "$packages/$filename"
           dpkg-deb -f "$packages/$filename" Package Version Architecture
 
       - name: Build, audit, squash and verify the final release on ARM64

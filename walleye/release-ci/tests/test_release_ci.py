@@ -326,7 +326,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(publish["permissions"], {"contents": "write"})
         self.assertIn("refs/tags/walleye-v", publish["if"])
         self.assertIn("inputs.publish_release", publish["if"])
-        for job in (build, publish):
+        for job in workflow["jobs"].values():
             for step in job["steps"]:
                 if "uses" in step:
                     self.assertRegex(step["uses"], r"@([0-9a-f]{40})$")
