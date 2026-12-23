@@ -153,15 +153,6 @@ activate_root() {
         [ "$3" -gt 0 ] || reject 'insufficient Docker RAM'
         chroot /newroot "$tool" mount -i -t tmpfs -o "mode=0710,size=$3,nr_inodes=32768" tmpfs /var/lib/docker
     fi
-    # The PMIC clock has no Android offset here. Give systemd a current lower
-    # bound in the RAM overlay, without changing the RTC or claiming NTP sync.
-    phase 'setting the initial clock'
-    read -r now _ < /proc/uptime
-    epoch=$(($4 + ${now%.*}))
-    chroot /newroot "$tool" touch -m -d "@$epoch" /usr/lib/clock-epoch
-    rm "$helper/busybox"
-    rmdir "$helper"
-
     phase 'moving live mounts into new root'
     for dir in dev proc sys run; do
         [ ! -L "/newroot/$dir" ] || reject "redirected /$dir"
@@ -182,6 +173,17 @@ CONF
         printf '%s\n' "$stage2_timeout" > /run/walleye-livecd-stage2-timeout
         chmod 0644 /run/walleye-livecd-stage2-timeout
     fi
+    # Preserve the subsecond host timestamp and elapsed USB time. GNU touch
+    # parses fractions, BusyBox copies them inside the isolated RAM root.
+    phase 'setting the initial clock'
+    read -r now _ < /proc/uptime
+    epoch=$(awk -v ms="$4" -v start="$5" -v now="$now" 'BEGIN { printf "%.3f", ms / 1000 + now - start }')
+    /bin/touch -m -d "@$epoch" "$helper"
+    chroot /newroot "$tool" touch -m -r "${helper#/newroot}" /usr/lib/clock-epoch
+    status "initial clock: host_ms=$4 received=$5 prepared=$now epoch=$epoch"
+    rm "$helper/busybox"
+    rmdir "$helper"
+    phase 'moving system mounts into new root'
     for dir in sys proc dev run; do mount --move "/$dir" "/newroot/$dir"; done
 }
 

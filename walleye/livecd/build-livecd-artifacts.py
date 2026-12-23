@@ -27,8 +27,9 @@ APPLETS = (
 # Keep the verifier independent of the unverified USB image. These paths come
 # from the same pinned Debian user space that supplies the console.
 MULTIARCH = "lib/aarch64-linux-gnu"
-CHECKSUM_FILES = {
+BOOT_FILES = {
     "bin/sha256sum": "usr/bin/sha256sum",
+    "bin/touch": "usr/bin/touch",
     "lib/ld-linux-aarch64.so.1": f"usr/{MULTIARCH}/ld-linux-aarch64.so.1",
     **{f"{MULTIARCH}/{lib}": f"usr/{MULTIARCH}/{lib}"
        for lib in ("libc.so.6", "libcrypto.so.3", "libz.so.1", "libzstd.so.1")},
@@ -117,7 +118,7 @@ def validate(args):
     root = args.rootfs_dir or args.boot_root
     if not root.is_dir() or output.is_relative_to(root.resolve()):
         raise ValueError("Supply a Debian system directory separate from --output-dir")
-    for path in CHECKSUM_FILES.values():
+    for path in BOOT_FILES.values():
         check_arm64_binary(root / path)
     mkboot_command(args.mkbootimg)
 
@@ -164,11 +165,11 @@ def build_ramdisk(work, busybox, debian):
     (root / "bin/busybox").chmod(0o755)
     for applet in APPLETS:
         (root / "bin" / applet).symlink_to("busybox")
-    for name, source in CHECKSUM_FILES.items():
+    for name, source in BOOT_FILES.items():
         target = root / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(debian / source, target)
-        target.chmod(0o755 if name in ("bin/sha256sum", "lib/ld-linux-aarch64.so.1") else 0o644)
+        target.chmod(0o755 if name.startswith("bin/") or name == "lib/ld-linux-aarch64.so.1" else 0o644)
     shutil.copyfile(HERE / "livecd-init.sh", root / "init")
     (root / "init").chmod(0o755)
     shutil.copyfile(HERE / "livecd-transfer.sh", root / "lib/livecd-transfer.sh")

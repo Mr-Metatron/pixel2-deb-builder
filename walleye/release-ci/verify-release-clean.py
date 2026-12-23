@@ -511,7 +511,7 @@ def seal(directory, work, usb_mode):
     timezones = (work / "timezones.txt").read_text().splitlines()
     require({"UTC", "Asia/Shanghai"} <= set(timezones), "Missing documented trial time zones")
     manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
-                    android_trial="RP1A.201005.004.A1", livecd_protocol=2, timezones=timezones,
+                    android_trial="RP1A.201005.004.A1", livecd_protocol=3, timezones=timezones,
                     architecture="arm64", compression="gzip", build_image=console["build_image"],
                     source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
@@ -622,9 +622,11 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, pr
             "mnt/live-image", "mnt/live-ro", "mnt/live-rw"}
     applets = set(builder["APPLETS"])
     binaries = {"bin/busybox": "usr/bin/busybox"}
-    if protocol == 2:
+    if protocol in (2, 3):
         dirs.add("lib/aarch64-linux-gnu")
-        binaries.update(builder["CHECKSUM_FILES"])
+        binaries.update(builder["BOOT_FILES"])
+        if protocol == 2:
+            del binaries["bin/touch"]
         top.update(binaries)
     else:
         require(protocol == 1, "Unknown LiveCD protocol")

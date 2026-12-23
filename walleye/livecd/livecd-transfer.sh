@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # shellcheck shell=sh
 # A single connection owns stdin/stdout. Diagnostics go to stderr.
-# The caller supplies prepare_image(bytes) and activate_root(upper_bytes, overlay_bytes, docker_bytes, boot_epoch).
+# The caller supplies prepare_image(bytes) and activate_root(upper, overlay, docker, utc_ms, receipt_uptime).
 reject() {
     transfer_step=$*
     exit 1
@@ -29,10 +29,10 @@ read_offer() {
     # shellcheck disable=SC2086
     set -- $header
     [ "$#" -eq 4 ] || [ "$#" -eq 6 ] || reject 'invalid field count'
-    [ "$1" = WALLEYE-LIVE/2 ] || reject 'unsupported protocol'
-    case "$2" in utc=*) host_utc=${2#utc=} ;; *) reject 'missing host time' ;; esac
-    valid_size "$host_utc" || reject 'invalid host time'
-    [ "${#host_utc}" -eq 10 ] || reject 'invalid host time'
+    [ "$1" = WALLEYE-LIVE/3 ] || reject 'unsupported protocol'
+    case "$2" in utc_ms=*) host_ms=${2#utc_ms=} ;; *) reject 'missing host time' ;; esac
+    case "$host_ms" in 0*|*[!0-9]*) reject 'invalid host time' ;; esac
+    [ "${#host_ms}" -eq 13 ] || reject 'invalid host time'
     read -r started _ < /proc/uptime
     shift 2
     case "$1 $2" in
@@ -118,7 +118,7 @@ run_receiver() {
     if [ "$overlay_bytes" -gt 0 ]; then verify_digest "$image_dir/overlay.tar" "$overlay_sha256"; fi
     transfer_step='preparing new root'
     printf 'STARTING\n'
-    activate_root "$upper_bytes" "$overlay_bytes" "$docker_bytes" "$((host_utc - ${started%.*}))"
+    activate_root "$upper_bytes" "$overlay_bytes" "$docker_bytes" "$host_ms" "$started"
     printf 'OK SWITCH_ROOT\n'
     trap - EXIT
 }

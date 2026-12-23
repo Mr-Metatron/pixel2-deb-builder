@@ -13,6 +13,7 @@ unpack_bootimg --boot_img /release/walleye-livecd-boot.img --out "$scratch/boot"
 mkdir "$scratch/ramdisk"
 (cd "$scratch/ramdisk" && gzip -dc ../boot/ramdisk | cpio --quiet -id --no-absolute-filenames)
 chroot "$scratch/ramdisk" /bin/sha256sum --version
+chroot "$scratch/ramdisk" /bin/touch --version
 mkdir -m 700 "$scratch/login"
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$scratch/login/key"
 cd "$kit/public-provisioning"

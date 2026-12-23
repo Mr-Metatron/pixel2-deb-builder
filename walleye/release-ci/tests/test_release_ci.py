@@ -53,21 +53,21 @@ class LiveTransferTests(DirectoryTest):
                 receive_file overlay "$overlay_bytes"
                 verify_digest overlay "$overlay_sha256"
             fi
-            echo "$host_utc"
+            echo "$host_ms"
         """
         with system.open("rb") as image, overlay.open("rb") as files:
             parts = [sender["inspect_payload"]("squashfs", image)]
             for include_overlay in (False, True):
                 if include_overlay:
                     parts.append(sender["inspect_payload"]("overlay", files))
-                before = int(time.time())
+                before = int(time.time() * 1000)
                 data = sender["offer"](parts) + system.read_bytes()
                 if include_overlay:
                     data += overlay.read_bytes()
                 stamp = subprocess.check_output(["sh", "-eu", "-c", receive, "receiver",
                                                  live / "livecd-transfer.sh"], input=data, cwd=self.directory)
                 self.assertLessEqual(before, int(stamp))
-                self.assertLessEqual(int(stamp), int(time.time()))
+                self.assertLessEqual(int(stamp), int(time.time() * 1000))
                 self.assertEqual(system.read_bytes(), (self.directory / "system").read_bytes())
                 self.assertEqual((self.directory / "overlay").exists(), include_overlay)
         self.assertEqual(overlay.read_bytes(), (self.directory / "overlay").read_bytes())

@@ -20,7 +20,7 @@ The [binding source](livecd/walleye-android11.dts) uses the paths from the [MSM8
 
 ## USB transfer and offline clock
 
-Use one release for both the RAM boot image and the sender. Protocol `WALLEYE-LIVE/2` includes the computer's UTC timestamp in the fixed-length header. The phone reports receipt, verification and startup separately. Before starting Debian, it adds elapsed boot time since receiving the header and updates systemd's clock epoch in the RAM overlay. This sets an initial offline time. Network time synchronization remains independent.
+Use one release for both the RAM boot image and the sender. Protocol `WALLEYE-LIVE/3` includes the computer's UTC time in milliseconds in the fixed-length header. The phone reports receipt, verification and startup separately. Just before handoff, it adds the elapsed time from `/proc/uptime` and updates systemd's clock epoch in the RAM overlay. Debian's `touch` preserves the fractional seconds. This sets an initial offline time. Network time synchronization remains independent.
 
 When Windows owns the USB adapter, the wizard reads Windows UTC at the end of the route check and adds the raw elapsed time until the socket connects. This avoids clock adjustments inside WSL. With native Linux USB it reads Linux UTC at the time of sending.
 

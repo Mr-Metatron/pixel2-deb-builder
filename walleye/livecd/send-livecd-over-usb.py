@@ -48,7 +48,7 @@ def inspect_payload(name, stream):
 
 
 def offer(payloads, clock=time.time):
-    fields = ["WALLEYE-LIVE/2", f"utc={int(clock())}"]
+    fields = ["WALLEYE-LIVE/3", f"utc_ms={int(clock() * 1000)}"]
     for part in payloads:
         fields.extend((f"{part.name}_bytes={part.size}", f"{part.name}_sha256={part.digest}"))
     line = " ".join(fields).encode("ascii")
