@@ -1,8 +1,19 @@
 {
   "layer": "top",
-  "height": 36,
+  "height": 52,
   "modules-left": ["custom/online"],
-  "modules-right": ["battery"],
+  "modules-center": ["custom/login"],
+  "modules-right": ["battery", "custom/exit-trial"],
+  "custom/login": {
+    "format": "Username · user",
+    "tooltip": false
+  },
+  "custom/exit-trial": {
+    "exec": "test -f /run/walleye-livecd && echo 'Exit trial'",
+    "interval": "once",
+    "tooltip": false,
+    "on-click": "GSK_RENDERER=cairo flock -n -E 0 \"$XDG_RUNTIME_DIR/pixel2-exit-trial\" pixel2-exit-trial"
+  },
   "custom/online": {
     "exec": "if systemctl is-active --quiet ssh.service; then echo 'Server Online'; else echo 'SSH Offline'; fi",
     "interval": 15,

@@ -1,0 +1,36 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Allow a person at the login screen to leave a RAM trial without signing in."""
+from pathlib import Path
+import subprocess
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+
+def answer(dialog, result):
+    loop.quit()
+    if dialog.choose_finish(result) == 1:
+        subprocess.run(["systemctl", "--no-wall", "--no-ask-password", "reboot"], check=True)
+
+
+if Path("/run/walleye-livecd").read_text().strip() != "1":
+    raise SystemExit("A running RAM trial is required")
+settings = Gtk.Settings.get_default()
+settings.set_property("gtk-application-prefer-dark-theme", True)
+settings.set_property("gtk-enable-event-sounds", False)
+style = Gtk.CssProvider()
+style.load_from_path("/etc/greetd/gtkgreet.css")
+Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+loop = GLib.MainLoop()
+prompt = Gtk.AlertDialog(
+    message="Exit this trial?",
+    detail="Restart the phone to return to the original system. Files and containers in RAM will be lost.",
+    buttons=["Cancel", "Restart"],
+    cancel_button=0, default_button=0,
+)
+prompt.choose(None, None, answer)
+loop.run()

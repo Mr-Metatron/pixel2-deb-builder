@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 SCRIPTS = (
-    "browser-launch", "console-status", "control-center-stub", "display-rotate", "lock-screen",
+    "browser-launch", "console-status", "control-center-stub", "display-rotate", "exit-trial", "lock-screen",
     "osk-toggle", "screen-toggle", "tmux-session", "workspace-status",
 )
 

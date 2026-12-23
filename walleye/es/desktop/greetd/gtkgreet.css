@@ -6,3 +6,9 @@ entry:focus { border-color: #b4befe; }
 button.suggested-action { background: #b4befe; color: #181825; }
 #custom-online, #battery { border-radius: 12px; padding: 4px 12px; margin: 4px 8px; background: #313244; }
 #custom-online { color: #a6e3a1; }
+#custom-login { color: #bac2de; }
+#custom-exit-trial { background: #363650; color: #cdd6f4; border-radius: 12px; padding: 0 16px; margin: 4px 8px 4px 0; }
+window.dialog.message { background: #242436; border-radius: 16px; }
+window.dialog.message .titlebar { background: #242436; box-shadow: none; border: none; }
+window.dialog.message button { min-height: 40px; margin: 6px; border: none; }
+window.dialog.message button:last-child { color: #f38ba8; }

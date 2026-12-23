@@ -66,7 +66,13 @@ After both file counters reach 100%, wait for the phone to verify them and prepa
 
 At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. The globe on the top bar opens the browser. Tap the terminal icon to switch back while keeping your page open. To close the browser, tap **×** at the right end of its toolbar. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
 
-If the screen stays dark after the handoff, short-press Power once. The USB SSH service starts before the display check. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit. If you cannot log in and the phone is unresponsive, hold Power until the phone restarts. Charge it and let the battery reach the allowed temperature before another attempt.
+**To leave before signing in**, tap **Exit trial → Restart** on the login screen. **Cancel** keeps the trial running. If you forgot the password, start the next trial with a new directory, for example `--work-dir session2` on both `prepare` and `start`. If you have already signed in and the screen is locked, save your work from a paired computer before restarting.
+
+**If the screen stays dark after handoff**, short-press Power once. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit.
+
+If account setup completed, the cable also provides a USB serial console. In a serial terminal, select the port that appeared for this trial (Windows Device Manager lists it under **Ports**). Use 115200 baud, 8 data bits, no parity, one stop bit and no flow control. Press Enter. At `walleye-server login:` enter `user`, then your trial password. Use `sudo systemctl reboot` to restart, or type `exit` and wait for the login prompt before closing the terminal. Closing the serial window alone can leave you signed in.
+
+If no login or restart control responds, hold Power until the phone restarts. Charge it and let the battery reach the allowed temperature before another attempt.
 
 ### Typing on the desktop
 
@@ -256,7 +262,13 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 看到 `OK SWITCH_ROOT` 后等待登录页，输入 `user` 和刚才设置的密码。短按电源键可以熄屏或亮屏，音量加控制屏幕键盘，音量减旋转屏幕。右上角的控制中心提供亮度、锁屏和重启等操作。桌面闲置三分钟后会锁屏，后台服务继续工作。
 
-如果交接后一直黑屏，先短按一次电源键。SSH 比桌面更早启动。若已核实本次试用的 SSH 身份，可运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。若无法登录且手机一直没有响应，持续按住电源键直到重启。下一次试用前确认电量和温度合适。
+**还没登录就想退出，或忘记刚设置的密码**，点登录页右上角 **Exit trial → Restart**。点 **Cancel** 可以继续试用。下次用新目录重新设置密码，例如给 `prepare` 和 `start` 都加上 `--work-dir session2`。如果已经进入过桌面，只是忘了锁屏密码，请先从已配对的电脑取回需要的文件。
+
+**交接后一直黑屏时**，先短按一次电源键。已经核实本次 SSH 身份的电脑可以运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。
+
+如果手机已经建好账户，还可以通过同一根 USB 线登录串口。Windows 用户在设备管理器的「端口」下找到本次试用新出现的 COM 端口。在串口终端选择这个端口，设置为 115200 波特、8 位数据、无校验、1 位停止位、无流控。按回车，看到 `walleye-server login:` 后输入 `user`，再输入试用密码。运行 `sudo systemctl reboot` 重启。只想退出串口时，请输入 `exit`，等登录提示再次出现再关闭窗口。直接关闭窗口可能保留登录状态。
+
+如果所有登录和重启操作都没有响应，持续按住电源键直到手机重启。下次试用前确认电量和温度合适。
 
 **桌面输入**
 
