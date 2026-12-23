@@ -11,6 +11,7 @@ window.console { background: transparent; color: #cdd6f4; font-family: "Cantarel
 .heading { font-size: 16px; font-weight: bold; }
 .caption { color: #a6adc8; font-size: 12px; }
 .reading { color: #cdd6f4; font-size: 13px; }
+.fingerprint { font-family: monospace; font-size: 14px; }
 .icon { font-family: FontAwesome; font-size: 20px; color: #b4befe; }
 .arrow { color: #b4befe; font-size: 22px; }
 .panel button.tile { min-height: 62px; padding: 5px 12px; }

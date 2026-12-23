@@ -369,7 +369,13 @@ class Panel(Gtk.ApplicationWindow):
                 self.show_error("Could not read the SSH host key.")
             else:
                 self.show_error()
-                self.fingerprint.set_child(label(future.result(), "reading", True))
+                # A line break must never add a character to the displayed key.
+                key = label(future.result(), "fingerprint", True)
+                key.set_wrap_mode(Pango.WrapMode.CHAR)
+                attributes = Pango.AttrList()
+                attributes.insert(Pango.attr_insert_hyphens_new(False))
+                key.set_attributes(attributes)
+                self.fingerprint.set_child(key)
             self.fingerprint.set_sensitive(True)
 
         self.submit(self.reader, read, show)
