@@ -153,11 +153,13 @@ IdleAction=ignore
 CONF
 systemctl --root="$root" mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 login_units=(ssh.service ssh@.service)
+display_units=()
 target=multi-user.target
 if [[ $profile == console ]]; then
     bash "$ci/board/install-console.sh" "$root"
     systemctl --root="$root" enable greetd.service
     login_units+=(greetd.service)
+    display_units=(greetd.service walleye-graphics.service)
     target=graphical.target
 fi
 for unit in "${login_units[@]}"; do
@@ -174,7 +176,7 @@ systemctl --root="$root" enable walleye-first-boot.service walleye-usb.service w
 systemctl --root="$root" set-default "$target"
 systemd-analyze --root="$root" --generators=no --man=no --recursive-errors=no verify \
     walleye-first-boot.service walleye-usb.service walleye-ups.service walleye-livecd-deadline.service \
-    pixel2-bluetooth.service bluetooth.service ssh.service docker.service walleye-modem.service
+    pixel2-bluetooth.service bluetooth.service ssh.service docker.service walleye-modem.service "${display_units[@]}"
 
 # Fresh installations create these only from the individual owner's overlay and entropy.
 rm -f -- "$root"/etc/ssh/ssh_host_*_key* "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" \

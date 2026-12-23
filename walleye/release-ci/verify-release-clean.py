@@ -32,9 +32,8 @@ SQUASH = {p: f"walleye-debian13-{p}-base.squashfs" for p in PROFILES}
 APP_PACKAGES = {"qbootctl", "diag-router", "tqftpserv", "swclock-offset", "wvkbd", KERNEL}
 KERNEL_SOURCES = {"project/linux-6.18.64.tar.xz", "project/builder.tar.gz", "project/kernel.config",
                   "project/qcom-pmic-typec-smb2-4164801fa70216a8687cdfdc57026df740926a14.tar.gz"}
-CORE_PACKAGES = {KERNEL, "docker.io", "docker-cli", "lxc", "nftables", "openssh-server", "systemd-sysv",
-                 "busybox-static", "python3"}
-UI_PACKAGES = {"sway", "waybar", "foot", "wvkbd", "greetd", "gir1.2-webkit-6.0", "libdrm-tests", "brightness-udev"}
+CORE_PACKAGES = {KERNEL, "docker.io", "docker-cli", "lxc", "openssh-server", "systemd-sysv", "busybox-static", "python3"}
+UI_PACKAGES = {"sway", "waybar", "foot", "wvkbd", "greetd", "gir1.2-webkit-6.0"}
 PRIVATE_STATE = (
     "etc/walleye/enroll", "etc/walleye/bluetooth-address", "etc/walleye/ram-trial-id",
     "var/lib/walleye/identity-ready", "var/lib/systemd/random-seed", "var/lib/urandom/random-seed",
@@ -340,6 +339,13 @@ def seal(directory, work, usb_mode):
     profiles = {p: read_json(work / (p + ".json")) for p in PROFILES}
     for p, doc in profiles.items():
         validate_inventory(doc, p)
+        # Apply current hardware requirements to new builds. Archived releases
+        # still need their original inventories and corresponding sources verified.
+        required = {"nftables"}
+        if p == "console":
+            required.update(("libdrm-tests", "brightness-udev"))
+        missing = required - doc["packages"].keys()
+        require(not missing, f"Missing {p} hardware dependencies: {sorted(missing)}")
     assets = records(directory, names)
     core = profiles["core"]
     manifest = dict(schema=1, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
