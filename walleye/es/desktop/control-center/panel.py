@@ -141,8 +141,6 @@ class Panel(Gtk.ApplicationWindow):
         self.stack.set_vexpand(True)
         self.stack.set_vhomogeneous(False)
         self.stack.set_hhomogeneous(False)
-        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(120)
         self.sheet.append(self.stack)
         self.make_main()
         self.make_network()
@@ -177,6 +175,12 @@ class Panel(Gtk.ApplicationWindow):
     def on_close(self, *_):
         self.hide_panel()
         return True
+
+    def prepare(self):
+        # Resolve fonts and size the initial cards without mapping the layer
+        # or taking focus. Live readings start only when the panel is shown.
+        self.realize()
+        self.sheet.measure(Gtk.Orientation.VERTICAL, self.sheet.get_size_request().width)
 
     def show_panel(self, page):
         self.show_page(page)
@@ -730,13 +734,22 @@ class Console(Gtk.Application):
                 return 1
             self.panel = Panel(self, page or "main")
             self.hold()
+            for name, target in (("toggle", None), ("toggle-power", "power")):
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", lambda *_, target=target: self.toggle(target))
+                self.add_action(action)
+            if options.contains("preload"):
+                self.panel.prepare()
         if options.contains("preload"):
             return 0
+        self.toggle(page)
+        return 0
+
+    def toggle(self, page):
         if self.panel.get_visible() and (page is None or page == self.panel.stack.get_visible_child_name()):
             self.dismiss()
         else:
             self.panel.show_panel(page or "main")
-        return 0
 
 
 if __name__ == "__main__":

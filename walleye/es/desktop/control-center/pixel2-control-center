@@ -1,2 +1,26 @@
 #!/bin/sh
+set -eu
+
+# Waybar and the screen lock only need to signal the existing application.
+case "$#:$*" in
+    1:--toggle) action=toggle ;;
+    "3:--toggle --page power") action=toggle-power ;;
+    1:--hide) action=dismiss ;;
+    *) action= ;;
+esac
+if [ -n "$action" ]; then
+    app=org.pixel2.ServerControlCenter
+    owner=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus NameHasOwner s "$app")
+    if [ "$owner" = "b true" ]; then
+        exec busctl --user --auto-start=no call "$app" /org/pixel2/ServerControlCenter \
+            org.gtk.Actions Activate 'sava{sv}' "$action" 0 0
+    fi
+    if [ "$action" = dismiss ]; then
+        exit 0
+    fi
+fi
+
+# Only this small, mostly static panel uses Cairo. Sway composites it on the GPU.
+export GSK_RENDERER=cairo
 exec /usr/bin/python3 -Es /usr/libexec/pixel2-control-center/panel.py "$@"
