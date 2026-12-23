@@ -32,8 +32,9 @@ SQUASH = {p: f"walleye-debian13-{p}-base.squashfs" for p in PROFILES}
 APP_PACKAGES = {"qbootctl", "diag-router", "tqftpserv", "swclock-offset", "wvkbd", KERNEL}
 KERNEL_SOURCES = {"project/linux-6.18.64.tar.xz", "project/builder.tar.gz", "project/kernel.config",
                   "project/qcom-pmic-typec-smb2-4164801fa70216a8687cdfdc57026df740926a14.tar.gz"}
-CORE_PACKAGES = {KERNEL, "docker.io", "docker-cli", "lxc", "openssh-server", "systemd-sysv", "busybox-static", "python3"}
-UI_PACKAGES = {"sway", "waybar", "foot", "wvkbd", "greetd", "gir1.2-webkit-6.0"}
+CORE_PACKAGES = {KERNEL, "docker.io", "docker-cli", "lxc", "nftables", "openssh-server", "systemd-sysv",
+                 "busybox-static", "python3"}
+UI_PACKAGES = {"sway", "waybar", "foot", "wvkbd", "greetd", "gir1.2-webkit-6.0", "libdrm-tests", "brightness-udev"}
 PRIVATE_STATE = (
     "etc/walleye/enroll", "etc/walleye/bluetooth-address", "etc/walleye/ram-trial-id",
     "var/lib/walleye/identity-ready", "var/lib/systemd/random-seed", "var/lib/urandom/random-seed",

@@ -17,7 +17,7 @@ mirror=$(cd "$ci" && python3 -B -c 'from release_inputs import SNAPSHOT; print(S
 packages=(
     systemd-sysv systemd-timesyncd systemd-resolved libpam-systemd udev dbus kmod procps
     locales tzdata sudo openssh-server ca-certificates iproute2 network-manager wpasupplicant
-    bluez qrtr-tools rmtfs cryptsetup-bin lxc uidmap docker.io docker-cli iptables
+    bluez qrtr-tools rmtfs cryptsetup-bin lxc uidmap docker.io docker-cli iptables nftables
     dnsmasq-base e2fsprogs busybox-static python3
 )
 local_packages=(qbootctl diag-router tqftpserv swclock-offset pixel2-walleye-kernel)
@@ -25,7 +25,8 @@ case "$profile" in
     core) ;;
     console)
         packages+=(sway waybar foot greetd gtkgreet dbus-user-session libgl1-mesa-dri
-                   python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 brightnessctl fonts-dejavu-core)
+                   python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 brightnessctl brightness-udev
+                   libdrm-tests fonts-dejavu-core)
         local_packages+=(wvkbd)
         ;;
     *) echo 'Expected core or console' >&2; exit 2 ;;
@@ -194,6 +195,9 @@ setfacl -bk "$root/var/log/journal"
 find "$root/usr" -type f -name '*.pyc' -delete
 if [[ -d "$root/var/cache/fontconfig" ]]; then find "$root/var/cache/fontconfig" -type f -delete; fi
 # The frozen snapshot identifies this build. Installed owners receive current Debian main updates.
+rm "$root/etc/apt/apt.conf.d/99mmdebstrap"
+# The image timestamp is a lower bound for machines without a network or a set RTC.
+touch -d "@$SOURCE_DATE_EPOCH" "$root/usr/lib/clock-epoch"
 cat > "$root/etc/apt/sources.list" <<'APT'
 deb https://deb.debian.org/debian trixie main
 deb https://deb.debian.org/debian-security trixie-security main

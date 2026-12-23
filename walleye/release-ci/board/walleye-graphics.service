@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=Initialize the Adreno GPU and walleye display before touch login
+Requires=walleye-first-boot.service walleye-ups.service ssh.service
+After=walleye-first-boot.service walleye-ups.service ssh.service systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/walleye/graphics.sh
+RemainAfterExit=yes
+TimeoutStartSec=90
