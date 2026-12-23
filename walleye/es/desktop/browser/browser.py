@@ -37,7 +37,9 @@ class Window(Gtk.ApplicationWindow):
         self.view.set_vexpand(True)
 
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.set_child(page)
+        self.content = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.content.add_named(page, "web")
+        self.set_child(self.content)
         overlay = Gtk.Overlay()
         page.append(overlay)
         self.nav = Gtk.Box()
@@ -68,9 +70,64 @@ class Window(Gtk.ApplicationWindow):
         self.view.connect("notify::is-loading", self.update_loading)
         self.view.connect("notify::estimated-load-progress", self.update_loading)
         self.view.connect("close", self.close_browser)
+        self.view.connect("run-file-chooser", self.choose_file)
         self.view.get_back_forward_list().connect("changed", self.update_history)
         self.update_loading()
         self.update_history()
+
+    def choose_file(self, view, request):
+        # The desktop dialog extends past a portrait screen. Keep the actions
+        # in the browser and let only the native file list scroll sideways.
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        chooser = Gtk.FileChooserWidget(action=Gtk.FileChooserAction.OPEN,
+                                        select_multiple=request.get_select_multiple())
+        file_filter = request.get_mime_types_filter()
+        if file_filter:
+            chooser.set_filter(file_filter)
+        selected = request.get_selected_files()
+        if selected:
+            chooser.set_file(Gio.File.new_for_path(selected[0]))
+        else:
+            chooser.set_current_folder(Gio.File.new_for_path(str(Path.home())))
+
+        def finish(files):
+            self.content.set_visible_child_name("web")
+            self.content.remove(page)
+            if files:
+                request.select_files(files)
+            else:
+                request.cancel()
+            view.grab_focus()
+
+        def confirm(_button):
+            files = list(chooser.get_files())
+            if not files:
+                return
+            if files[0].query_file_type(Gio.FileQueryInfoFlags.NONE) == Gio.FileType.DIRECTORY:
+                chooser.set_current_folder(files[0])
+                return
+            finish([file.get_path() for file in files])
+
+        bar = Gtk.Box()
+        bar.add_css_class("file-actions")
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _: finish(None))
+        bar.append(cancel)
+        bar.append(Gtk.Label(label="Select files" if request.get_select_multiple() else "Select file",
+                             hexpand=True))
+        accept = Gtk.Button(label="Open")
+        accept.add_css_class("suggested-action")
+        accept.connect("clicked", confirm)
+        bar.append(accept)
+        page.append(bar)
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_child(chooser)
+        # Keep the filename in view when focus moves to the wide list.
+        scroll.get_child().set_scroll_to_focus(False)
+        page.append(scroll)
+        self.content.add_child(page)
+        self.content.set_visible_child(page)
+        return True
 
     def close_browser(self, view):
         # Let WebKit finish any unsaved-page prompt before leaving the workspace.
