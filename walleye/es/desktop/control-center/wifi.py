@@ -39,7 +39,7 @@ def security_of(ap):
 
 def available(client, device):
     profiles = [c for c in client.get_connections() if c.get_connection_type() == NM.SETTING_WIRELESS_SETTING_NAME]
-    current = device.get_active_access_point()
+    current = device.get_active_access_point() if device.get_state() == NM.DeviceState.ACTIVATED else None
     networks = {}
     for ap in device.get_access_points():
         name = ap.get_ssid()
@@ -92,11 +92,17 @@ async def scan(client, device, refresh):
     return available(client, device)
 
 
-async def join(client, device, network, password):
+async def set_connection(client, device, network, password):
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
             or security_of(ap) != network.security):
         raise RuntimeError("Network changed. Refresh the Wi-Fi list.")
+    if network.connected:
+        active = device.get_active_connection()
+        if not active or device.get_active_access_point() != ap:
+            raise RuntimeError("The active network changed.")
+        await client.deactivate_connection_async(active, None)
+        return
     if network.profile:
         saved = client.get_connection_by_uuid(network.profile)
         if not saved or not ap.connection_valid(saved):
@@ -113,7 +119,7 @@ async def join(client, device, network, password):
     # Activation returns as soon as the request is accepted, before association and DHCP.
     changed = asyncio.Event()
     active.connect("state-changed", lambda *_: changed.set())
-    while active.get_state() == NM.ActiveConnectionState.ACTIVATING:
+    while active.get_state() in (NM.ActiveConnectionState.ACTIVATING, NM.ActiveConnectionState.DEACTIVATING):
         await changed.wait()
         changed.clear()
     if active.get_state() != NM.ActiveConnectionState.ACTIVATED:
@@ -128,7 +134,7 @@ def run(operation, *args):
         device = client.get_device_by_iface("wlan0")
         if not device or not client.wireless_get_enabled():
             raise RuntimeError("Wi-Fi is unavailable.")
-        return await asyncio.wait_for(operation(client, device, *args), 35)
+        return await operation(client, device, *args)
 
     context = GLib.MainContext()
     context.push_thread_default()

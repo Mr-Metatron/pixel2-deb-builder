@@ -105,6 +105,8 @@ class Panel(Gtk.ApplicationWindow):
         self.collector = collector or Collector()
         self.reader = ThreadPoolExecutor(max_workers=1)
         self.writer = ThreadPoolExecutor(max_workers=1)
+        # Waiting for Wi-Fi authentication or DHCP must not queue the power or display controls.
+        self.wireless = ThreadPoolExecutor(max_workers=1)
         self.closed = self.sampling = self.busy = False
         self.revision = self.timer = self.brightness_timer = 0
         self.brightness_running = False
@@ -209,6 +211,7 @@ class Panel(Gtk.ApplicationWindow):
         self.monitor.disconnect(self.monitor_handler)
         self.reader.shutdown(wait=False, cancel_futures=True)
         self.writer.shutdown(wait=False, cancel_futures=True)
+        self.wireless.shutdown(wait=False, cancel_futures=True)
 
     def go_back(self):
         current = self.stack.get_visible_child_name()
@@ -700,7 +703,7 @@ class Panel(Gtk.ApplicationWindow):
         if not self.wifi_pending:
             self.load_wifi(False)
 
-    def load_wifi(self, refresh):
+    def load_wifi(self, refresh, message=None):
         self.wifi_pending = True
         self.scan_button.set_sensitive(False)
         self.wifi_status.set_label("Looking for networks…")
@@ -718,7 +721,7 @@ class Panel(Gtk.ApplicationWindow):
                 self.wifi_status.set_label("Wi-Fi unavailable. Try Refresh in a moment.")
                 return
             networks = future.result()
-            self.wifi_status.set_label("Nearby networks" if networks else "No networks found. Tap Refresh.")
+            self.wifi_status.set_label(message or ("Nearby networks" if networks else "No networks found. Tap Refresh."))
             for network in networks:
                 item = button("", lambda n=network: self.choose_wifi(n))
                 row = box()
@@ -730,22 +733,29 @@ class Panel(Gtk.ApplicationWindow):
                 if state == "Other":
                     state = "Unsupported"
                 row.append(label(f"{state}  ·  {network.strength}%", "caption"))
-                item.set_sensitive(not network.connected and state != "Unsupported")
+                item.set_sensitive(state != "Unsupported")
                 item.set_child(row)
                 self.wifi_list.append(item)
-        self.submit(self.writer, load, show)
+        self.submit(self.wireless, load, show)
 
     def choose_wifi(self, network):
         self.joining = network
         self.join_name.set_label(network.name)
-        needs_password = not network.profile and network.security != "Open"
-        self.join_hint.set_label("Use the saved connection." if network.profile else
-                                 "Open network. Traffic is not encrypted by Wi-Fi." if not needs_password else
-                                 f"{network.security} Personal · Disconnecting forgets this password.")
+        needs_password = not network.connected and not network.profile and network.security != "Open"
+        if network.connected:
+            hint = "Wi-Fi sessions will end. USB stays connected."
+        elif network.profile:
+            hint = "Use the saved connection."
+        elif network.security == "Open":
+            hint = "Open network. Traffic is not encrypted by Wi-Fi."
+        else:
+            hint = f"{network.security} Personal · Disconnecting forgets this password."
+        self.join_hint.set_label(hint)
+        self.join_button.set_label("Disconnect" if network.connected else "Connect")
         self.password.set_visible(needs_password)
         self.password.set_sensitive(False)
         self.join_button.set_sensitive(not needs_password)
-        self.show_page("join", title="Join Wi-Fi")
+        self.show_page("join", title="Disconnect?" if network.connected else "Join Wi-Fi")
         if needs_password:
             self.private_keyboard = True
 
@@ -786,19 +796,24 @@ class Panel(Gtk.ApplicationWindow):
         self.wifi_pending = True
         self.wifi_list.set_sensitive(False)
         self.scan_button.set_sensitive(False)
-        self.wifi_status.set_label("Connecting…")
+        self.wifi_status.set_label("Disconnecting…" if network.connected else "Connecting…")
 
         def joined(future):
             self.wifi_pending = False
             self.wifi_list.set_sensitive(True)
             self.scan_button.set_sensitive(True)
-            if future.exception():
-                self.wifi_status.set_label("Could not connect. Check the password or refresh the list.")
+            if not self.get_visible() or self.stack.get_visible_child_name() != "wifi":
                 return
-            if self.get_visible() and self.stack.get_visible_child_name() == "wifi":
+            if future.exception():
+                message = ("Could not disconnect. Check the current network." if network.connected else
+                           "Could not connect. Check the password or refresh the list.")
+                self.load_wifi(False, message)
+            elif network.connected:
+                self.load_wifi(False)
+            else:
                 self.show_page("network")
                 self.refresh()
-        self.submit(self.writer, lambda: wifi.run(wifi.join, network, secret), joined)
+        self.submit(self.wireless, lambda: wifi.run(wifi.set_connection, network, secret), joined)
 
     def keyboard_hold(self, gesture, x, y):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
