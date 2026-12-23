@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+# new-session -A attaches directly when main already exists. The tmux config
+# installs a session-created hook before the first window is made.
+exec tmux new-session -A -s main -n sys /usr/bin/pixel2-console-status

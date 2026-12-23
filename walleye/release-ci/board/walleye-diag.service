@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-only
-[Unit]
-Description=Qualcomm diagnostic router
-
-[Service]
-Type=exec
-ExecStart=/usr/bin/diag-router
-Restart=on-failure
-RestartSec=3

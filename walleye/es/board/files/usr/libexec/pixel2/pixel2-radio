@@ -1,0 +1,11 @@
+#!/bin/sh
+# The public command name selects a narrowly scoped systemd service.
+set -eu
+unit=${0##*/}.service
+case "$unit" in pixel2-cellular.service|pixel2-bluetooth.service) ;; *) exit 2 ;; esac
+case "${1-}" in
+    on|start) exec systemctl start "$unit" ;;
+    off|stop) exec systemctl stop "$unit" ;;
+    status) exec systemctl show --property=ActiveState --value "$unit" ;;
+    *) echo "Expected on, off or status" >&2; exit 2 ;;
+esac

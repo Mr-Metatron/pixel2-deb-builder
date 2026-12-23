@@ -1,0 +1,8 @@
+window { background: #181825; color: #cdd6f4; font-family: "Noto Sans", "Noto Sans CJK SC", "DejaVu Sans", sans-serif; }
+#clock { color: #b4befe; }
+#body { border-radius: 16px; background: #242436; padding: 16px; }
+entry, button { color: #cdd6f4; background: #313244; border-radius: 8px; padding: 6px; }
+entry:focus { border-color: #b4befe; }
+button.suggested-action { background: #b4befe; color: #181825; }
+#custom-online, #battery { border-radius: 12px; padding: 4px 12px; margin: 4px 8px; background: #313244; }
+#custom-online { color: #a6e3a1; }

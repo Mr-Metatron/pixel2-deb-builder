@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -E
+"""Invoked by the fixed system units. The caller cannot supply command arguments."""
+import json
+import os
+from pathlib import Path
+import sys
+
+from actions import ROOT_COMMANDS
+from telemetry import OBSERVED, observe_board
+
+if os.geteuid() != 0 or len(sys.argv) != 2:
+    sys.exit("Expected a system service and exactly one action")
+action = sys.argv[1]
+if action == "observe":
+    sample = observe_board()
+    if sample["slot"] is None:
+        sys.exit("Unable to read the current slot with /usr/bin/qbootctl -c")
+    path = Path(OBSERVED)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(sample))
+    temporary.replace(path)
+elif action in ROOT_COMMANDS:
+    args = ROOT_COMMANDS[action]
+    os.execv(args[0], args)
+else:
+    sys.exit("Unknown control center action")

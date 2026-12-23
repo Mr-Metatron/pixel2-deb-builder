@@ -259,7 +259,7 @@ class MetadataTests(DirectoryTest):
         for name in (gate["BOOT"], gate["DTBO"], *gate["SQUASH"].values()):
             self.write(name, payload)
         names = [p.name for p in self.directory.iterdir()]
-        self.manifest = dict(assets=gate["records"](self.directory, names),
+        self.manifest = dict(schema=1, assets=gate["records"](self.directory, names),
                              source_bundles={self.source: [self.member]},
                              profiles={"core": {"source_files": {
                                  self.member: {"sha256": hashlib.sha256(payload).hexdigest()}}}})

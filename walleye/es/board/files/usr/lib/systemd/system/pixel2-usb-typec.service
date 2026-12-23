@@ -1,0 +1,12 @@
+[Unit]
+Description=Register the Pixel 2 USB Type-C port
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/spmi@800f000/pmic@2/charger@1000/qcom,typec-managed
+After=pixel2-health.service pixel2-usb.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe --all --ignore-install typec tcpm qcom_usb_vbus_regulator qcom_pmic_typec_smb2
+
+[Install]
+WantedBy=multi-user.target

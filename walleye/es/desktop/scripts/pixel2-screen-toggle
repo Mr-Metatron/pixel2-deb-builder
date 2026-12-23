@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+. /usr/libexec/pixel2-ui/panel.sh
+exec 9>"$SWAYSOCK.output-guard"
+flock 9
+state=$(panel_value power)
+case "${1:-toggle}" in
+    toggle) if [ "$state" = true ]; then next=off; else next=on; fi ;;
+    on|off) next=$1 ;;
+    *) echo "Usage: pixel2-screen-toggle [on|off|toggle]" >&2; exit 2 ;;
+esac
+if [ "$next" = off ]; then
+    expected=false
+    unit=pixel2-display-idle.service
+else
+    expected=true
+    unit=pixel2-display-active.service
+fi
+swaymsg --quiet "output DSI-1 power $next"
+check_panel_value power "$expected"
+paused="${XDG_RUNTIME_DIR:?}/pixel2-console-screen-off"
+if [ "$next" = off ]; then
+    : > "$paused"
+    dismiss_control_center
+    if [ ! -e /run/pixel2-keep-waybar-poll ]; then
+        signal_waybar STOP
+    fi
+else
+    rm -f "$paused"
+    signal_waybar CONT
+fi
+# The base package owns the privileged clock and GPU operations.
+if [ "$(systemctl show -p LoadState --value "$unit")" != not-found ]; then
+    systemctl --no-ask-password start "$unit"
+fi
+if [ "$next" = off ]; then
+    pixel2-osk-toggle hide
+elif [ "$(id -un)" = _greetd ]; then
+    pixel2-osk-toggle show
+fi

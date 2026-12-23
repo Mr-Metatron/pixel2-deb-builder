@@ -1,0 +1,16 @@
+[Unit]
+Description=Prepare cellular data for ModemManager
+Requires=pixel2-mss.service pixel2-health.service pixel2-kmsg-persist.service ssh.service
+After=pixel2-mss.service pixel2-health.service pixel2-kmsg-persist.service ssh.service
+Wants=ModemManager.service
+Before=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=pixel2-cellular
+RuntimeDirectoryMode=0700
+ExecStart=/usr/libexec/pixel2/pixel2-cellular-usage data-centric
+ExecStart=/usr/libexec/pixel2/pixel2-cellular prepare
+ExecStopPost=/usr/libexec/pixel2/pixel2-cellular release
+TimeoutStartSec=90s

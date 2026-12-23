@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+clamp=/sys/kernel/debug/dri/c901000.display-controller/devfreq/idle_clamp
+case "$1" in Y|N) ;; *) exit 2 ;; esac
+printf '%s\n' "$1" > "$clamp"
+test "$(cat "$clamp")" = "$1"

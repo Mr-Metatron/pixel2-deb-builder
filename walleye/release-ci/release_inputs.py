@@ -11,6 +11,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 
 SNAPSHOT = "https://snapshot.debian.org/archive/debian/20261129T000000Z"
 IMAGE = "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
@@ -18,33 +19,17 @@ BUILDER = "https://github.com/Mr-Metatron/pixel2-deb-builder"
 REVISION = "3e1e5efbc7c4050524f9405fce09788561b2c035"
 AOSP = "https://android.googlesource.com/platform/system/tools/mkbootimg"
 MKBOOTIMG = "d2bb0af5ba6d3198a3e99529c97eda1be0b5a093"
-POOL = "https://mr-metatron.github.io/pixel2-deb-builder/pool/main"
+SECURITY = SNAPSHOT.replace("/archive/debian/", "/archive/debian-security/")
 KERNEL = "6.18.64-1+esnext5.1"
 KERNEL_DEB = f"pixel2-walleye-kernel_{KERNEL}_arm64.deb"
 KERNEL_INPUT = json.loads(Path(__file__).with_name("kernel-input.json").read_text())
-# Binary, binary digest, corresponding source archive and digest at the release revision.
-PACKAGES = {
-    "qbootctl": (
-        "qbootctl_0.2.2-1_arm64.deb", "a1cfc5c4bab460ea58c99b5a76a093bf6f9e083ff309caee304acc40b12578d4",
-        "https://github.com/linux-msm/qbootctl/archive/39a6e6daaf029fb0a083777679a15ea2c18f72de.tar.gz",
-        "9dc68fdc00309dacedaf5077d83c673f531c4abce37a65453830455b8de8b67b"),
-    "diag-router": (
-        "diag-router_0.4.0+git.23c12c1-2_arm64.deb", "3b5996559282534549eaee0b9cb873d4e2eece5b14d1b853a307d13245a8c789",
-        "https://github.com/linux-msm/diag/archive/23c12c167e93215853af4e59c021551767f6fec8.tar.gz",
-        "eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35"),
-    "tqftpserv": (
-        "tqftpserv_1.1.1+walleye1-2_arm64.deb", "becd83d821d92001cf5e477325edc01d1c57207ed9c9f9d90a3e456c023ca30a",
-        "https://github.com/linux-msm/tqftpserv/archive/0bf5b98c24229b0042554d99bb1509d813219f36.tar.gz",
-        "e0f94d7a5a69a86987fc3213ffa4493f09bafb4289195f8a5d5366fc3b3ecb58"),
-    "swclock-offset": (
-        "swclock-offset_0.3.0-2_all.deb", "3879fd5618e0afe0313d03a723c35b4c94ee93dd3072f56e77aea69359f99250",
-        "https://gitlab.postmarketos.org/postmarketOS/swclock-offset/-/archive/0.3.0/swclock-offset-0.3.0.tar.gz",
-        "779e7bfe70f75171a7261163812b2fc49fb5b3bb3d0cb2a1666961b19a1e764f"),
-    "wvkbd": (
-        "wvkbd_0.21-3_arm64.deb", "96705b7d9a2660c67582eef4676d9945d7e6599c2ad9b655c85617ae99c0da7b",
-        "https://github.com/jjsullivan5196/wvkbd/archive/f7e9ea3a7565decd0d120861c1cb36a7b6836244.tar.gz",
-        "2b8cc2201ca9f334f322a3d675f9290b9b18bed8d7a12bdd5f9766cc9a21ad05"),
-}
+CI = Path(__file__).resolve().parent
+EXTERNAL = json.loads((CI / "package-inputs.json").read_text())
+PACKAGES = EXTERNAL["packages"]
+GO_INPUTS = json.loads((CI / "go-inputs.json").read_text())
+KIT_PACKAGES = {"pixel2-walleye-base", "pixel2-embedded-ui", "pixel2-control-center-ui",
+                "pixel2-proxy-stack", "zashboard-static"}
+DEBIAN = dict(line.split("=", 1) for line in (CI / "debian-packages.txt").read_text().splitlines())
 KERNEL_SOURCES = {
     "linux-6.18.64.tar.xz": ("https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.64.tar.xz",
                              "020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562"),
@@ -102,10 +87,20 @@ def fetch(work):
     kernel_url = f"https://api.github.com/repos/Mr-Metatron/pixel2-deb-builder/releases/assets/{KERNEL_INPUT['asset_id']}"
     files["project/debs/" + KERNEL_DEB] = dict(url=kernel_url, sha256=KERNEL_INPUT["sha256"])
     (work / "debs" / KERNEL_DEB).hardlink_to(kernel)
-    for name, (filename, sha, url, source_sha) in PACKAGES.items():
-        get("debs/" + filename, f"{POOL}/{filename}", sha)
+    sources = dict(EXTERNAL["zashboard"])
+    for item in PACKAGES.values():
+        filename = item["file"]
+        get("debs/" + filename, item["url"], item["sha256"])
         (work / "debs" / filename).hardlink_to(project / "debs" / filename)
-        get(name + ".tar.gz", url, source_sha)
+        for name, source in item["sources"].items():
+            if sources.setdefault(name, source) != source:
+                raise ValueError("Conflicting download records: " + name)
+    for name, record in sources.items():
+        get(name, record["url"], record["sha256"])
+    for module_set in GO_INPUTS.values():
+        for filename, source in module_set.items():
+            if files.setdefault("go/" + filename, source) != source:
+                raise ValueError("Conflicting Go input records: " + filename)
     for name, sha in MKBOOT_FILES.items():
         get("mkbootimg/" + name, f"{AOSP}/+/{MKBOOTIMG}/{name}?format=TEXT", sha, gitiles=True)
     kit_sha = os.environ["KIT_COMMIT"]
@@ -132,7 +127,7 @@ def dpkg_rows(root):
 
 
 def inventory(work, root, profile):
-    # The container and mmdebstrap share one signed snapshot and architecture.
+    # The container and target share the signed main, security and backports indexes.
     import apt
     import apt_pkg
     cache = apt.Cache()
@@ -151,28 +146,55 @@ def inventory(work, root, profile):
             name: sha for name, (_, sha) in KERNEL_SOURCES.items()}:
         raise ValueError("Kernel package and corresponding source revisions differ")
     packages, source_sets = {}, {}
+    kit_url = project["upstreams"]["kit"]["url"] + "/tree/" + project["upstreams"]["kit"]["commit"]
+    binary_inputs = []
+    for name in sorted(KIT_PACKAGES):
+        binary, = (work / "debs").glob(name + "_*.deb")
+        relative = "project/debs/" + binary.name
+        dest = work / relative
+        if dest.exists():
+            if digest(dest) != digest(binary):
+                raise ValueError("Rebuilt package differs from the archive: " + name)
+        else:
+            dest.hardlink_to(binary)
+        files[relative] = dict(url=kit_url, sha256=digest(dest))
     for line in dpkg_rows(root):
         name, version, arch, src, srcver, status = line.split("\t")
         if status != "installed" or arch not in ("arm64", "all"):
             raise ValueError(f"Unexpected package state: {name} {status} {arch}")
-        if name in PACKAGES or name == "pixel2-walleye-kernel":
-            if name in PACKAGES:
-                filename, sha, _, _ = PACKAGES[name]
-                if filename != f"{name}_{version}_{arch}.deb":
-                    raise ValueError("Wrong project package version: " + name)
-                url = f"{POOL}/{filename}"
-                sources = ["project/" + name + ".tar.gz", "project/builder.tar.gz"]
+        if name in KIT_PACKAGES or name in PACKAGES or name == "pixel2-walleye-kernel":
+            if name in KIT_PACKAGES:
+                filename = f"{name}_{version}_{arch}.deb"
+                origin = "release-kit"
+                sources = ["project/kit.tar.gz"]
+                if name == "zashboard-static":
+                    sources += ["project/" + n for n in EXTERNAL["zashboard"]]
+            elif name in PACKAGES:
+                item = PACKAGES[name]
+                filename = item["file"]
+                origin = item["origin"]
+                if origin == "builder":
+                    if filename != f"{name}_{version}_{arch}.deb":
+                        raise ValueError("Wrong project package version: " + name)
+                    sources = ["project/builder.tar.gz"]
+                else:
+                    sources = ["project/kit.tar.gz"]
+                sources += ["project/" + n for n in item["sources"]]
+                sources += ["go/" + n for n in GO_INPUTS.get(name, {})]
             else:
                 if version != KERNEL:
                     raise ValueError("Wrong kernel Debian revision")
-                sha = KERNEL_INPUT["sha256"]
-                url = files["project/debs/" + KERNEL_DEB]["url"]
+                filename, origin = KERNEL_DEB, "builder"
                 sources = ["project/" + n for n in (*KERNEL_SOURCES, "builder.tar.gz", "kernel.config")]
-            origin = "builder"
+            path = "project/debs/" + filename
+            binary_inputs.append(path)
+            url, sha = files[path]["url"], files[path]["sha256"]
         else:
+            if DEBIAN[name] != version:
+                raise ValueError("Package does not match the ES release list: " + name)
             binary = cache[name].versions[version]
             url = binary.uri
-            if not url.startswith(SNAPSHOT + "/pool/main/"):
+            if not url.startswith((SNAPSHOT + "/pool/main/", SECURITY + "/pool/updates/main/")):
                 raise ValueError("Outside Debian main: " + name)
             sha, origin = binary.sha256, "debian-main"
             key = src, srcver
@@ -186,7 +208,7 @@ def inventory(work, root, profile):
                 paths = []
                 for part in index.files:
                     path = part.path
-                    if not path.startswith("pool/main/"):
+                    if not path.startswith(("pool/main/", "pool/updates/main/")):
                         raise ValueError("Unexpected Debian source path: " + path)
                     url_src = index.index.archive_uri(path)
                     files[path] = dict(url=url_src, sha256=part.hashes.find("SHA256").hashvalue)
@@ -199,10 +221,11 @@ def inventory(work, root, profile):
                               origin=origin, binary_url=url, sha256=sha, sources=sources)
     # Only list project sources used by this profile and the common build tools.
     recipe_sources = ["project/kit.tar.gz", *["project/mkbootimg/" + p for p in MKBOOT_FILES]]
-    inputs = [*recipe_sources, "project/debs/" + KERNEL_DEB]
-    inputs.extend("project/debs/" + PACKAGES[n][0] for n in sorted(packages.keys() & PACKAGES.keys()))
+    inputs = [*recipe_sources, *sorted(binary_inputs)]
+    if packages.keys() != DEBIAN.keys() | PACKAGES.keys() | KIT_PACKAGES | {"pixel2-walleye-kernel"}:
+        raise ValueError("The installed package set differs from the release inputs")
     used = set(inputs).union(*(p["sources"] for p in packages.values()))
-    manifest = dict(schema=1, profile=profile, debian_snapshot=SNAPSHOT, suite="trixie", components=["main"],
+    manifest = dict(schema=2, profile=profile, debian_snapshot=SNAPSHOT, security_snapshot=SECURITY, suite="trixie", components=["main"],
                     architecture="arm64", build_image=IMAGE, upstreams=project["upstreams"], packages=packages,
                     source_files={p: files[p] for p in sorted(used)},
                     corresponding_source={"GPL-2.0-only": packages["pixel2-walleye-kernel"]["sources"],
@@ -211,6 +234,18 @@ def inventory(work, root, profile):
                     build_inputs=inputs)
     save(root / "usr/share/doc/walleye-release/source-manifest.json", manifest)
     save(work / (profile + ".json"), manifest)
+
+
+def linux_sources(archive, target, exclude):
+    """Omit Windows-only executables from the two affected source archives."""
+    with zipfile.ZipFile(archive) as upstream, zipfile.ZipFile(target, "x") as clean:
+        if not set(exclude) <= set(upstream.namelist()):
+            raise ValueError("Windows artifact list differs from the pinned module")
+        for entry in upstream.infolist():
+            if entry.filename not in exclude:
+                info = zipfile.ZipInfo(entry.filename)
+                info.external_attr = entry.external_attr
+                clean.writestr(info, upstream.read(entry))
 
 
 def source_files(work, records):
@@ -232,7 +267,14 @@ def source_files(work, records):
                                 "--parallel", "--parallel-max", "4", "--location", "--proto", "=https",
                                 "--proto-redir", "=https", "--retry", "3", *downloads], check=True)
             for name, path in paths.items():
-                if path.is_symlink() or not path.is_file() or digest(path) != records[name]["sha256"]:
+                record = records[name]
+                if "exclude" in record and path.parent == Path(tmp):
+                    if digest(path) != record["upstream_sha256"]:
+                        raise ValueError("Wrong upstream Go module: " + name)
+                    filtered = path.with_suffix(".zip")
+                    linux_sources(path, filtered, record["exclude"])
+                    path = filtered
+                if path.is_symlink() or not path.is_file() or digest(path) != record["sha256"]:
                     raise ValueError("Wrong corresponding source: " + name)
                 yield name, path
             print(f"Verified {start + len(batch)}/{len(names)} source files", flush=True)
@@ -240,9 +282,7 @@ def source_files(work, records):
 
 def bundle(work, release):
     # Keep each release asset below GitHub's size limit.
-    records = {}
-    for profile in ("core", "console"):
-        records.update(json.loads((work / (profile + ".json")).read_text())["source_files"])
+    records = json.loads((work / "console.json").read_text())["source_files"]
     limit = 1024 ** 3
     epoch = int(os.environ["SOURCE_DATE_EPOCH"])
     members = {}
@@ -274,7 +314,7 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("fetch", "inventory", "bundle"))
     parser.add_argument("work", type=Path)
     parser.add_argument("--root", type=Path)
-    parser.add_argument("--profile", choices=("core", "console"))
+    parser.add_argument("--profile", choices=("console",))
     parser.add_argument("--release", type=Path)
     args = parser.parse_args()
     if args.action == "fetch":

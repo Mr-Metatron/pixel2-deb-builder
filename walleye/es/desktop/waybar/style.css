@@ -1,0 +1,84 @@
+/* Catppuccin Mocha — Minimalist Three-Segment Top Bar for Pixel 2 Embedded Server */
+@define-color base      #1e1e2e;
+@define-color mantle    #181825;
+@define-color surface0  #313244;
+@define-color surface1  #45475a;
+@define-color text      #cdd6f4;
+@define-color subtext0  #a6adc8;
+@define-color lavender  #b4befe;
+@define-color blue      #89b4fa;
+@define-color peach     #fab387;
+@define-color red       #f38ba8;
+
+* {
+  border: none;
+  font-family: "JetBrains Mono", "FontAwesome", "Noto Sans CJK SC", "DejaVu Sans", sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  min-height: 0;
+}
+
+window#waybar {
+  background: transparent;
+  color: @text;
+}
+
+#clock,
+#battery,
+#custom-control-center {
+  background-color: @mantle;
+  color: @text;
+  border-radius: 14px;
+  padding: 4px 11px;
+  margin: 2px 0;
+}
+
+#custom-osk,
+#custom-ws-term,
+#custom-ws-web {
+  background-color: @mantle;
+  color: @subtext0;
+  border-radius: 14px;
+  font-size: 16px;
+  margin: 2px 0;
+  min-width: 40px;
+  min-height: 32px;
+}
+
+#custom-osk {
+  color: @text;
+}
+
+#custom-ws-term.focused,
+#custom-ws-web.focused {
+  color: @lavender;
+  background-color: @surface0;
+}
+
+#clock {
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#battery {
+  color: @text;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 4px 10px;
+}
+
+#battery.warning {
+  color: @peach;
+}
+
+#battery.critical {
+  color: @red;
+}
+
+#custom-control-center {
+  background-color: @surface0;
+  color: @lavender;
+  font-size: 16px;
+  padding: 4px 12px;
+}

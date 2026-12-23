@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+"""Report the active USB gadget without disconnecting the RAM transport."""
+import json
+from pathlib import Path
+import sys
+
+if sys.argv[1:] != ['status']:
+    raise SystemExit('USB protocol is read-only on the LiveCD. Select it before boot.')
+
+root = Path('/sys/kernel/config/usb_gadget/g1')
+mode, = [name for name in ('rndis', 'ncm')
+         if (root / 'configs/c.1' / (name + '.usb0')).is_symlink()]
+udc = (root / 'UDC').read_text().strip()
+selected = Path('/etc/pixel2/usb-gadget-mode').read_text().strip()
+if not udc or mode != selected:
+    raise SystemExit('The active LiveCD USB interface differs from the selected profile')
+print(json.dumps({'active_mode': mode, 'persisted_mode': selected, 'bound_udc': udc,
+                  'gadget_root': str(root)}))

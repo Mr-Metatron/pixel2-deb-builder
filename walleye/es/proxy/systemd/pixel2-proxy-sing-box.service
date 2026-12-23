@@ -1,0 +1,40 @@
+[Unit]
+Description=Pixel 2 sing-box proxy
+After=network.target
+Conflicts=pixel2-proxy-mihomo.service
+
+[Service]
+Type=exec
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=256
+User=pixel2-proxy
+Group=pixel2-proxy
+StateDirectory=pixel2-proxy-sing-box
+StateDirectoryMode=0700
+RuntimeDirectory=pixel2-proxy-sing-box
+RuntimeDirectoryMode=0750
+UMask=0027
+LoadCredential=proxy-config:/etc/pixel2/proxy/sing-box/config.json
+LoadCredential=controller-secret:/etc/pixel2/proxy/controller-secret
+ExecStartPre=/usr/bin/python3 /usr/libexec/pixel2-proxy-stack/proxy_config.py sing-box /run/pixel2-proxy-sing-box /var/lib/pixel2-proxy-sing-box
+ExecStart=/usr/bin/sing-box run -D /var/lib/pixel2-proxy-sing-box -c /run/pixel2-proxy-sing-box/config.json
+ExecStartPost=/usr/bin/python3 /usr/libexec/pixel2-proxy-stack/proxy_stack.py ready /run/pixel2-proxy-sing-box/controller.json
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=yes
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=no
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+TimeoutStartSec=60s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

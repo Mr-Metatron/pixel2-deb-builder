@@ -1,0 +1,13 @@
+# Kernel PARTNAME exists before blkid. Keep unknown labels on the stock path.
+ACTION!="add|change", GOTO="walleye_raw_end"
+SUBSYSTEM!="block", GOTO="walleye_raw_end"
+ENV{DEVTYPE}!="partition", GOTO="walleye_raw_end"
+DEVPATH!="/devices/platform/soc@0/1da4000.ufshc/*", GOTO="walleye_raw_end"
+ENV{PARTNAME}!="padding0|padding1|lockbooter_a|lockbooter_b|rpm_a|rpm_b|pmic_a|pmic_b|hosd_a|hosd_b|trusty_a|trusty_b|ssd|cdt|ddr|sec|dip|dpo|splash|limits|toolsfv|sti|reserve3|reserve4|reserve5|devinfo", GOTO="walleye_raw_end"
+
+# 60-persistent-storage.rules checks this flag before any probe or alias.
+ENV{UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG}="1", OPTIONS:="nowatch"
+# Retain a stable raw readback path independent of the filesystem probe.
+SYMLINK+="disk/by-partlabel/$env{PARTNAME}"
+ENV{SYSTEMD_READY}="0", ENV{UDISKS_IGNORE}="1", ENV{DM_UDEV_DISABLE_OTHER_RULES_FLAG}="1"
+LABEL="walleye_raw_end"

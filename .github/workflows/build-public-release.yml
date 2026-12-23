@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-name: Build Pixel 2 Debian images
-run-name: Walleye Debian 13 · ${{ inputs.usb_mode || 'rndis' }} · ${{ github.ref_name }}
+name: Build Pixel 2 ES LiveCD
+run-name: Walleye ES v1.0 · ${{ inputs.usb_mode || 'ncm' }} · ${{ github.ref_name }}
 
 "on":
   push:
@@ -16,8 +16,8 @@ run-name: Walleye Debian 13 · ${{ inputs.usb_mode || 'rndis' }} · ${{ github.r
         description: USB protocol used by the RAM receiver
         required: true
         type: choice
-        options: [rndis, ncm]
-        default: rndis
+        options: [ncm, rndis]
+        default: ncm
 
 permissions:
   contents: read
@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 330
     env:
       BUILD_IMAGE: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
-      USB_MODE: ${{ inputs.usb_mode || 'rndis' }}
+      USB_MODE: ${{ inputs.usb_mode || 'ncm' }}
       KIT_REPOSITORY: ${{ github.repository }}
       IS_PRIVATE: ${{ github.event.repository.private }}
     steps:
@@ -160,6 +160,7 @@ jobs:
             tag="walleye-v0.0.0-ci.$GITHUB_RUN_ID"
             options=(--target "$BUILD_COMMIT")
           fi
-          gh release create "$tag" --draft "${options[@]}" --title "Walleye Debian 13 · $tag" \
-            --notes 'Debian main ARM64 images, package notices, SHA-256 checksums and matching source archives. Choose the core or console base. Supply device firmware and personal settings locally.' \
+          tar -xOzf walleye-livecd-tools.tar.gz walleye/README.md > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" --draft "${options[@]}" --title "Pixel 2 · Debian 13 ES v1.0 LiveCD · $tag" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
             ./*

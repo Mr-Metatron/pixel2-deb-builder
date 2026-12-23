@@ -1,0 +1,9 @@
+[Unit]
+Description=Release multimedia clocks after display blanking
+After=pixel2-graphics.service sys-kernel-debug.mount pixel2-display-active.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pixel2/pixel2-gpu-idle-clamp N
+ExecStart=/usr/libexec/pixel2/pixel2-mmcc-sync
+TimeoutStartSec=175s

@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Prepare an owner's local firmware for the Debian 13 Pixel 2 server."""
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import posixpath
+import shlex
+import shutil
+import subprocess
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+
+
+def tool(name, package):
+    program = shutil.which(name)
+    if not program:
+        raise ValueError(f"{name} is required here. Install {package}, or use "
+                         "--vendor-dir and --modem-dir for unpacked files.")
+    return program
+
+
+def run_reader(argv, description):
+    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "LC_ALL": "C"})
+    if p.returncode:
+        raise ValueError(f"{description}. {p.stderr.decode(errors='replace').strip()}")
+    return p.stdout
+
+
+def directory_file(root, source, fat):
+    path = root
+    for part in PurePosixPath(source).parts:
+        if fat:
+            matches = [p for p in path.iterdir() if p.name.casefold() == part.casefold()]
+            if len(matches) != 1:
+                raise ValueError(f"Expected one modem file or directory at {source}")
+            path = matches[0]
+        else:
+            path = path / part
+    if not fat and path.is_symlink():
+        link = os.readlink(path)
+        if link.startswith("/vendor/"):
+            path = root / link.removeprefix("/vendor/")
+    if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+        raise ValueError(f"Missing or redirected input: {source}")
+    return path.read_bytes()
+
+
+def select_member(archive, names):
+    matches = [i for i in archive.infolist() if not i.is_dir()
+               and PurePosixPath(i.filename).name in names]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one archive member matching {', '.join(sorted(names))}")
+    return matches[0]
+
+
+def copy_member(archive, member, dest):
+    # The output name is assigned by this tool, never by the ZIP member.
+    with archive.open(member) as source, dest.open("xb") as output:
+        shutil.copyfileobj(source, output, 1 << 20)
+
+
+def raw_image(image):
+    with image.open("rb") as f:
+        sparse = f.read(4) == bytes.fromhex("3aff26ed")
+    if not sparse:
+        return image
+    raw = image.with_suffix(".raw")
+    run_reader([tool("simg2img", "android-sdk-libsparse-utils"), image, raw],
+               "Cannot convert Android sparse image " + image.name)
+    return raw
+
+
+def vendor_file(debugfs, image, source):
+    # Some vendor dumps use a short ext4 symlink for a board-data alias.
+    name = "/" + source
+    seen = set()
+    while name not in seen:
+        seen.add(name)
+        info = run_reader([debugfs, "-R", "stat " + name, image], "Cannot inspect " + source)
+        if b"Type: regular" in info:
+            return run_reader([debugfs, "-R", "cat " + name, image], "Cannot read " + source)
+        links = [line.removeprefix("Fast link dest: ") for line in info.decode().splitlines()
+                 if line.startswith("Fast link dest: ")]
+        if not links:
+            raise ValueError(f"Missing or unsupported vendor file: {source}")
+        target, = shlex.split(links[0])
+        if target.startswith("/vendor/"):
+            target = target.removeprefix("/vendor")
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+    raise ValueError(f"Vendor symlink loop at {source}")
+
+
+def factory_reader(archive_path, catalog, work):
+    with archive_path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != catalog["factory_sha256"]:
+            raise ValueError(f"Use the official walleye {catalog['build']} factory ZIP.")
+    inner_name = "image-walleye-" + catalog["build"].lower() + ".zip"
+    vendor = work / "vendor.img"
+    radio = work / "radio.img"
+    with ZipFile(archive_path) as outer:
+        inner = work / "images.zip"
+        copy_member(outer, select_member(outer, {inner_name}), inner)
+        radios = [i for i in outer.infolist() if PurePosixPath(i.filename).match("radio-walleye-*.img")]
+        with ZipFile(inner) as images:
+            copy_member(images, select_member(images, {"vendor.img"}), vendor)
+            if radios:
+                if len(radios) != 1:
+                    raise ValueError("Ambiguous radio images in the factory ZIP")
+                copy_member(outer, radios[0], radio)
+            else:
+                copy_member(images, select_member(images, {"modem", "modem.img"}), radio)
+        inner.unlink()
+    vendor = raw_image(vendor)
+    radio = raw_image(radio)
+    with radio.open("rb") as f:
+        packed = f.read(8) == b"BOOTLDR!"
+    # In this checksum-pinned factory build the first BOOTLDR! payload is
+    # the modem FAT filesystem at byte 4096. mtools reads the FAT itself.
+    fat_image = str(radio) + ("@@4096" if packed else "")
+    debugfs = tool("debugfs", "e2fsprogs")
+    mtype = tool("mtype", "mtools")
+
+    def read(partition, source):
+        if partition == "vendor":
+            return vendor_file(debugfs, vendor, source)
+        return run_reader([mtype, "-i", fat_image, "::/" + source],
+                          f"Cannot read {source} from the modem FAT image")
+    return read
+
+
+def stage_file(root, entry, data):
+    if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+        raise ValueError(f"Firmware content differs from the ES catalog for {entry['target']}")
+    path = root / entry["target"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(data)
+    path.chmod(0o444 if entry["target"].startswith("usr/share/pixel2/modem-mcfg/") else 0o644)
+
+
+def stage_firmware(args, root, scratch):
+    """Copy only catalog entries. Preserve the MCFG subtree used by tqftpserv."""
+    catalog = json.loads((HERE / "walleye-files.json").read_text(encoding="utf-8"))
+    if args.firmware_dir:
+        for item in [*catalog["files"], catalog["atheros"]]:
+            path = args.firmware_dir / item["target"]
+            if not path.resolve(strict=True).is_relative_to(args.firmware_dir.resolve()):
+                raise ValueError(f"Firmware points outside the selected tree. Check {item['target']}")
+            stage_file(root, item, path.read_bytes())
+        return
+
+    stage_file(root, catalog["atheros"], args.atheros_firmware.read_bytes())
+    if args.factory_zip:
+        read = factory_reader(args.factory_zip, catalog, scratch)
+    else:
+        partitions = {"vendor": args.vendor_dir, "modem": args.modem_dir}
+
+        def read(partition, source):
+            return directory_file(partitions[partition], source, partition == "modem")
+
+    for item in catalog["files"]:
+        stage_file(root, item, read(item["partition"], item["source"]))

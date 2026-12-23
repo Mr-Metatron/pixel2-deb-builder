@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+. /usr/libexec/pixel2-ui/panel.sh
+if [ "${PIXEL2_GREETER:-}" != 1 ]; then
+    # Seed missing defaults for accounts created before package installation.
+    config=${XDG_CONFIG_HOME:-$HOME/.config}
+    for component in sway waybar foot tmux; do
+        mkdir -p "$config/$component"
+        cp --update=none /etc/skel/.config/"$component"/* "$config/$component/"
+    done
+fi
+export XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland WLR_RENDERER=gles2
+export LC_ALL=C.UTF-8 FD_MESA_DEBUG=sysmem,noubwc
+rm -f "${XDG_RUNTIME_DIR:?}/pixel2-console-screen-off"
+
+cleanup_waybar
+trap cleanup_waybar EXIT
+
+stop_sway() {
+    trap '' HUP INT TERM
+    kill -TERM "$sway_pid" 2>/dev/null || :
+    wait "$sway_pid" || :
+    exit "$1"
+}
+
+# Keep Sway's terminal stdin while the wrapper waits for signals and exit.
+exec 3<&0
+env --default-signal=INT,QUIT -- sway "$@" <&3 3<&- &
+sway_pid=$!
+exec 3<&-
+trap 'stop_sway 129' HUP
+trap 'stop_sway 130' INT
+trap 'stop_sway 143' TERM
+wait "$sway_pid"

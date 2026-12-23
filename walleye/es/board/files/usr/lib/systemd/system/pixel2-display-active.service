@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply Adreno idle frequency clamp with the display on
+After=pixel2-graphics.service sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pixel2/pixel2-gpu-idle-clamp Y

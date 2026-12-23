@@ -1,0 +1,15 @@
+[Unit]
+Description=Disable Pixel 2 charging when shutdown begins
+DefaultDependencies=no
+After=pixel2-health.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/touch /run/pixel2-stop-charging
+
+[Install]
+WantedBy=sysinit.target

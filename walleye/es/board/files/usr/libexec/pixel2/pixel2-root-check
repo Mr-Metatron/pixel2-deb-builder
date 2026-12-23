@@ -1,0 +1,157 @@
+#!/usr/bin/python3
+"""Check LiveCD memory mounts, board identity, boot slot and watchdog ownership."""
+import argparse
+import grp
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import time
+
+HEARTBEAT = '/run/pixel2/watchdog-heartbeat'
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def read(path, limit=4096):
+    with Path(path).open('rb') as stream:
+        data = stream.read(limit + 1)
+    require(len(data) <= limit, 'Read limit exceeded: ' + str(path))
+    return data.decode().strip()
+
+
+def command(*arguments):
+    result = subprocess.run(arguments, capture_output=True, text=True, timeout=4)
+    require(result.returncode == 0 and len(result.stdout) <= 16384 and len(result.stderr) <= 4096,
+            'Preflight command failed: ' + arguments[0])
+    return result.stdout.strip()
+
+
+def root_identity():
+    require(os.geteuid() == 0 and os.uname().machine == 'aarch64'
+            and os.uname().nodename == 'walleye-server', 'Expected root on the ARM64 walleye server')
+    require(read('/etc/pixel2-server', 32) == 'walleye'
+            and 'google,walleye' in read('/proc/device-tree/compatible').split('\0'), 'Wrong board identity')
+    require(read('/proc/1/comm', 32) == 'systemd', 'The Debian service backend requires systemd PID 1')
+    require(read('/run/walleye-livecd') == '1' and not Path('/etc/pixel2-permanent').exists(),
+            'Expected a temporary LiveCD without a permanent boot grant')
+    timer = Path('/run/walleye-livecd-stage2-timeout')
+    if timer.exists():
+        require(60 <= int(read(timer)) <= 86400, 'Invalid stage-two timeout')
+    for mount, kind in (('/', 'overlay'), ('/run/livecd/live-ro', 'squashfs'),
+                        ('/run/livecd/live-rw', 'tmpfs'), ('/run/livecd/live-image', 'tmpfs'),
+                        ('/var/lib/docker', 'tmpfs')):
+        require(command('/usr/bin/findmnt', '-rn', '-o', 'FSTYPE', '--mountpoint', mount) == kind,
+                'Incorrect LiveCD mount: ' + mount)
+
+
+def manager_watchdog():
+    values = command('/usr/bin/systemctl', 'show', '--property=RuntimeWatchdogUSec',
+                     '--property=RebootWatchdogUSec', '--property=KExecWatchdogUSec')
+    properties = dict(line.split('=', 1) for line in values.splitlines())
+    require(properties.get('RuntimeWatchdogUSec') in ('0', '0us')
+            and properties.get('KExecWatchdogUSec') in ('0', '0us')
+            and properties.get('RebootWatchdogUSec') == '30s',
+            'Expected pixel2-health to own the runtime watchdog and a 30s PID 1 reboot watchdog')
+    for fd in Path('/proc/1/fd').iterdir():
+        try:
+            target = os.readlink(fd)
+        except FileNotFoundError:
+            continue
+        require(target not in ('/dev/watchdog', '/dev/watchdog0'), 'PID 1 already owns a watchdog FD')
+
+
+def slot():
+    root_identity()
+    active = command('/usr/bin/qbootctl', '-a')
+    require(active in ('Active slot: _a', 'Active slot: _b'), 'No active boot slot')
+    require(command('/usr/sbin/blockdev', '--getro', '/dev/disk/by-partlabel/userdata') == '1',
+            'LiveCD requires read-only userdata')
+    print(active)
+
+
+def health_ready(pid):
+    require(re.fullmatch(r'[1-9][0-9]*', pid) and int(pid) > 1, 'Missing health MainPID')
+    before = read('/proc/' + pid + '/stat').rsplit(')', 1)[1].split()[19]
+    deadline = time.monotonic() + 10
+    while True:
+        require(read('/proc/' + pid + '/stat').rsplit(')', 1)[1].split()[19] == before, 'Health MainPID was replaced')
+        try:
+            owned = os.stat('/proc/' + pid + '/fd/3')
+            expected = os.stat('/dev/watchdog0')
+            heartbeat = float(read(HEARTBEAT, 128).split()[0])
+            uptime = float(read('/proc/uptime', 128).split()[0])
+            ready = (stat.S_ISCHR(owned.st_mode) and owned.st_rdev == expected.st_rdev
+                     and read('/sys/class/watchdog/watchdog0/state', 32) == 'active'
+                     and read('/sys/class/watchdog/watchdog0/timeout', 32) == '30'
+                     and 0 <= uptime - heartbeat <= 15)
+        except FileNotFoundError:
+            ready = False
+        if ready:
+            manager_watchdog()
+            return
+        require(time.monotonic() < deadline, 'Health did not own watchdog0 and publish a fresh heartbeat')
+        time.sleep(0.1)
+
+
+def ssh_keys():
+    root_identity()
+    # First-boot enrollment creates a fresh host key in the RAM overlay.
+    for suffix, mode in (('', 0o600), ('.pub', 0o644)):
+        info = Path('/etc/ssh/ssh_host_ed25519_key' + suffix).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+                and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == mode
+                and 0 < info.st_size <= 65536, 'Missing or unsafe SSH host key metadata')
+
+
+def check_graphics_battery(temperature, capacity):
+    require(0 <= temperature < 420, 'Battery temperature is outside the graphics startup range')
+    require(30 <= capacity <= 100, 'LiveCD graphics require at least 30% battery')
+
+
+def graphics_preflight():
+    root_identity()
+    manager_watchdog()
+    for name in ('pixel2-health.service', 'pixel2-kmsg-persist.service', 'systemd-udevd.service', 'ssh.service'):
+        require(command('/usr/bin/systemctl', 'is-active', name) == 'active', 'Foundation unit is not active: ' + name)
+    uptime = float(read('/proc/uptime').split()[0])
+    heartbeat = float(read(HEARTBEAT).split()[0])
+    require(0 <= uptime - heartbeat <= 90, 'Health heartbeat is stale')
+    require(read('/sys/class/watchdog/watchdog0/state') == 'active'
+            and read('/sys/class/watchdog/watchdog0/timeout') == '30', 'Watchdog not active at 30 seconds')
+    check_graphics_battery(int(read('/sys/class/power_supply/bms/temp')),
+                           int(read('/sys/class/power_supply/bms/capacity')))
+    path = Path('/run/server-deadline')
+    if path.exists():
+        value = read(path, 16)
+        require(re.fullmatch('[0-9]+', value) and 300 <= int(value) <= 604800
+                and int(value) - uptime >= 180, 'Insufficient bounded trial time for graphics')
+    account = pwd.getpwuid(10000)
+    require(account.pw_gid == 10000, 'Missing LiveCD owner group')
+    groups = os.getgrouplist(account.pw_name, account.pw_gid)
+    require(all(grp.getgrnam(name).gr_gid in groups for name in ('video', 'render')),
+            'user must belong to the video and render groups')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('root', 'slot', 'health-ready', 'ssh-keys',
+                                        'graphics-preflight'))
+    parser.add_argument('pid', nargs='?')
+    args = parser.parse_args()
+    if args.action == 'root':
+        root_identity()
+        manager_watchdog()
+    elif args.action == 'health-ready':
+        health_ready(args.pid or '')
+    else:
+        globals()[args.action.replace('-', '_')]()
+
+
+if __name__ == '__main__':
+    main()

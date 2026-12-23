@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Verify the selected ES release and pack one private RAM session."""
+import hashlib
+import json
+import tarfile
+
+BOOT = "walleye-livecd-boot.img"
+DTBO = "walleye-mainline-dtbo.img"
+SQUASH = "walleye-debian13-console-base.squashfs"
+OVERLAY = "owner-overlay.tar"
+MANIFEST = "release-manifest.json"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify(directory, *, sending=False):
+    """Verify only the files needed to run the console, without downloading sources."""
+    manifest = directory / MANIFEST
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    if (data["schema"] != 2 or data["board"] != "walleye" or data["architecture"] != "arm64"
+            or data["usb_mode"] not in ("ncm", "rndis") or set(data["profiles"]) != {"console"}):
+        raise ValueError("Select the full ES LiveCD release for walleye. 请选择小屏 Pixel 2 的完整 ES 发行包。")
+
+    sums = (directory / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
+    revision = digest(manifest)
+    if f"{revision}  {MANIFEST}" not in sums:
+        raise ValueError("Release manifest checksum mismatch. 发行清单与校验文件不匹配。")
+    for name in (BOOT, DTBO, SQUASH):
+        path = directory / name
+        record = data["assets"][name]
+        if (not path.is_file() or not record["bytes"] or path.stat().st_size != record["bytes"]
+                or f"{record['sha256']}  {name}" not in sums):
+            raise ValueError(f"Missing or mismatched release file. 文件缺失或与清单不一致。 {name}")
+        # The sender checks the system image as it computes its wire digest.
+        if not (sending and name == SQUASH) and digest(path) != record["sha256"]:
+            raise ValueError(f"Release checksum mismatch. 校验失败。 {name}")
+    return revision, data["usb_mode"], data["assets"][SQUASH]["sha256"]
+
+
+def pack(root, archive_path):
+    """Normalize permissions independently of the owner's host umask."""
+    with tarfile.open(archive_path, "x", format=tarfile.GNU_FORMAT) as archive:
+        archive_path.chmod(0o600)
+        for path in sorted(root.rglob("*")):
+            name = path.relative_to(root).as_posix()
+            info = archive.gettarinfo(str(path), arcname=name)
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            if info.isdir():
+                info.mode = 0o700 if name == "etc/walleye/enroll" else 0o755
+            if info.isfile():
+                with path.open("rb") as stream:
+                    archive.addfile(info, stream)
+            else:
+                archive.addfile(info)

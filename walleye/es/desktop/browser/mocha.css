@@ -1,0 +1,22 @@
+window.browser { background: #1e1e2e; color: #cdd6f4; }
+.navigation { background: #181825; padding: 4px; }
+.navigation button {
+  min-height: 36px; min-width: 44px; padding: 0; margin: 0;
+  border: none; border-radius: 11px; background: transparent; color: #cdd6f4;
+  box-shadow: none; font: 21px "DejaVu Sans", sans-serif;
+}
+.navigation button:disabled { color: #6c7086; opacity: 1; }
+.navigation button:hover { background: #313244; }
+.navigation button.home { background: #313244; color: #b4befe; }
+.navigation entry {
+  min-width: 0; min-height: 0; margin: 0 4px; padding: 0 9px;
+  border-radius: 18px; border: 1px solid #313244; background: #242436;
+  color: #cdd6f4; font: 11.5px "JetBrains Mono", monospace; box-shadow: none;
+}
+.navigation entry:focus-within { border-color: #b4befe; }
+.navigation entry.error { border-color: #f38ba8; }
+.navigation button:focus-visible { outline: 2px solid #b4befe; outline-offset: -2px; }
+.browser progressbar, .browser progressbar trough, .browser progressbar progress {
+  min-height: 2px; min-width: 0; margin: 0; padding: 0; border: none; background: transparent;
+}
+.browser progressbar progress { background: #b4befe; }

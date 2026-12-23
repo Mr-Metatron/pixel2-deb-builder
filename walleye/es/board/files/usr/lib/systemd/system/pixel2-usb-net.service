@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the LiveCD management address after NetworkManager starts
+Requires=pixel2-usb.service NetworkManager.service
+After=pixel2-usb.service NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pixel2-usb-net status
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# Protect userdata during discovery even if the owner archive is missing.
+SUBSYSTEM=="block", ENV{PARTNAME}=="userdata", RUN+="/usr/sbin/blockdev --setro $devnode"

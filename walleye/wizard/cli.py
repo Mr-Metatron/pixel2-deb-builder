@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Local preparation and USB transfer for a preconfigured walleye boot slot."""
+import argparse
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from . import release
+
+KIT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(KIT / "public-provisioning"), str(KIT / "byof-firmware-extractor")]
+from owner_overlay import password_hash, public_key, write_livecd_overlay
+from walleye_firmware import stage_firmware
+
+
+def read_password(path, tr):
+    if path:
+        mode = path.lstat().st_mode
+        if not stat.S_ISREG(mode) or mode & 0o077:
+            raise ValueError(tr("Choose a private password file and run chmod 600 on it.",
+                                "请选择本机密码文件，并用 chmod 600 限制访问权限。"))
+        return path.read_text(encoding="utf-8").removesuffix("\n")
+    if not sys.stdin.isatty():
+        raise ValueError(tr("Use a terminal or supply --password-file.",
+                            "请在终端中输入密码或指定 --password-file。"))
+    password = getpass(tr("Set the phone login password  ", "设置手机登录密码  "))
+    if password != getpass(tr("Repeat the password  ", "再次输入密码  ")):
+        raise ValueError(tr("Passwords differ.", "两次密码不一致。"))
+    return password
+
+
+def prepare(args, tr):
+    work = args.work_dir
+    if work.exists() or work.is_symlink():
+        raise ValueError(tr("Choose a new, unused --work-dir.", "请为这次试用指定新的 --work-dir 目录。"))
+    print(tr("Checking release files…", "正在核对发行文件…"), flush=True)
+    revision, usb_mode, _ = release.verify(args.release_dir)
+    key = public_key(args.authorized_key)
+    hashed = password_hash(read_password(args.password_file, tr))
+    print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
+    work.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work.parent) as folder:
+        scratch = Path(folder)
+        root = scratch / "root"
+        stage_firmware(args, root, scratch)
+        trial_id = write_livecd_overlay(root, hashed, key, usb_mode, args.timezone)
+        result = scratch / "session"
+        result.mkdir(mode=0o700)
+        release.pack(root, result / release.OVERLAY)
+        record = dict(release_sha256=revision, trial_id=trial_id, usb_mode=usb_mode)
+        (result / "session.json").write_text(json.dumps(record, indent=2) + "\n", encoding="ascii")
+        (result / "known_hosts").touch(mode=0o600)
+        result.rename(work)
+
+    print(tr(f"Ready for {usb_mode.upper()}. Keep {work} private.",
+             f"已按 {usb_mode.upper()} 准备完成。请将 {work} 留在本机。"))
+    print(tr("Use only a walleye already set up with the matching Linux DTBO. See wizard/README.md.",
+             "仅适用于已配置对应 Linux DTBO 的小屏 Pixel 2。使用前请阅读 wizard/README.md。"))
+
+
+def send(args, tr):
+    revision, usb_mode, digest = release.verify(args.release_dir, sending=True)
+    session = json.loads((args.work_dir / "session.json").read_text(encoding="ascii"))
+    if session["release_sha256"] != revision or session["usb_mode"] != usb_mode:
+        raise ValueError(tr("Prepare a new session with the selected release.",
+                            "请用选定的发行包重新准备试用目录。"))
+    overlay = args.work_dir / release.OVERLAY
+    with tarfile.open(overlay, "r:") as archive:
+        trial_id = archive.extractfile("etc/walleye/ram-trial-id").read().decode("ascii").strip()
+        if trial_id != session["trial_id"]:
+            raise ValueError(tr("The selected owner archive belongs to another session.",
+                                "这个机主包属于另一次试用。"))
+    command = [sys.executable, "-B", KIT / "livecd/send-livecd-over-usb.py",
+               "--squashfs", args.release_dir / release.SQUASH, "--squashfs-sha256", digest,
+               "--overlay-tar", overlay, "--wait-seconds", str(args.wait_seconds)]
+    if args.dry_run:
+        command.append("--dry-run")
+    subprocess.run(command, check=True)
+    if not args.dry_run:
+        print(tr("System handed off. Wait for the login screen and sign in as user.",
+                 "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Pixel 2 ES LiveCD · Prepare and send an in-memory session. 准备并发送内存试用包。")
+    language = os.environ.get("LC_ALL") or os.environ.get("LANG", "")
+    parser.add_argument("--lang", choices=["en", "zh"], default="zh" if language.startswith("zh") else "en")
+    actions = parser.add_subparsers(dest="action", required=True)
+    prepare_cmd = actions.add_parser("prepare", help="Prepare locally without a phone · 在电脑上准备，不连接手机")
+    send_cmd = actions.add_parser("send", help="Send to the USB receiver · 发送到已启动的 USB 接收器")
+    for cmd in (prepare_cmd, send_cmd):
+        cmd.add_argument("--release-dir", required=True, type=Path, help="Release files · 发行文件目录")
+        cmd.add_argument("--work-dir", required=True, type=Path, help="Private session · 私有试用目录")
+    sources = prepare_cmd.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--factory-zip", type=Path, help="Original walleye RP1A.201005.004.A1 ZIP · 原厂压缩包")
+    sources.add_argument("--vendor-dir", type=Path, help="Extracted vendor root · 已解包的 vendor 根目录")
+    sources.add_argument("--firmware-dir", type=Path, help="Complete ES firmware tree with usr/ · 已备齐的固件树")
+    prepare_cmd.add_argument("--modem-dir", type=Path, help="Extracted modem root · 已解包的 modem 根目录")
+    prepare_cmd.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin")
+    prepare_cmd.add_argument("--authorized-key", type=Path, required=True, help="OpenSSH public key · SSH 公钥文件")
+    prepare_cmd.add_argument("--password-file", type=Path, help="One local password line, mode 600 · 单行密码文件")
+    prepare_cmd.add_argument("--timezone", default="UTC", help="IANA time zone · 时区名称")
+    send_cmd.add_argument("--wait-seconds", type=int, default=170, help="USB wait time · 等待 USB 的秒数")
+    send_cmd.add_argument("--dry-run", action="store_true", help="Check without connecting · 仅检查文件")
+    args = parser.parse_args()
+
+    def tr(en, zh):
+        return zh if args.lang == "zh" else en
+
+    if args.action == "prepare":
+        if bool(args.modem_dir) != bool(args.vendor_dir):
+            parser.error(tr("Use --modem-dir and --vendor-dir together.",
+                            "请同时提供 --modem-dir 和 --vendor-dir。"))
+        if args.firmware_dir and args.atheros_firmware:
+            parser.error(tr("The complete firmware tree already supplies firmware-5.bin.",
+                            "完整固件树需自带 firmware-5.bin，无需再传入 --atheros-firmware。"))
+        if not args.firmware_dir and not args.atheros_firmware:
+            parser.error(tr("Use --atheros-firmware with factory or partition inputs.",
+                            "使用原厂包或分区目录时，请指定 --atheros-firmware。"))
+        prepare(args, tr)
+    else:
+        send(args, tr)

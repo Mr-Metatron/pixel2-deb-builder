@@ -7,7 +7,10 @@ import re
 import sys
 
 TEXT_TYPES = {".py", ".sh", ".S", ".dts", ".yml", ".md", ".json", ".config", ".service"}
-TEXT_NAMES = {"LICENSE", "COPYING"}
+TEXT_TYPES.update({".c", ".conf", ".css", ".env", ".html", ".ini", ".js", ".jsonc", ".link",
+                   ".rules", ".timer", ".toml", ".txt", ".ui", ".yaml"})
+TEXT_NAMES = {"LICENSE", "COPYING", "config", "control", "copyright", "environments",
+              "postinst", "postrm", "preinst", "prerm"}
 RULES = {
     "radio address": r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])",
     "device-tree address bytes": r"(?i)(?:local-bd-address|local-mac-address|mac-address)\s*=\s*\[\s*(?:[0-9a-f]{2}\s+){5}[0-9a-f]{2}\s*\]",
@@ -28,6 +31,8 @@ def scan(root, forbidden):
         rel = str(path.relative_to(root))
         if path.is_symlink() or (
             not path.is_dir() and path.suffix not in TEXT_TYPES and path.name not in TEXT_NAMES
+            and not (path.name.startswith("pixel2-") and not path.suffix and path.is_file()
+                     and path.read_bytes().startswith(b"#!"))
         ):
             failures.append((rel, "unexpected artifact or link"))
             continue
@@ -42,7 +47,13 @@ def scan(root, forbidden):
         if "\0" in content:
             failures.append((rel, "binary data"))
         for name, pattern in PATTERNS.items():
-            if pattern.search(content):
+            # Network definitions in access-control code are public RFC 1918
+            # ranges. Continue to reject addresses inside each range.
+            checked = content
+            if name == "private IPv4":
+                for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+                    checked = checked.replace(f'"{network}"', "")
+            if pattern.search(checked):
                 failures.append((rel, name))
         if any(word in content.casefold() for word in forbidden):
             failures.append((rel, "private denylist match"))

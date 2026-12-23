@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+[ "$1" = upgrade ] && dpkg --compare-versions "$2" lt 0.2.0-1 || exit 0
+for file in sway/config waybar/config.jsonc waybar/style.css foot/foot.ini; do
+    source=/etc/skel/.config/$file
+    if [ -f "$source" ]; then
+        install -Dm644 "$source" "/var/lib/pixel2-embedded-ui/previous/${file##*/}"
+    fi
+done

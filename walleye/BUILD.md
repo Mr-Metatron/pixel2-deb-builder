@@ -1,0 +1,54 @@
+# Build the ES LiveCD
+
+The manual **Build Pixel 2 ES LiveCD** workflow runs on a native ARM64 runner. Its default output is a workflow artifact. Selecting `publish_release` or pushing a `walleye-v*` tag also creates a draft. A maintainer publishes separately.
+
+The kernel input job retrieves the pinned package and verifies it before handing it to a read-only build job. This package and its build recipe also travel in the source volumes. Changing the desktop does not require rebuilding the kernel.
+
+The [Debian software list](release-ci/debian-packages.txt) pins the base, security updates and Mesa backports. The container and target use the same signed snapshot. [Package inputs](release-ci/package-inputs.json) record the third-party artifacts. [Go inputs](release-ci/go-inputs.json) identify the module archives for sing-box and Compose. Two of these archives omit upstream Windows executables. Their entries record both the original digest and the filtered contents. The Cronet module includes ARM64 libraries and is accompanied by the matching upstream source revision. The project keeps prebuilt upstream inputs such as Docker CE and its plugins. The archive supports image assembly from those inputs, without claiming a byte-identical from-source build of each third-party binary.
+
+The first-login test creates a fresh owner and SSH keys in a disposable tree after compression. It checks PAM and signs in over loopback in an isolated namespace. A separate audit extracts the final system, checks the kernel, USB mode, privacy and package inventory, and compares the owner tools with the archived source.
+
+## Verify an entire release
+
+Use the source checkout for the same build revision on Linux with Python 3.11+, dpkg, systemd, device-tree-compiler, cpio, unpack_bootimg and squashfs-tools installed. Only verify trusted artifacts as root. The auditor needs to preserve package file ownership and device nodes.
+
+```sh
+(cd download && sha256sum --check --strict SHA256SUMS.txt)
+sudo unshare --net -- python3 -B walleye/release-ci/verify-release-clean.py release ./download
+```
+
+### Rebuild from a verified download
+
+Use a native ARM64 Linux host with Bash, Docker and jq. Start with a trusted, verified release in `download/`. The build needs network access to the signed Debian snapshot for distribution packages. It reuses the archived project packages and corresponding sources, including the kernel, without a GitHub token.
+
+```bash
+set -euo pipefail
+test "$(uname -m)" = aarch64
+assets=$(realpath download)
+build=$(mktemp -d "$PWD/walleye-build.XXXXXXXX")
+mkdir "$build"/{kit,work,release}
+for volume in "$assets"/walleye-sources-*.tar; do
+    tar -xf "$volume" -C "$build/work"
+done
+ln "$build/work/project/kit.tar.gz" "$build/work/kit.tar.gz"
+tar -xzf "$build/work/kit.tar.gz" -C "$build/kit"
+manifest="$assets/release-manifest.json"
+KIT_COMMIT=$(jq -er '.upstreams.kit.commit' "$manifest")
+KIT_REPOSITORY=$(jq -er '.upstreams.kit.url | sub("^https://github.com/"; "")' "$manifest")
+SOURCE_DATE_EPOCH=$(jq -er '.source_date_epoch' "$manifest")
+USB_MODE=$(jq -er '.usb_mode' "$manifest")
+BUILD_IMAGE=$(jq -er '.build_image' "$manifest")
+export KIT_COMMIT KIT_REPOSITORY SOURCE_DATE_EPOCH USB_MODE BUILD_IMAGE
+docker run --rm --privileged --platform linux/arm64 \
+    --mount "type=bind,source=$build/kit,target=/kit,readonly" \
+    --mount "type=bind,source=$build/work,target=/work" \
+    --mount "type=bind,source=$build/release,target=/release" \
+    --mount type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/run/bootstrap-ca.crt,readonly \
+    -e KIT_COMMIT -e KIT_REPOSITORY -e SOURCE_DATE_EPOCH -e USB_MODE -e BUILD_IMAGE \
+    "$BUILD_IMAGE" bash /kit/walleye/release-ci/build-in-container.sh
+printf 'Rebuilt files in %s/release\n' "$build"
+```
+
+### License notices
+
+Original image build scripts and documentation are [GPL-3.0-only](LICENSE). The [return helper](public-provisioning/return-bootloader.S) retains its MIT notice. The kernel, Debian packages and [third-party assets](release-ci/board/NOTICES.md) retain their respective licenses. Distribute the matching source volumes with any published binaries.

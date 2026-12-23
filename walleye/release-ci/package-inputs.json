@@ -1,0 +1,233 @@
+{
+  "packages": {
+    "containerd.io": {
+      "file": "containerd.io_2.4.2-4~debian.13~trixie_arm64.deb",
+      "origin": "docker",
+      "sha256": "057450cec423651ad5343542247bb54604158930d6622d8a3c358bcb65d34b1a",
+      "sources": {
+        "containerd-2.4.2.tar.gz": {
+          "sha256": "e38df0eeb40d2304f3450edb148aee838cb0a57f3976a47c78870f92c80f1796",
+          "url": "https://codeload.github.com/containerd/containerd/tar.gz/b7a25261e029d68978bbf290df0a62fc819b3c51"
+        },
+        "docker-packaging-containerd-2.4.2-89.tar.gz": {
+          "sha256": "af659ef64fe470df8b8d9e44da548354162e1b367cea32651bbb7799876baf81",
+          "url": "https://codeload.github.com/docker/packaging/tar.gz/030eafa74193cff11749f1f7f7d9340fc51b2988"
+        },
+        "runc-1.5.3.tar.gz": {
+          "sha256": "ce378072179f55547e944e4c54fb7f6085ec496b23a76882aeaed105a37095a3",
+          "url": "https://codeload.github.com/opencontainers/runc/tar.gz/46365c62967c76a765a5e347f48f0c7b3b571fe9"
+        }
+      },
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/containerd.io_2.4.2-4~debian.13~trixie_arm64.deb"
+    },
+    "diag-router": {
+      "file": "diag-router_0.4.0+git.23c12c1-2_arm64.deb",
+      "origin": "builder",
+      "sha256": "3b5996559282534549eaee0b9cb873d4e2eece5b14d1b853a307d13245a8c789",
+      "sources": {
+        "diag-router.tar.gz": {
+          "sha256": "eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35",
+          "url": "https://github.com/linux-msm/diag/archive/23c12c167e93215853af4e59c021551767f6fec8.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/diag-router_0.4.0+git.23c12c1-2_arm64.deb"
+    },
+    "docker-buildx-plugin": {
+      "file": "docker-buildx-plugin_0.39.1-1~debian.13~trixie_arm64.deb",
+      "origin": "docker",
+      "sha256": "bb17bfd58460c201fd37cf3db51f05934d29397b120e380c076be41457d48522",
+      "sources": {
+        "docker-buildx-0.39.1.tar.gz": {
+          "sha256": "86db4fecb0ca6ebddfbc00a28de2b922c11777168262d87687ad4d89b4d72cb4",
+          "url": "https://codeload.github.com/docker/buildx/tar.gz/334b63fe2bb0f0e89a8fd067704a0d113f57ec25"
+        },
+        "docker-packaging-buildx-0.39.1-64.tar.gz": {
+          "sha256": "347ef7ca9b10b0ec401abdbdc48a69eadc1904d6bf373a7a757d69fd225bdde8",
+          "url": "https://codeload.github.com/docker/packaging/tar.gz/0be243bcc06bedaeb70187374d2658a3b0a16717"
+        }
+      },
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-buildx-plugin_0.39.1-1~debian.13~trixie_arm64.deb"
+    },
+    "docker-ce": {
+      "file": "docker-ce_29.9.3-1~debian.13~trixie_arm64.deb",
+      "origin": "docker",
+      "sha256": "0cc4cb6af66109246efaf472d309d6616f352fb1528c872c5b44b7ecd17797d9",
+      "sources": {
+        "docker-ce-packaging-6ffa401ae00a.tar.gz": {
+          "sha256": "18677a520eebde84cf7a59732259775f06c20bd2d29d14cfd3391a8b82035899",
+          "url": "https://codeload.github.com/docker/docker-ce-packaging/tar.gz/6ffa401ae00a0af7c5944bf0ef7fc84d4716b9a9"
+        },
+        "docker-cli-29.9.3.tar.gz": {
+          "sha256": "36d502ba53623c50c51fe44f916aeff4c4051b1132aabde2e8982895d0361651",
+          "url": "https://codeload.github.com/docker/cli/tar.gz/5457199aa57c45e990c59c89cab5f02b817238d7"
+        },
+        "moby-29.9.3.tar.gz": {
+          "sha256": "0a58b26c1d14415c24c96b26423d53490d9e869aa26649fd820df8f74aaa6691",
+          "url": "https://codeload.github.com/moby/moby/tar.gz/70efc0e31da3a115fc87574d1b786fa2b867c346"
+        },
+        "tini-0.19.0.tar.gz": {
+          "sha256": "79daf78f1107b26c0252e979038215d86a937c2dee98232d28a88c61e3e4ff2a",
+          "url": "https://codeload.github.com/krallin/tini/tar.gz/de40ad007797e0dcd8b7126f27bb87401d224240"
+        }
+      },
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-ce_29.9.3-1~debian.13~trixie_arm64.deb"
+    },
+    "docker-ce-cli": {
+      "file": "docker-ce-cli_29.9.3-1~debian.13~trixie_arm64.deb",
+      "origin": "docker",
+      "sha256": "33d2004c19254a4eca1425f53cc4493d9a1d230d6d85428e6a5bdab0381832b5",
+      "sources": {
+        "docker-ce-packaging-6ffa401ae00a.tar.gz": {
+          "sha256": "18677a520eebde84cf7a59732259775f06c20bd2d29d14cfd3391a8b82035899",
+          "url": "https://codeload.github.com/docker/docker-ce-packaging/tar.gz/6ffa401ae00a0af7c5944bf0ef7fc84d4716b9a9"
+        },
+        "docker-cli-29.9.3.tar.gz": {
+          "sha256": "36d502ba53623c50c51fe44f916aeff4c4051b1132aabde2e8982895d0361651",
+          "url": "https://codeload.github.com/docker/cli/tar.gz/5457199aa57c45e990c59c89cab5f02b817238d7"
+        }
+      },
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-ce-cli_29.9.3-1~debian.13~trixie_arm64.deb"
+    },
+    "docker-compose-plugin": {
+      "file": "docker-compose-plugin_5.8.1-1~debian.13~trixie_arm64.deb",
+      "origin": "docker",
+      "sha256": "9a1f6fa6c63624a88f0e4eee40ed727e9e31de934e98462f4ece68b37ab4f016",
+      "sources": {
+        "docker-compose-5.8.1.tar.gz": {
+          "sha256": "186a0cd4ba95a5a9b98f4768d86d3ea29b9e8d96ec09df0eec50f4bf6be8deaf",
+          "url": "https://codeload.github.com/docker/compose/tar.gz/60046ef6022f64924562cb01806aaee0353ea5a1"
+        },
+        "docker-packaging-compose-5.8.1-66.tar.gz": {
+          "sha256": "07fae8ad51354c0a2e1ba264a4ae8787e3d8932482868096eb3e04172ad255de",
+          "url": "https://codeload.github.com/docker/packaging/tar.gz/7cae4d1f97c80dddd3de76e48638e1dabb1bf201"
+        }
+      },
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-compose-plugin_5.8.1-1~debian.13~trixie_arm64.deb"
+    },
+    "fonts-jetbrains-mono-nerd": {
+      "file": "fonts-jetbrains-mono-nerd_3.5.1-1_all.deb",
+      "origin": "builder",
+      "sha256": "643b29488ce9dad1613b660a7a3bd7943d37450136ab71f9329ab320c7e02e38",
+      "sources": {
+        "JetBrainsMono-3.5.1.tar.xz": {
+          "sha256": "04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf",
+          "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/fonts-jetbrains-mono-nerd_3.5.1-1_all.deb"
+    },
+    "gtklock-virtkb-module": {
+      "file": "gtklock-virtkb-module_4.0.0+git20251029.fafbef7-2_arm64.deb",
+      "origin": "builder",
+      "sha256": "9161d8f2e9cbbcf8c20808aef885405f8823f406345324e0d58147f30d0a20b1",
+      "sources": {
+        "gtklock-virtkb-module-fafbef7.tar.gz": {
+          "sha256": "fe2d2cf9730b43989a717e4bec763d49b8fac00305a3a08528d6282f91d7cc50",
+          "url": "https://github.com/progandy/gtklock-virtkb-module/archive/fafbef742c582be361306ccf2d0b45cc1a09136d.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/gtklock-virtkb-module_4.0.0+git20251029.fafbef7-2_arm64.deb"
+    },
+    "mihomo": {
+      "file": "mihomo_1.19.34-2_arm64.deb",
+      "origin": "builder",
+      "sha256": "bc325c44fbba6123f0edb0b6a08a1620e82263c8b54bdd48199f11eb8e6afc97",
+      "sources": {
+        "mihomo-1.19.34-vendor.tar.gz": {
+          "sha256": "a0a27ab5917d4744a652c68a90cc3ca196a0d1c7f1b66cd3fa3b2933ff6c3dc0",
+          "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/vendor.tar.gz"
+        },
+        "mihomo-1.19.34.tar.gz": {
+          "sha256": "db0cc4145fe4024e9c2386bd4768bf23a69c8789610d56d7243819e2f77c0cfe",
+          "url": "https://github.com/MetaCubeX/mihomo/archive/0455d0d28c4526937380505153e65a843d8612e8.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/mihomo_1.19.34-2_arm64.deb"
+    },
+    "pixel2-control-centerd": {
+      "file": "pixel2-control-centerd_1.0.0-6_arm64.deb",
+      "origin": "builder",
+      "sha256": "915c79c17eb93e220debcd2158de7e23d04d0f753dc997ad4259a583d98fbb0e",
+      "sources": {},
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/pixel2-control-centerd_1.0.0-6_arm64.deb"
+    },
+    "qbootctl": {
+      "file": "qbootctl_0.2.2-1_arm64.deb",
+      "origin": "builder",
+      "sha256": "a1cfc5c4bab460ea58c99b5a76a093bf6f9e083ff309caee304acc40b12578d4",
+      "sources": {
+        "qbootctl.tar.gz": {
+          "sha256": "9dc68fdc00309dacedaf5077d83c673f531c4abce37a65453830455b8de8b67b",
+          "url": "https://github.com/linux-msm/qbootctl/archive/39a6e6daaf029fb0a083777679a15ea2c18f72de.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/qbootctl_0.2.2-1_arm64.deb"
+    },
+    "sing-box": {
+      "file": "sing-box_1.14.5-2_arm64.deb",
+      "origin": "builder",
+      "sha256": "d3c0bc39100575ca3531f235829f29b7585645730b229e8e2842adf511fb0c71",
+      "sources": {
+        "sing-box-1.14.5.tar.gz": {
+          "sha256": "6e588088ae615a9cd6e201c0f83c2d657817f3d862d892cab92e95138ab49950",
+          "url": "https://github.com/SagerNet/sing-box/archive/a6844a780ba173e189a018d0ac62df67cd50b8e9.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/sing-box_1.14.5-2_arm64.deb"
+    },
+    "swclock-offset": {
+      "file": "swclock-offset_0.3.0-2_all.deb",
+      "origin": "builder",
+      "sha256": "3879fd5618e0afe0313d03a723c35b4c94ee93dd3072f56e77aea69359f99250",
+      "sources": {
+        "swclock-offset.tar.gz": {
+          "sha256": "779e7bfe70f75171a7261163812b2fc49fb5b3bb3d0cb2a1666961b19a1e764f",
+          "url": "https://gitlab.postmarketos.org/postmarketOS/swclock-offset/-/archive/0.3.0/swclock-offset-0.3.0.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/swclock-offset_0.3.0-2_all.deb"
+    },
+    "tqftpserv": {
+      "file": "tqftpserv_1.1.1+walleye1-2_arm64.deb",
+      "origin": "builder",
+      "sha256": "becd83d821d92001cf5e477325edc01d1c57207ed9c9f9d90a3e456c023ca30a",
+      "sources": {
+        "tqftpserv.tar.gz": {
+          "sha256": "e0f94d7a5a69a86987fc3213ffa4493f09bafb4289195f8a5d5366fc3b3ecb58",
+          "url": "https://github.com/linux-msm/tqftpserv/archive/0bf5b98c24229b0042554d99bb1509d813219f36.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/tqftpserv_1.1.1+walleye1-2_arm64.deb"
+    },
+    "wvkbd": {
+      "file": "wvkbd_0.21-3_arm64.deb",
+      "origin": "builder",
+      "sha256": "96705b7d9a2660c67582eef4676d9945d7e6599c2ad9b655c85617ae99c0da7b",
+      "sources": {
+        "wvkbd.tar.gz": {
+          "sha256": "2b8cc2201ca9f334f322a3d675f9290b9b18bed8d7a12bdd5f9766cc9a21ad05",
+          "url": "https://github.com/jjsullivan5196/wvkbd/archive/f7e9ea3a7565decd0d120861c1cb36a7b6836244.tar.gz"
+        }
+      },
+      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/wvkbd_0.21-3_arm64.deb"
+    }
+  },
+  "zashboard": {
+    "NotoEmoji-2.047-OFL.txt": {
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "url": "https://raw.githubusercontent.com/googlefonts/noto-emoji/60ac8a9e2f287318f0fd667e09208b8a9dd13453/fonts/LICENSE"
+    },
+    "Twemoji-0.7.0-LICENSE.md": {
+      "sha256": "64419edc28e9163204c3be73f835a8dfc34cd6c9b8f7d067bb685f119f839a99",
+      "url": "https://raw.githubusercontent.com/mozilla/twemoji-colr/c0460fdb2654dee584e75c4913bfa9fd2f873338/LICENSE.md"
+    },
+    "zashboard-3.30.0-no-fonts.zip": {
+      "sha256": "ec794e7c4daf4c839ecbc0a1292fdaf7bc7a6e3e4a4ce284db2b32379145c278",
+      "url": "https://github.com/Zephyruso/zashboard/releases/download/v3.30.0/dist-no-fonts.zip"
+    },
+    "zashboard-3.30.0.tar.gz": {
+      "sha256": "a67ed415e7de1def3cef7947b8e406b06e8e3aa0173a9808844e7cf3e7e063fa",
+      "url": "https://github.com/Zephyruso/zashboard/archive/bf4f00bb8d905f8a78f627af7cf84457c4db53c4.tar.gz"
+    }
+  }
+}

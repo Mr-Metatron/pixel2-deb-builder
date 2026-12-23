@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+previous=/var/lib/pixel2-embedded-ui/previous
+[ "$1" = configure ] && [ -d "$previous" ] || exit 0
+for file in sway/config waybar/config.jsonc waybar/style.css foot/foot.ini; do
+    saved="$previous/${file##*/}"
+    if [ -f "$saved" ] && id user >/dev/null 2>&1; then
+        runuser -u user -- sh -ec '
+            target="$HOME/.config/$1"
+            if [ ! -L "$target" ] && cmp -s "$2" "$target"; then
+                cp "/etc/skel/.config/$1" "$target"
+            fi
+        ' sh "$file" "$saved"
+    fi
+    rm -f "$saved"
+done
+rmdir "$previous" "${previous%/*}"

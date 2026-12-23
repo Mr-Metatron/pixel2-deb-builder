@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable the WCN3990 keyboard controller on demand
+Requires=pixel2-health.service
+After=pixel2-health.service
+Before=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=pixel2-bluetooth
+ExecStart=/usr/sbin/modprobe -C /dev/null -a pwrseq_core bluetooth btqca hci_uart hidp
+ExecStart=/usr/bin/udevadm wait --initialized=no --timeout=12 /sys/class/bluetooth/hci0

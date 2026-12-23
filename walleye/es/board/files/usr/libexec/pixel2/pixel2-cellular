@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Prepare and release the IPA data interface for the cellular service."""
+import argparse
+from pathlib import Path
+import subprocess
+
+
+POWER = Path('/sys/bus/platform/devices/1e40000.ipa/power/control')
+SAVED_POWER = Path('/run/pixel2-cellular-ipa-power')
+IPA_LOAD_ATTEMPT = Path('/run/pixel2-cellular-ipa-load-attempt')
+NET = Path('/sys/class/net/rmnet_ipa0')
+MODULES = ('ipa', 'rmnet')
+
+
+def prepare():
+    if IPA_LOAD_ATTEMPT.exists():
+        raise RuntimeError('Restart the phone before loading IPA a second time')
+    services = ['pixel2-health', 'ssh', 'pixel2-kmsg-persist', 'pixel2-mss']
+    if (Path('/sys/class/watchdog/watchdog0/state').read_text().strip() != 'active' or
+            subprocess.check_output(['systemctl', 'is-active', *services], text=True,
+                                    timeout=5).splitlines() != ['active'] * len(services)):
+        raise RuntimeError('The watchdog and management services must be active')
+    if any((Path('/sys/module') / name).is_dir() for name in MODULES):
+        raise RuntimeError('Cellular modules are already in use')
+    previous = POWER.read_text().strip()
+    if previous not in ('auto', 'on'):
+        raise RuntimeError('Unknown IPA power policy: ' + previous)
+    with SAVED_POWER.open('x') as state:
+        state.write(previous + '\n')
+    POWER.write_text('on\n')
+    # A second probe after unloading IPA reset walleye. /run lasts one boot.
+    IPA_LOAD_ATTEMPT.touch(exist_ok=False)
+    subprocess.run(['modprobe', '--ignore-install', MODULES[0], 'stop_on_suspend=1'], check=True, timeout=25)
+    subprocess.run(['modprobe', '--ignore-install', MODULES[1]], check=True, timeout=25)
+    if Path('/sys/module/ipa/parameters/stop_on_suspend').read_text().strip() != 'Y':
+        raise RuntimeError('IPA stop on suspend is disabled')
+    subprocess.run(['udevadm', 'wait', '--timeout=10', str(NET)], check=True, timeout=15)
+
+
+def release():
+    if not SAVED_POWER.exists():
+        return
+    previous = SAVED_POWER.read_text().strip()
+    if previous not in ('auto', 'on'):
+        raise RuntimeError('Invalid saved IPA power policy')
+    if NET.exists():
+        subprocess.run(['ip', 'link', 'set', NET.name, 'down'], check=True, timeout=12)
+    for name in reversed(MODULES):
+        if (Path('/sys/module') / name).is_dir():
+            subprocess.run(['rmmod', name], check=True, timeout=45)
+    POWER.write_text(previous + '\n')
+    SAVED_POWER.unlink()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['prepare', 'release'])
+    action = parser.parse_args().action
+    if action == 'prepare':
+        prepare()
+    else:
+        release()

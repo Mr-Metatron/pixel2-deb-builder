@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""Show or set the Pixel 2 battery charge mode."""
+import argparse
+import json
+import os
+import time
+
+from pixel2_charge_mode import ChargeMode, PERSISTENT_MODES, TRAVEL_MODE
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action')
+    status = commands.add_parser('status', help='show the active mode')
+    status.add_argument('--json', action='store_true', help='include USB budget and bypass protection')
+    set_mode = commands.add_parser('set', help='set the active mode as root')
+    set_mode.add_argument('mode', choices=(*PERSISTENT_MODES, TRAVEL_MODE, 'on-hold'))
+    parser.add_argument('--health-policy', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--health-modes', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if (args.health_policy or args.health_modes) and args.action:
+        parser.error('--health-policy does not take a command')
+    if (args.action == 'set' or args.health_policy or args.health_modes) and os.geteuid() != 0:
+        parser.error('root is required to change charge mode state')
+
+    modes = ChargeMode()
+    now = time.clock_gettime(time.CLOCK_BOOTTIME)
+    if args.action == 'set':
+        modes.set_mode('bypass' if args.mode == 'on-hold' else args.mode, now)
+        print(args.mode)
+    elif args.health_policy or args.health_modes:
+        with modes.lock():
+            selected, effective = modes.selected_and_effective(now, update=True)
+            print(selected + ' ' + effective if args.health_modes else effective)
+    elif args.action == 'status' and args.json:
+        print(json.dumps(modes.details(now), ensure_ascii=False))
+    else:
+        print(modes.selected_and_effective(now)[1])
+
+
+if __name__ == '__main__':
+    main()

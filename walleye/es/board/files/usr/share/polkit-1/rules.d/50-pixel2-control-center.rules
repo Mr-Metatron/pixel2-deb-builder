@@ -1,0 +1,18 @@
+polkit.addRule(function(action, subject) {
+    if (!subject.local || !subject.active || subject.user !== "user")
+        return;
+    if (["org.freedesktop.login1.reboot", "org.freedesktop.login1.reboot-multiple-sessions",
+         "org.freedesktop.login1.power-off", "org.freedesktop.login1.power-off-multiple-sessions"].indexOf(action.id) !== -1)
+        return polkit.Result.YES;
+    if (action.id !== "org.freedesktop.systemd1.manage-units")
+        return;
+    var unit = action.lookup("unit"), verb = action.lookup("verb");
+    if (["pixel2-cellular.service", "pixel2-bluetooth.service"].indexOf(unit) !== -1 &&
+        ["start", "stop"].indexOf(verb) !== -1)
+        return polkit.Result.YES;
+    if (verb === "start" &&
+        ["pixel2-control-center@observe.service", "pixel2-control-center@charging-on.service",
+         "pixel2-control-center@charging-off.service", "pixel2-control-center@hotspot-on.service",
+         "pixel2-control-center@hotspot-off.service"].indexOf(unit) !== -1)
+        return polkit.Result.YES;
+});

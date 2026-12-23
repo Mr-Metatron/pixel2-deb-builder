@@ -1,0 +1,9 @@
+Package: pixel2-embedded-ui
+Version: 0.2.0-2+live1
+Section: x11
+Priority: optional
+Architecture: all
+Maintainer: Pixel 2 Linux project <noreply@localhost>
+Depends: pixel2-walleye-base (>= 1.1-2), dbus-daemon, dbus-user-session, sway, swayidle, swaybg, waybar, foot, tmux, wvkbd (>= 0.21-3), python3-gi, gir1.2-gtk-4.0, gir1.2-webkit-6.0, gir1.2-javascriptcoregtk-6.0, gir1.2-soup-3.0, epiphany-browser, greetd, gtkgreet, gtklock (>= 4.0), gtklock-userinfo-module, gtklock-virtkb-module, accountsservice, fonts-jetbrains-mono-nerd, fonts-jetbrains-mono, fonts-font-awesome, fonts-noto-cjk, fonts-noto-color-emoji, fonts-symbola, jq, python3, iproute2, procps, util-linux, systemd, libpam-systemd, libgl1-mesa-dri
+Description: Pixel 2 touch terminal and graphical login
+ Sway console, terminal keyboard, session lock and server status display.

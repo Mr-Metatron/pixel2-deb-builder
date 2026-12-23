@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec /usr/bin/python3 /usr/libexec/pixel2-proxy-stack/proxy_stack.py "$@"

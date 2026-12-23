@@ -1,0 +1,740 @@
+"""Three Wayland layer-shell pages for the walleye server console."""
+import sys
+
+import gi
+from gi.repository import Gio, GLib
+
+APP_ID = "org.pixel2.ServerControlCenter"
+
+
+def add_command_options(app):
+    app.add_main_option("toggle", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Open or close the panel", None)
+    app.add_main_option("hide", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Hide the panel", None)
+    app.add_main_option("preload", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Start hidden in the background", None)
+    app.add_main_option("page", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING, "Initial page", "main|network|power")
+
+
+def forward_command_line(argv):
+    # Forward a warm launch through GApplication before loading GTK.
+    app = Gio.Application(application_id=APP_ID,
+                          flags=Gio.ApplicationFlags.IS_LAUNCHER | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+    add_command_options(app)
+    try:
+        app.register()
+    except GLib.Error as error:
+        if error.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN):
+            return None
+        raise
+    return app.run(argv) if app.get_is_remote() else None
+
+
+if __name__ == "__main__" and sys.argv[1:] != ["--status"]:
+    if (status := forward_command_line(sys.argv)) is not None:
+        sys.exit(status)
+
+from concurrent.futures import ThreadPoolExecutor
+import ctypes
+import json
+from pathlib import Path
+import signal
+import subprocess
+
+# The layer-shell library must interpose Wayland symbols before GTK is loaded.
+ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
+gi.require_version("Gtk4LayerShell", "1.0")
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, Pango
+
+from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard, wifi_choices
+from telemetry import BACKING, DOCKER, LIVECD, Collector, Disk
+
+MISSING = "—"
+ICONS = {"network": "", "power": "", "cellular": "", "hotspot": "",
+         "bluetooth": "", "charging": "", "rotate": "", "lock": "", "power-menu": ""}
+TITLES = {"main": "Control Center", "network": "Network Details", "power": "Power & Hardware Details"}
+
+
+def box(vertical=False, gap=8):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=gap)
+
+
+def label(text="", style=None, wrap=False):
+    item = Gtk.Label(label=text, xalign=0, wrap=wrap)
+    if wrap:
+        item.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    if style:
+        item.add_css_class(style)
+    return item
+
+
+def button(text, callback):
+    item = Gtk.Button(label=text)
+    item.connect("clicked", lambda *_: callback())
+    return item
+
+
+def number(value, unit, digits=1):
+    return MISSING if value is None else f"{value:.{digits}f}{unit}"
+
+
+def memory(pair):
+    if pair is None:
+        return MISSING
+    used, total = pair
+    return f"{used / 2**30:.2f} / {total / 2**30:.2f} GiB"
+
+
+def toggle_class(widget, css, enabled):
+    if enabled:
+        widget.add_css_class(css)
+    else:
+        widget.remove_css_class(css)
+
+
+class Panel(Gtk.ApplicationWindow):
+    def __init__(self, app, page, collector=None):
+        super().__init__(application=app, title="Pixel 2 Control Center")
+        self.add_css_class("console")
+        Layer.init_for_window(self)
+        Layer.set_namespace(self, "pixel2-control-center")
+        Layer.set_layer(self, Layer.Layer.OVERLAY)
+        Layer.set_keyboard_mode(self, Layer.KeyboardMode.EXCLUSIVE)
+        for edge in (Layer.Edge.LEFT, Layer.Edge.RIGHT, Layer.Edge.TOP, Layer.Edge.BOTTOM):
+            Layer.set_anchor(self, edge, True)
+        self.collector = collector or Collector()
+        self.reader = ThreadPoolExecutor(max_workers=1)
+        self.writer = ThreadPoolExecutor(max_workers=1)
+        self.closed = self.sampling = self.busy = False
+        self.revision = self.timer = self.brightness_timer = 0
+        self.brightness_running = False
+        self.brightness_target = self.popover = self.data = None
+        self.fields, self.sections, self.tiles, self.segments, self.indicators, self.bars = {}, [], {}, {}, {}, {}
+        self.summaries = {}
+        overlay = Gtk.Overlay()
+        self.set_child(overlay)
+        shade = button("", self.hide_panel)
+        shade.set_focusable(False)
+        shade.set_tooltip_text("Close control center")
+        shade.add_css_class("shade")
+        overlay.set_child(shade)
+        self.sheet = box(True, 8)
+        self.sheet.add_css_class("panel")
+        self.sheet.set_halign(Gtk.Align.CENTER)
+        self.sheet.set_margin_top(8)
+        overlay.add_overlay(self.sheet)
+        header = box()
+        self.sheet.append(header)
+        self.back = button("‹ Back", lambda: self.show_page("main"))
+        header.append(self.back)
+        self.title_label = label("", "title", True)
+        self.title_label.set_hexpand(True)
+        header.append(self.title_label)
+        close = button("×", self.hide_panel)
+        close.set_size_request(44, 44)
+        close.set_tooltip_text("Close")
+        header.append(close)
+        self.message = label("", "error", True)
+        self.message.set_visible(False)
+        self.sheet.append(self.message)
+        self.stack = Gtk.Stack()
+        self.stack.set_vexpand(True)
+        self.stack.set_vhomogeneous(False)
+        self.stack.set_hhomogeneous(False)
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(120)
+        self.sheet.append(self.stack)
+        self.make_main()
+        self.make_network()
+        self.make_power()
+        self.show_page(page)
+        self.monitor = self.get_display().get_monitors().get_item(0)
+        Layer.set_monitor(self, self.monitor)
+        self.monitor_handler = self.monitor.connect("notify::geometry", lambda *_: self.resize_sheet())
+        self.resize_sheet()
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self.on_key)
+        self.add_controller(keys)
+        self.connect("close-request", self.on_close)
+
+    def resize_sheet(self):
+        rect = self.monitor.get_geometry()
+        wide = rect.width > rect.height
+        self.sheet.set_size_request(min(rect.width - 88 if wide else rect.width - 24, 704 if wide else 404), -1)
+        self.sheet.set_margin_bottom(8 if wide else 48)
+        toggle_class(self.sheet, "portrait", not wide)
+        for section in self.sections:
+            section.set_orientation(Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL)
+            section.set_homogeneous(wide)
+
+    def on_key(self, controller, key, code, state):
+        if key == Gdk.KEY_Escape:
+            self.hide_panel()
+            return True
+        return False
+
+    def on_close(self, *_):
+        self.hide_panel()
+        return True
+
+    def show_panel(self, page):
+        self.show_page(page)
+        self.present()
+        if not self.timer:
+            self.refresh()
+            self.timer = GLib.timeout_add_seconds(1, self.refresh)
+
+    def hide_panel(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if self.brightness_timer:
+            GLib.source_remove(self.brightness_timer)
+            self.brightness_timer = 0
+        self.brightness_target = None
+        self.dismiss_popover()
+        self.set_visible(False)
+
+    def shutdown(self):
+        self.closed = True
+        self.hide_panel()
+        self.monitor.disconnect(self.monitor_handler)
+        self.reader.shutdown(wait=False, cancel_futures=True)
+        self.writer.shutdown(wait=False, cancel_futures=True)
+
+    def show_page(self, name):
+        self.stack.set_visible_child_name(name)
+        self.title_label.set_label(TITLES[name])
+        self.back.set_visible(name != "main")
+
+    def columns(self, name):
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        section = box(True, 6 if name == "network" else 10)
+        section.add_css_class(name + "-page")
+        scroll.set_child(section)
+        self.stack.add_named(scroll, name)
+        self.sections.append(section)
+        left, right = box(True, 8), box(True, 8)
+        for group in (left, right):
+            group.set_hexpand(True)
+            section.append(group)
+        return left, right
+
+    def field(self, key, style="reading"):
+        self.fields[key] = label(MISSING, style, True)
+        return self.fields[key]
+
+    def card(self, parent, title):
+        frame = box(True, 6)
+        frame.add_css_class("card")
+        frame.append(label(title, "heading"))
+        parent.append(frame)
+        return frame
+
+    def row(self, frame, name, key):
+        row = box(False, 8)
+        row.append(label(name, "caption"))
+        value = self.field(key)
+        value.set_hexpand(True)
+        value.set_xalign(1)
+        row.append(value)
+        frame.append(row)
+
+    def make_main(self):
+        summary, controls = self.columns("main")
+        for key, title in (("network", "Network"), ("power", "Power & Hardware")):
+            item = button("", lambda k=key: self.show_page(k))
+            item.add_css_class("summary")
+            row = box(False, 10)
+            row.append(label(ICONS[key], "icon"))
+            body = box(True, 4)
+            body.set_hexpand(True)
+            heading = box(False, 6)
+            heading.append(label(title, "heading"))
+            heading.append(self.field(key + "-badge", "badge"))
+            body.append(heading)
+            body.append(self.field(key + "-summary", "caption"))
+            row.append(body)
+            row.append(label("›", "arrow"))
+            item.set_child(row)
+            summary.append(item)
+            self.summaries[key] = item
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8)
+        controls.append(grid)
+        for index, (key, name) in enumerate(TILES.items()):
+            item = button("", lambda k=key: self.switch(k))
+            item.add_css_class("tile")
+            item.set_sensitive(False)
+            body = box(True, 2)
+            body.append(label(ICONS[key], "icon"))
+            body.append(label(name, "heading"))
+            body.append(self.field(key, "caption"))
+            item.set_child(body)
+            grid.attach(item, index % 2, index // 2, 1, 1)
+            self.tiles[key] = item
+        hold = Gtk.GestureLongPress()
+        hold.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        hold.connect("pressed", self.keyboard_hold)
+        self.tiles["bluetooth"].add_controller(hold)
+        self.tiles["bluetooth"].set_tooltip_text("Hold to manage paired keyboards")
+        light = box()
+        light.append(label("Brightness", "caption"))
+        self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 1)
+        self.scale.set_hexpand(True)
+        self.scale.set_draw_value(False)
+        self.scale.set_sensitive(False)
+        self.scale.add_css_class("scale")
+        self.brightness_handler = self.scale.connect("value-changed", self.brightness_changed)
+        light.append(self.scale)
+        controls.append(light)
+        footer = box()
+        footer.set_homogeneous(True)
+        for name, key, handler in (("Rotate", "rotate", lambda: self.action("rotate")),
+                                   ("Lock", "lock", self.lock_screen), ("Power", "power-menu", self.power_menu)):
+            item = button("", handler)
+            group = box(False, 5)
+            group.set_halign(Gtk.Align.CENTER)
+            group.append(label(ICONS[key], "icon"))
+            group.append(label(name))
+            item.set_child(group)
+            footer.append(item)
+            if key == "power-menu":
+                self.power_button = item
+        controls.append(footer)
+
+    def make_network(self):
+        left, right = self.columns("network")
+        self.wifi = button("", self.wifi_menu)
+        self.wifi.add_css_class("summary")
+        content = box(True, 6)
+        content.append(label("Wi-Fi   ·   wlan0    ›", "heading"))
+        content.append(self.field("wifi-details"))
+        self.wifi.set_child(content)
+        left.append(self.wifi)
+        usb = self.card(left, "USB Link   ·   usb0")
+        usb.append(self.field("usb-details"))
+        if LIVECD:
+            usb.append(label("USB settings are read-only during a live session.", "caption", True))
+        else:
+            self.usb_controls(usb)
+        for key, name in (("cell", "4G Cellular   ·   rmnet_ipa0"), ("ap", "5 GHz Hotspot   ·   ap0")):
+            self.card(right, name).append(self.field(key + "-details"))
+        services = self.card(right, "Services")
+        strip = Gtk.FlowBox(column_spacing=8, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
+        for name in ("SSH :22", "Docker :8081", "LXC :8082", "WebUI :9091", "Proxy :9090"):
+            group = box(False, 3)
+            dot = Gtk.Box()
+            dot.set_valign(Gtk.Align.CENTER)
+            dot.add_css_class("dot")
+            group.append(dot)
+            group.append(label(name, "service"))
+            strip.append(group)
+            self.indicators[name] = dot
+        services.append(strip)
+        services.append(self.field("proxy", "caption"))
+
+    def usb_controls(self, usb):
+        for action, options in (("usb", {"rndis": "Win (RNDIS)", "ncm": "Mac (NCM)"}), ("usb_net", USB_NET_MODES)):
+            bar = box(False, 4)
+            bar.set_homogeneous(True)
+            for mode, text in options.items():
+                item = button(text, lambda a=action, m=mode: self.action(a, m))
+                item.add_css_class("segment")
+                item.set_size_request(44, 44)
+                item.set_sensitive(False)
+                self.segments[mode] = item
+                bar.append(item)
+            usb.append(bar)
+
+    def make_power(self):
+        left, right = self.columns("power")
+        frame = self.card(left, "Power & Charging")
+        status = box()
+        status.append(self.field("capacity", "title"))
+        status.append(self.field("mode", "badge"))
+        frame.append(status)
+        for name, key in (("Charge Rate", "charge_w"), ("System Power", "system_w"),
+                          ("USB Input", "usb"), ("Battery / UPS", "battery")):
+            self.row(frame, name, key)
+        self.fields["system_w"].set_tooltip_text("Estimate from measured USB input plus signed battery power")
+        temps = self.card(left, "Temperatures")
+        for name, key in (("CPU / TSENS", "cpu_c"), ("Battery", "battery_c"), ("Skin · 0x4f", "skin_c")):
+            self.row(temps, name, key)
+        frame = self.card(right, "Compute & Storage")
+        for name, key in (("CPU", "cpu"), ("Frequency", "freq"), ("RAM", "ram"), ("zram0", "zram")):
+            self.row(frame, name, key)
+        if LIVECD:
+            frame.append(label("Temporary storage in RAM", "caption"))
+            mounts = {"/": "System", DOCKER: "Docker"}
+        else:
+            mounts = {mount: "UFS  " + mount for mount in (BACKING, "/")}
+        for mount, name in mounts.items():
+            self.row(frame, name, mount)
+            bar = Gtk.ProgressBar()
+            frame.append(bar)
+            self.bars[mount] = bar
+        frame.append(self.field("runtime", "caption"))
+
+    def show_error(self, text=""):
+        self.message.set_label(text)
+        self.message.set_visible(bool(text))
+
+    def submit(self, pool, task, done):
+        future = pool.submit(task)
+        def finish():
+            if not self.closed:
+                done(future)
+            return False
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def refresh(self):
+        if self.closed or not self.get_visible():
+            return False
+        if self.sampling or self.busy or self.brightness_running:
+            return True
+        self.sampling = True
+        revision = self.revision
+        def finished(future):
+            self.sampling = False
+            if not self.get_visible():
+                return
+            if revision != self.revision:
+                return
+            if error := future.exception():
+                self.data = None
+                self.enable_controls()
+                self.show_error(str(error))
+            else:
+                if self.data is None:
+                    self.show_error()
+                self.update_sample(future.result())
+        self.submit(self.reader, self.collector.sample, finished)
+        return True
+
+    def update_sample(self, data):
+        self.data = data
+        net, p, c = (data[key] for key in ("network", "power", "compute"))
+        interfaces = net["interfaces"]
+        def radio_status(name):
+            states = {True: "active", False: "inactive", None: MISSING}
+            return data.get("units", {}).get("pixel2-" + name) or states[net["radios"][name]]
+        def addresses(name, kind="v4"):
+            return ", ".join(interfaces.get(name, {}).get(kind, [])) or MISSING
+        ipv6 = net["wifi_ipv6"]
+        wifi_address = ipv6[0] if ipv6 else MISSING
+        if len(ipv6) > 1:
+            wifi_address += f" (+{len(ipv6) - 1})"
+        usb = net["usb"]
+        active = (usb.get("active_mode") or MISSING).upper() if usb.get("bound_udc") else MISSING
+        saved = (usb.get("persisted_mode") or MISSING).upper()
+        mode = usb.get("net_mode")
+        role = USB_NET_MODES.get(mode, MISSING)
+        if mode == "auto" and usb.get("effective_role") in ("direct", "uplink"):
+            role += " → " + USB_NET_MODES[usb["effective_role"]]
+        usb_mode = f"{active}   ·   {role}"
+        if not LIVECD and usb.get("persisted_mode") and saved != active:
+            usb_mode += f"   ·   Saved {saved}"
+        values = {
+            "network-badge": number(net['active'], ' active', 0),
+            "network-summary": f"{net['primary'] or MISSING}  ·  usb0 · {active}",
+            "wifi-details": f"{net.get('ssid') or MISSING}   ·   {number(net.get('rssi'), ' dBm', 0)}\n"
+                            f"IPv4   {addresses('wlan0')}\nIPv6   {wifi_address}\nGateway   {net['gateway'] or MISSING}",
+            "usb-details": f"{addresses('usb0')}   ·   {interfaces.get('usb0', {}).get('state', 'Unavailable')}\n"
+                           f"{usb_mode}\n{net['mdns_host'] or MISSING}",
+            "cell-details": f"Radio   {radio_status('cellular')}\n"
+                            f"Data IP   {addresses('rmnet_ipa0')}",
+            "ap-details": f"{radio_status('hotspot')}   ·   {addresses('ap0')}\n"
+                          f"Clients   {number(net.get('clients'), '', 0)}",
+            "proxy": f"Proxy core   {net.get('core') or MISSING}",
+            "capacity": number(p["capacity"], "%", 0), "mode": p["mode"] or MISSING,
+            "charge_w": number(p["charge_w"], " W"), "system_w": number(p["system_w"], " W", 2),
+            "usb": f"{number(p['usb_v'], ' V', 2)}  ·  {number(p['usb_i'], ' A', 2)}",
+            "battery": f"{number(p['battery_v'], ' V', 2)}  ·  {p['ups'] or MISSING}",
+            "cpu": number(c["cpu"], "%"), "freq": "%.0f–%.0f MHz" % tuple(c["freq"]) if c["freq"] else MISSING,
+            "ram": memory(c["ram"]), "zram": memory(c["zram"]),
+        }
+        for key in ("cpu_c", "battery_c", "skin_c"):
+            values[key] = number(p[key], " °C")
+        values["power-badge"] = values["mode"]
+        values["power-summary"] = f"{values['capacity']}  ·  {values['system_w']}  ·  CPU {values['cpu_c']}"
+        if p["charge_w"] == 0:
+            values["charge_w"] += "  ·  Not Charging"
+        uptime = c["uptime"]
+        duration = f"{uptime // 86400}d {uptime // 3600 % 24}h {uptime // 60 % 60}m" if uptime is not None else MISSING
+        wdt = {True: "OK", False: "Check", None: MISSING}[c["watchdog"]]
+        values["runtime"] = f"Uptime {duration}   ·   Slot {net.get('slot') or MISSING}   ·   WDT {wdt}"
+        for mount, bar in self.bars.items():
+            disk = self.collector.io.disk(mount) if LIVECD else c["disks"].get(mount)
+            if isinstance(disk, dict):
+                warning = disk["warning"]
+                disk = Disk(disk["used"], disk["free"])
+            else:
+                warning = bool(disk and disk.warning)
+            if disk is None:
+                values[mount] = MISSING
+            elif LIVECD:
+                total = (disk.used + disk.available) / 2**20
+                values[mount] = f"{disk.available / 2**20:.0f} of {total:.0f} MiB free"
+            else:
+                values[mount] = f"{disk.available / 2**30:.1f} GiB free · {disk.fraction:.0%} used"
+            fraction = disk.fraction if disk else 0
+            if abs(bar.get_fraction() - fraction) > 1e-4:
+                bar.set_fraction(fraction)
+            toggle_class(bar, "warning", warning)
+        for key, tile in self.tiles.items():
+            state = self.tile_state(key)
+            values[key] = {True: "On", False: "Off", None: MISSING}[state]
+            if key == "charging":
+                # The tile switches policy. The power page shows what the charger is doing.
+                values[key] = "Bypass" if p["selected"] == "bypass" else p["mode"] or MISSING
+            elif key == "bluetooth" and state:
+                values[key] += " · Hold for keyboards"
+            toggle_class(tile, "selected", state is True)
+        for option, item in self.segments.items():
+            toggle_class(item, "selected", option == mode if option in USB_NET_MODES else option.upper() == active)
+        for name, online in net["services"].items():
+            indicator = self.indicators[name]
+            toggle_class(indicator, "online", online is True)
+            toggle_class(indicator, "offline", online is False)
+            state = {True: "Online", False: "Unavailable", None: "Standby"}[online]
+            indicator.get_parent().set_tooltip_text(f"{name} · {state}")
+        for key, text in values.items():
+            field = self.fields[key]
+            if field.get_label() != text:
+                field.set_label(text)
+        if data["brightness"] is not None and not self.brightness_running and self.brightness_target is None:
+            with self.scale.handler_block(self.brightness_handler):
+                self.scale.set_value(data["brightness"])
+        self.enable_controls()
+
+    def tile_state(self, key):
+        if not self.data:
+            return None
+        if key == "charging":
+            mode = self.data["power"]["selected"]
+            return mode != "bypass" if mode else None
+        return self.data["network"]["radios"][key]
+
+    def enable_controls(self):
+        for key, item in self.tiles.items():
+            item.set_sensitive(not self.busy and self.tile_state(key) is not None)
+        daemon = self.collector.daemon
+        usb_net_available = daemon is not None and daemon.available()
+        for mode, item in self.segments.items():
+            item.set_sensitive(not self.busy and self.data is not None and (mode not in USB_NET_MODES or usb_net_available))
+        self.scale.set_sensitive(self.data is not None and self.data["brightness"] is not None)
+
+    def switch(self, key):
+        state = self.tile_state(key)
+        if state is not None:
+            self.action(key, not state)
+
+    def action(self, name, value=None):
+        if self.busy:
+            return
+        self.dismiss_popover()
+        self.show_error()
+        self.busy = True
+        self.revision += 1
+        self.enable_controls()
+        def done(future):
+            self.busy = False
+            sample = None
+            if error := future.exception():
+                self.report_action_error(error)
+            else:
+                sample = future.result()
+                if sample is not None and name == "bluetooth" and value and not self.closed:
+                    self.submit(self.writer, reconnect_keyboard, lambda result: self.report_action_error(result.exception()))
+            if self.get_visible():
+                if sample is not None:
+                    self.update_sample(sample)
+                else:
+                    self.enable_controls()
+                    self.refresh()
+                if not self.brightness_timer:
+                    self.send_brightness()
+        self.submit(self.writer, lambda: perform(name, value), done)
+
+    def report_action_error(self, error):
+        if error is not None and self.get_visible():
+            self.show_error(str(error))
+
+    def brightness_changed(self, scale):
+        self.brightness_target = round(scale.get_value())
+        if not self.brightness_running and not self.brightness_timer:
+            self.send_brightness()
+
+    def send_brightness(self):
+        self.brightness_timer = 0
+        if self.busy or self.brightness_running or self.brightness_target is None or not self.get_visible():
+            return False
+        self.brightness_running = True
+        self.revision += 1
+        value, self.brightness_target = self.brightness_target, None
+        def finished(future):
+            self.brightness_running = False
+            if error := future.exception():
+                self.report_action_error(error)
+            elif self.get_visible() and (sample := future.result()) is not None:
+                self.update_sample(sample)
+            if self.brightness_target is not None and not self.brightness_timer and self.get_visible():
+                self.brightness_timer = GLib.timeout_add(16, self.send_brightness)
+        self.submit(self.writer, lambda: perform("brightness", value), finished)
+        return False
+
+    def lock_screen(self):
+        self.hide_panel()
+        # gtklock owns the secure session until unlock and must outlive this panel.
+        subprocess.Popen(command("lock"), start_new_session=True)
+
+    def dismiss_popover(self):
+        if self.popover:
+            self.popover.popdown()
+
+    def menu(self, anchor, title):
+        self.dismiss_popover()
+        pop = Gtk.Popover()
+        pop.set_parent(anchor)
+        content = box(True, 6)
+        content.append(label(title, "heading"))
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(210)
+        items = box(True, 4)
+        scroll.set_child(items)
+        content.append(scroll)
+        pop.set_child(content)
+        def closed(*_):
+            if self.popover == pop:
+                self.popover = None
+            pop.unparent()
+        pop.connect("closed", closed)
+        self.popover = pop
+        return pop, items
+
+    def select_menu(self, anchor, title, load, add_rows):
+        pop, items = self.menu(anchor, title)
+        message = label("Loading…", "caption", True)
+        items.append(message)
+        pop.popup()
+        def done(future):
+            if pop != self.popover:
+                return
+            if error := future.exception():
+                message.set_label(str(error))
+            elif future.result():
+                items.remove(message)
+                add_rows(items, future.result())
+            else:
+                message.set_label("None available")
+        self.submit(self.writer, load, done)
+
+    def wifi_menu(self):
+        def rows(items, profiles):
+            previous = None
+            for operation, value, name in profiles:
+                if operation != previous:
+                    items.append(label("Saved networks" if operation == "wifi" else "Nearby networks", "caption"))
+                    previous = operation
+                items.append(button(name, lambda op=operation, v=value: self.action(op, v)))
+        self.select_menu(self.wifi, "Connect to Wi-Fi", wifi_choices, rows)
+
+    def keyboard_hold(self, gesture, x, y):
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        def rows(items, devices):
+            for address, name, connected in devices:
+                verb = "disconnect" if connected else "connect"
+                items.append(button(f"{verb.title()}  {name}", lambda a=address, v=verb: self.action(v, a)))
+        self.select_menu(self.tiles["bluetooth"], "Paired keyboards", keyboards, rows)
+
+    def power_menu(self):
+        pop, items = self.menu(self.power_button, "Power")
+        def confirm(action, name):
+            while child := items.get_first_child():
+                items.remove(child)
+            items.append(label(f"{name} this server?", "heading"))
+            if LIVECD:
+                items.append(label("This will erase changes in RAM.", "caption", True))
+            items.append(button("Cancel", pop.popdown))
+            items.append(button(name, lambda: self.action(action)))
+        for action, name in (("reboot", "Restart"), ("poweroff", "Shut down")):
+            items.append(button(name, lambda a=action, n=name: confirm(a, n)))
+        pop.popup()
+
+
+def load_style():
+    css = Gtk.CssProvider()
+    css.load_from_path(str(Path(__file__).with_name("mocha.css")))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    return css
+
+
+class Console(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.panel = None
+        add_command_options(self)
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        load_style()
+        dismiss = Gio.SimpleAction.new("dismiss", None)
+        dismiss.connect("activate", self.dismiss)
+        self.add_action(dismiss)
+        self.signal_sources = (
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.dismiss),
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.terminate),
+        )
+
+    def dismiss(self, *_):
+        if self.panel is not None:
+            self.panel.hide_panel()
+        return True
+
+    def terminate(self):
+        self.quit()
+        return True
+
+    def do_shutdown(self):
+        for source in self.signal_sources:
+            GLib.source_remove(source)
+        if self.panel is not None:
+            self.panel.shutdown()
+            self.panel.destroy()
+            self.release()
+        Gtk.Application.do_shutdown(self)
+
+    def do_command_line(self, line):
+        options = line.get_options_dict()
+        option = options.lookup_value("page", GLib.VariantType.new("s"))
+        page = option.get_string() if option else None
+        if (page is not None and page not in TITLES) or len(line.get_arguments()) != 1:
+            line.printerr_literal("Usage: pixel2-control-center [--toggle | --hide | --preload] [--page main|network|power]\n")
+            return 2
+        if options.contains("hide"):
+            self.dismiss()
+            return 0
+        if self.panel is None:
+            if not Layer.is_supported():
+                line.printerr_literal("A Wayland compositor with layer-shell support is required\n")
+                return 1
+            self.panel = Panel(self, page or "main")
+            self.hold()
+        if options.contains("preload"):
+            return 0
+        if self.panel.get_visible() and (page is None or page == self.panel.stack.get_visible_child_name()):
+            self.dismiss()
+        else:
+            self.panel.show_panel(page or "main")
+        return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--status"]:
+        from dataclasses import asdict
+        print(json.dumps(Collector().sample(), default=asdict))
+    else:
+        sys.exit(Console().run(sys.argv))

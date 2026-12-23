@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+test "$(cat /etc/pixel2-server)" = walleye
+mkdir -p /run/pixel2-rmtfs
+for name in modemst1 modemst2 fsg fsc; do
+    found=0
+    for part in /sys/class/block/*; do
+        [ -f "$part/partition" ] || continue
+        if grep -qx "PARTNAME=$name" "$part/uevent"; then
+            ln -sf "/dev/${part##*/}" "/run/pixel2-rmtfs/$name"
+            found=$((found+1))
+        fi
+    done
+    test "$found" = 1
+done

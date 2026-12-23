@@ -1,0 +1,36 @@
+font pango:JetBrainsMono Nerd Font Mono 10
+output DSI-1 mode 1080x1920@60Hz scale 2.5 transform normal
+output * bg #181825 solid_color
+input type:touch map_to_output DSI-1
+input type:keyboard xkb_layout us
+default_border none
+default_floating_border none
+focus_follows_mouse no
+client.focused #b4befe #313244 #cdd6f4 #b4befe #b4befe
+
+set $term 1:term
+set $web 2:web
+set $mod Mod4
+assign [app_id="^foot$"] workspace $term
+assign [app_id="^(org[.]pixel2[.]Browser|badwolf|Badwolf|org[.]gnome[.]Epiphany)$"] workspace $web
+for_window [app_id="^pixel2-status$"] floating enable, resize set width 90 ppt height 82 ppt, move position center
+bindsym --locked --no-repeat XF86PowerOff exec pixel2-screen-toggle
+bindsym --locked --no-repeat XF86AudioRaiseVolume exec flock -n -E 0 "$SWAYSOCK.lock-guard" pixel2-osk-toggle toggle
+# The lock surface has its own always-visible touch keyboard.
+bindsym --locked --no-repeat XF86AudioLowerVolume exec pixel2-display-rotate
+bindsym $mod+1 workspace $term
+bindsym $mod+2 workspace $web
+bindsym $mod+Return exec foot
+bindsym $mod+b exec pixel2-browser-launch
+bindsym $mod+k exec pixel2-osk-toggle toggle
+bindsym $mod+r exec pixel2-display-rotate
+bindsym $mod+l exec pixel2-lock-screen
+
+workspace $term
+exec waybar
+exec pixel2-osk-toggle --daemon
+exec foot -e pixel2-tmux-session
+exec /usr/local/bin/pixel2-control-center --preload
+# Only the power key wakes the panel, including after an idle timeout.
+# The locked frame powers off through pixel2-screen-toggle and pauses the bar.
+exec swayidle timeout 180 'pixel2-lock-screen --quiet' lock 'pixel2-lock-screen'

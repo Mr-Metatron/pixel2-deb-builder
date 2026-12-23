@@ -1,0 +1,9 @@
+[Unit]
+Description=Pixel 2 control center (%i)
+
+[Service]
+Type=oneshot
+RuntimeDirectory=pixel2-control-center
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/libexec/pixel2-control-center/pixel2-control-center-helper %i
+TimeoutStartSec=40s

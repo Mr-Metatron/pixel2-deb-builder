@@ -1,0 +1,177 @@
+#!/usr/bin/python3
+"""Sample the Pixel 2 battery once. Opt-in UPS policy for a local systemd timer."""
+import argparse
+import configparser
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+import time
+
+PERIOD = 15
+CONFIG = Path("/etc/pixel2")
+RUNTIME = Path("/run/pixel2-ups-guard")
+SYS = Path("/sys")
+DOCKER = ("docker", "--host", "unix:///run/docker.sock")
+
+
+def settings(directory):
+    file = directory / "ups-guard.conf"
+    if (directory / "disable-ups-guard").exists() or not file.exists():
+        return None
+    config = configparser.ConfigParser(interpolation=None)
+    config.read_string("[guard]\n" + file.read_text())
+    values = config["guard"]
+    if values.get("enabled") != "1":
+        return None
+    options = {"grace_seconds": 60, "low_soc": 20, "low_voltage_mv": 3480, "low_samples": 2}
+    if values.keys() - {*options, "enabled", "action"}:
+        raise ValueError("Unknown UPS guard option")
+    options = {k: values.getint(k, fallback=v) for k, v in options.items()}
+    action = values.get("action", "quiesce-only")
+    if (action not in ("quiesce-only", "poweroff") or options["grace_seconds"] < 0
+            or options["low_samples"] < 1 or not 0 <= options["low_soc"] <= 100
+            or not 0 < options["low_voltage_mv"] <= 4500):
+        raise ValueError("Invalid UPS guard policy")
+    return dict(options, action=action)
+
+
+def battery(sysfs):
+    supply = sysfs / "class/power_supply"
+    charger = supply / "pmi8998-charger"
+    bms = supply / "bms"
+    if (charger / "online").read_text().strip() != "0":
+        return None
+    port = sysfs / "class/typec/port0"
+    if not port.is_dir() or (port.parent / "port0-partner").exists():
+        return None
+    if (charger / "status").read_text().strip() != "Discharging":
+        return None
+    soc, uv = (int((bms / name).read_text()) for name in ("capacity", "voltage_now"))
+    if not 0 <= soc <= 100 or uv <= 0:
+        raise ValueError("Invalid battery telemetry")
+    return {"soc": soc, "voltage_uv": uv}
+
+
+def observe(previous, sample, policy, now):
+    if previous and previous["done"] and previous["policy"] == policy:
+        return dict(previous, last=now), []
+    if not previous or now - previous["last"] >= 2 * PERIOD or policy != previous["policy"]:
+        previous = {"first": now, "last": now - PERIOD, "low_count": 0, "done": False,
+                    "policy": policy}
+    low = sample["voltage_uv"] < policy["low_voltage_mv"] * 1000
+    state = dict(previous)
+    if now - state["last"] >= PERIOD:
+        state.update(last=now, low_count=state["low_count"] + 1 if low else 0)
+    elif not low:
+        state["low_count"] = 0
+    reasons = []
+    if now - state["first"] >= policy["grace_seconds"] and not state["done"]:
+        if sample["soc"] <= policy["low_soc"]:
+            reasons.append("low_soc")
+        if low and state["low_count"] >= policy["low_samples"]:
+            reasons.append("low_voltage")
+    return state, reasons
+
+
+def docker_ids():
+    state = subprocess.check_output(
+        ["systemctl", "show", "-p", "ActiveState", "--value", "docker.service"], text=True, timeout=5).strip()
+    if state == "inactive":
+        return []
+    if state != "active":
+        raise RuntimeError("Docker service is neither active nor cleanly inactive")
+    return subprocess.check_output([*DOCKER, "ps", "-q", "--no-trunc"], text=True, timeout=5).splitlines()
+
+
+def lxc_names():
+    return subprocess.check_output(["lxc-ls", "-1", "--active"], text=True, timeout=5).splitlines()
+
+
+def stop_commands(containers, systems):
+    for identifier in containers:
+        yield [*DOCKER, "stop", "-t", "15", "--", identifier]
+    for name in systems:
+        yield ["lxc-stop", "--nokill", "-t", "15", "-n", name]
+
+
+def event(kind, **facts):
+    print(json.dumps({"event": kind, **facts}), flush=True)
+
+
+def save(path, state):
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(state))
+    pending.replace(path)
+
+
+def poweroff_command(policy):
+    return ["systemctl", "--no-block", "poweroff"] if policy["action"] == "poweroff" else None
+
+
+def drain(policy, permitted):
+    if not permitted():
+        return False
+    poweroff = poweroff_command(policy)
+    try:
+        for command in stop_commands(docker_ids(), lxc_names()):
+            if not permitted():
+                return False
+            subprocess.run(command, check=True, timeout=25)
+        if not permitted():
+            return False
+        if docker_ids() or lxc_names():
+            raise RuntimeError("Containers still active after stop requests")
+    finally:
+        if permitted():
+            subprocess.run(["sync"], check=True)
+    if not permitted():
+        return False
+    if poweroff:
+        subprocess.run(poweroff, check=True)
+    return True
+
+
+def tick(config, sysfs, statefile, now, dry_run):
+    policy = settings(config)
+    sample = battery(sysfs) if policy else None
+    if sample is None:
+        statefile.unlink(missing_ok=True)
+        return
+    previous = json.loads(statefile.read_text()) if statefile.exists() else None
+    state, reasons = observe(previous, sample, policy, now)
+    save(statefile, state)
+    if not reasons:
+        return
+    event("ups_power_loss", dry_run=dry_run, reasons=reasons, action=policy["action"],
+          absent_seconds=round(now - state["first"], 1), low_samples=state["low_count"], **sample)
+
+    def permitted():
+        if settings(config) != policy:
+            return False
+        return battery(sysfs) is not None
+
+    if dry_run or drain(policy, permitted):
+        save(statefile, dict(state, done=True))
+        event("ups_preview" if dry_run else "ups_drained", action=policy["action"])
+    else:
+        statefile.unlink(missing_ok=True)
+        event("ups_drain_cancelled")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Track preview samples separately; never stop, sync or power off")
+    args = parser.parse_args()
+    if settings(CONFIG) is None and not RUNTIME.exists():
+        return
+    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    with (RUNTIME / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        tick(CONFIG, SYS, RUNTIME / ("preview.json" if args.dry_run else "live.json"),
+             time.clock_gettime(time.CLOCK_BOOTTIME), args.dry_run)
+
+
+if __name__ == "__main__":
+    main()

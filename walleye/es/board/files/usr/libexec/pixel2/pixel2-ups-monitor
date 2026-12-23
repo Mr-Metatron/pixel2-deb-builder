@@ -1,0 +1,25 @@
+#!/usr/bin/python3
+"""Run the same UPS policy as the one-shot CLI, without periodic execs."""
+import fcntl
+import runpy
+import time
+
+
+def monitor(guard, config, sysfs, runtime):
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    period = guard['PERIOD']
+    with (runtime / 'lock').open('a') as lock:
+        while True:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                now = time.clock_gettime(time.CLOCK_BOOTTIME)
+                guard['tick'](config, sysfs, runtime / 'live.json', now, dry_run=False)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            # Preserve the old timer's minimum interval after each completed evaluation.
+            time.sleep(period)
+
+
+if __name__ == '__main__':
+    guard = runpy.run_path('/usr/sbin/pixel2-ups-guard')
+    monitor(guard, guard['CONFIG'], guard['SYS'], guard['RUNTIME'])

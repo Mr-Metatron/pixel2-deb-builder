@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+test "$(cat /etc/pixel2-server)" = walleye
+found=0
+for path in /sys/class/remoteproc/remoteproc*; do
+    [ -f "$path/firmware" ] || continue
+    if [ "$(cat "$path/firmware")" = qcom/walleye/mba.mbn ]; then
+        modem=$path
+        found=$((found+1))
+    fi
+done
+test "$found" = 1
+case "$1" in
+    start)
+        [ "$(cat "$modem/state")" != running ] || exit 0
+        echo start > "$modem/state"
+        test "$(cat "$modem/state")" = running
+        ;;
+    stop)
+        [ "$(cat "$modem/state")" = running ] || exit 0
+        echo stop > "$modem/state"
+        ;;
+    *) exit 2 ;;
+esac

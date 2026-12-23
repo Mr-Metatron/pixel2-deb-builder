@@ -1,73 +1,42 @@
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
-# Google Pixel 2 Debian 13 image builds
+# Pixel 2 · Debian 13 ES LiveCD
 
-The [ARM64 workflow](../.github/workflows/build-public-release.yml) builds two unpersonalized Debian 13 systems for the 5-inch Pixel 2 (`walleye`). Each build uses one kernel, one USB mode and one signed Debian main snapshot. Both images require local owner enrollment and device firmware for hardware that needs it. This directory contains the build tools. Keep personal overlays outside this repository.
+**For the 5-inch Google Pixel 2 (`walleye`) with an unlocked bootloader and a working slot already prepared with a matching mainline device tree.** This release cannot prepare a stock Android phone. Do not use it on a Pixel 2 XL (`taimen`). The included DTBO is for comparing an existing setup. Keep the system you normally boot intact.
 
-## Build
+Start with the original touch terminal, keyboard and status bar. Open the browser in its own workspace or use Control Center to change brightness and orientation. Docker CE, LXC and key-only SSH start independently of the desktop. Short-press Power to toggle the screen. Volume Up toggles the keyboard. Volume Down rotates the screen.
 
-Open **Actions → Build Pixel 2 Debian images → Run workflow**. Choose `rndis` for Windows or `ncm` for a host using CDC-NCM. A manual run with the default settings produces the `walleye-public-release` artifact. Only an explicit `publish_release` selection or a `walleye-v*` tag creates a **draft** release. Publication is a separate manual step.
+## Try it
 
-The image workflow uses a [pinned ARM64 kernel package](release-ci/kernel-input.json). It downloads the exact file by GitHub release asset ID and checks its digest before starting the image container. Updating the server or console leaves the kernel unchanged. The source volumes include the package under `project/debs/` so rebuilding from the extracted volumes does not require access to the maintainer's draft.
+Download these six files from a single release into a directory named `download`.
 
-| Output | Purpose |
-| --- | --- |
-| `walleye-livecd-boot.img` and `walleye-mainline-dtbo.img` | Linux 6.18.64, the USB RAM receiver and its matching board overlay |
-| `walleye-debian13-core-base.squashfs` | Headless server with SSH, Docker, LXC, a hardware watchdog and low-battery protection |
-| `walleye-debian13-console-base.squashfs` | Server with Sway, Waybar, touch login, an on-screen keyboard and a WebKit browser |
-| `release-manifest.json` and `SHA256SUMS.txt` | Package inventories, build inputs, source references, sizes and digests |
-| `walleye-sources-*.tar` | Corresponding sources, configuration, build scripts and pinned small package inputs |
+- `walleye-livecd-tools.tar.gz`
+- `walleye-livecd-boot.img`
+- `walleye-mainline-dtbo.img`
+- `walleye-debian13-console-base.squashfs`
+- `release-manifest.json`
+- `SHA256SUMS.txt`
 
-RAM boot uses the selected USB mode. Public images leave the optional second-stage reboot timer disabled. A reboot follows the bootloader's selected slot. Changing a slot's DTBO can affect recovery. The files here are build outputs and require a separate, device-specific installation procedure.
-
-## Verify a downloaded build
-
-Extract the entire artifact into an empty `download` directory. From the repository root on Linux, run the following with Python 3.11+, `dpkg-query`, systemd, `dtc`, `fdtget`, `cpio`, `unpack_bootimg` and `unsquashfs`. The second command uses root to preserve file ownership, permissions and device nodes during temporary extraction.
+On Linux or WSL, run these commands from the parent directory. Check that all five assets report `OK` before extracting the tools.
 
 ```sh
-(cd download && sha256sum --check --strict SHA256SUMS.txt)
-sudo python3 -B walleye/release-ci/verify-release-clean.py release ./download
+(cd download && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
+tar -xzf download/walleye-livecd-tools.tar.gz
+python3 walleye/pixel2-linux-wizard.py --help
 ```
 
-The [auditor](release-ci/verify-release-clean.py) checks both compressed images, verifies the boot payload against the installed kernel and BusyBox, checks the serial console, rejects personal identities and firmware, and matches each source member to the package inventory.
+Follow `walleye/wizard/README.md` for the English and Chinese instructions. Have your own [factory image](https://developers.google.com/android/images#walleye), Wi-Fi firmware, SSH public key and a trusted USB connection ready. The wizard prepares a local session with your own password, firmware and radio addresses. Keep the private session directory on your computer. The initial USB transfer is unencrypted. Do not send an owner archive to anyone.
 
-After compression, an [isolated first-boot check](release-ci/check-first-boot.sh) enrolls a temporary user in the disposable build tree, starts OpenSSH and logs in over loopback. It checks the console password with PAM. The credentials stay outside the compressed images. Testing USB connectivity, display output and touch input requires a handset.
+The account is `user`. Use the password you chose on the phone. SSH requires your key. The screen locks after three minutes. The server stays awake. The USB protocol is read-only during a session so the management link stays connected.
 
-## Sources and licenses
+**Restarting clears the session**, including new files, containers and volumes. Export your work first. Choose **Power → Reboot** in Control Center to return to the existing system on the selected slot. The 300-second startup limit covers the USB transfer. The desktop has no scheduled reboot.
 
-The [pinned inputs](release-ci/release_inputs.py) identify the kernel recipe, Linux and SMB2 sources, AOSP tools, Debian snapshot and root packages. Extract all source volumes together. The archive `project/kit.tar.gz` contains the image build directory and the workflow from the recorded commit. The container entry point is [build-in-container.sh](release-ci/build-in-container.sh).
+## 中文说明
 
-### Rebuild from a verified download
+仅适用于已解锁、当前启动槽具备匹配 Linux 设备树的小屏 Pixel 2。原厂 Android 手机和 Pixel 2 XL 请勿直接使用。工具只准备和发送试用文件，不提供刷写或切槽功能。
 
-Use a native ARM64 Linux host with Bash, Docker and jq. Start with a trusted, verified release in `download/`. The build needs network access to the signed Debian snapshot for distribution packages. It reuses the archived project packages and corresponding sources, including the kernel, without a GitHub token.
+下载上面列出的六个文件，核对后解压工具包。打开 `walleye/wizard/README.md` 查看中文步骤。固件、登录密码和密钥由你在自己的电脑上准备。首次传输未经加密，请使用可信的 USB 直连。登录名为 `user`，密码由你自己设置。
 
-```bash
-set -euo pipefail
-test "$(uname -m)" = aarch64
-assets=$(realpath download)
-build=$(mktemp -d "$PWD/walleye-build.XXXXXXXX")
-mkdir "$build"/{kit,work,release}
-for volume in "$assets"/walleye-sources-*.tar; do
-    tar -xf "$volume" -C "$build/work"
-done
-ln "$build/work/project/kit.tar.gz" "$build/work/kit.tar.gz"
-tar -xzf "$build/work/kit.tar.gz" -C "$build/kit"
-manifest="$assets/release-manifest.json"
-KIT_COMMIT=$(jq -er '.upstreams.kit.commit' "$manifest")
-KIT_REPOSITORY=$(jq -er '.upstreams.kit.url | sub("^https://github.com/"; "")' "$manifest")
-SOURCE_DATE_EPOCH=$(jq -er '.source_date_epoch' "$manifest")
-USB_MODE=$(jq -er '.usb_mode' "$manifest")
-BUILD_IMAGE=$(jq -er '.build_image' "$manifest")
-export KIT_COMMIT KIT_REPOSITORY SOURCE_DATE_EPOCH USB_MODE BUILD_IMAGE
-docker run --rm --privileged --platform linux/arm64 \
-    --mount "type=bind,source=$build/kit,target=/kit,readonly" \
-    --mount "type=bind,source=$build/work,target=/work" \
-    --mount "type=bind,source=$build/release,target=/release" \
-    --mount type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/run/bootstrap-ca.crt,readonly \
-    -e KIT_COMMIT -e KIT_REPOSITORY -e SOURCE_DATE_EPOCH -e USB_MODE -e BUILD_IMAGE \
-    "$BUILD_IMAGE" bash /kit/walleye/release-ci/build-in-container.sh
-printf 'Rebuilt files in %s/release\n' "$build"
-```
+短按电源键亮屏或熄屏，音量加切换屏幕键盘，音量减旋转屏幕。闲置三分钟后自动锁屏，后台服务继续运行。退出前请导出文件和容器数据。打开控制中心，选择 **Power → Reboot** 并确认。重启会清除试用期间的所有改动。
 
-### License notices
+## Sources
 
-Original image build scripts and documentation are [GPL-3.0-only](LICENSE). The [return helper](public-provisioning/return-bootloader.S) retains its MIT notice. The kernel, Debian packages and [third-party assets](release-ci/board/NOTICES.md) retain their respective licenses. Distribute the matching source volumes with any published binaries.
+For auditing or rebuilding, download all `walleye-sources-*.tar` volumes. They include the matching Debian sources, the project recipes, upstream archives, the kernel and selected package inputs. The manifest maps each installed package to its inputs. Third-party binaries are supplied by their respective projects. Rebuilding the system from the archived inputs requires access to the pinned Debian repositories. See the [build guide](https://github.com/Mr-Metatron/pixel2-deb-builder/blob/main/walleye/BUILD.md) and the licenses in the image.

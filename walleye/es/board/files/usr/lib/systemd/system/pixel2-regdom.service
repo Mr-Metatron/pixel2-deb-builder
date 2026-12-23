@@ -1,0 +1,12 @@
+[Unit]
+Description=Reload the Wi-Fi regulatory database from Debian
+After=local-fs.target
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw reg reload
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

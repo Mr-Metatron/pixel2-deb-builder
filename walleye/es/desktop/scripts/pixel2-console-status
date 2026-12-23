@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""Refresh terminal telemetry only while the local console display is lit."""
+import os
+from pathlib import Path
+import subprocess
+import time
+
+from gi.repository import Gio, GLib
+
+PERIOD = 5
+
+
+def run_status(runtime, command):
+    paused = runtime / 'pixel2-console-screen-off'
+    monitor = Gio.File.new_for_path(str(paused)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+    monitor.set_rate_limit(0)
+    # Keep the main-context iteration interruptible by both marker changes and the refresh timer.
+    context = GLib.MainContext.default()
+    deadline = 0
+    while True:
+        if paused.exists():
+            deadline = 0
+            context.iteration(True)
+            continue
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            status = subprocess.check_output(command, text=True, timeout=4)
+            print('\033[H\033[J' + status, end='', flush=True)
+            deadline = time.monotonic() + PERIOD
+        else:
+            timer = GLib.timeout_source_new(max(1, int(remaining * 1000)))
+            timer.set_callback(lambda *_: GLib.SOURCE_REMOVE)
+            timer.attach(context)
+            try:
+                context.iteration(True)
+            finally:
+                timer.destroy()
+
+
+if __name__ == '__main__':
+    run_status(Path(os.environ['XDG_RUNTIME_DIR']), ['/usr/bin/pixel2-control-center-stub', '--status'])

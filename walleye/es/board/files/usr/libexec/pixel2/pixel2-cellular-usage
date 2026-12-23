@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""Set the modem's NAS usage preference for this power cycle before MM starts."""
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+from functools import partial
+
+
+async def gi_call(start, finish, *args):
+    # Invoke the native callback form, available in both packaged PyGObject versions.
+    reply = asyncio.get_running_loop().create_future()
+
+    def completed(_source, result, _data):
+        reply.set_result(result)
+
+    start(*args, None, completed, None)
+    return finish(await asyncio.shield(reply))
+
+
+@asynccontextmanager
+async def client(device, service):
+    from gi.repository import Qmi
+
+    handle = await gi_call(device.allocate_client, device.allocate_client_finish, service, Qmi.CID_NONE, 5)
+    try:
+        yield handle
+    finally:
+        await gi_call(device.release_client, device.release_client_finish,
+                      handle, Qmi.DeviceReleaseClientFlags.RELEASE_CID, 5)
+
+
+async def read_usage(nas):
+    output = await gi_call(nas.get_system_selection_preference, nas.get_system_selection_preference_finish, None, 5)
+    output.get_result()
+    return output.get_usage_preference()
+
+
+async def write_usage(nas, preference):
+    from gi.repository import Qmi
+
+    request = Qmi.MessageNasSetSystemSelectionPreferenceInput.new()
+    request.set_usage_preference(preference)
+    request.set_change_duration(Qmi.NasChangeDuration.POWER_CYCLE)
+    result = await gi_call(nas.set_system_selection_preference, nas.set_system_selection_preference_finish, request, 5)
+    result.get_result()
+    print(f'Waiting up to 5s for NAS to confirm {preference.value_nick}', flush=True)
+
+
+async def ensure_usage(preference, read, write):
+    previous = await read()
+    if previous != preference:
+        await write(preference)
+        async with asyncio.timeout(5):
+            while await read() != preference:
+                await asyncio.sleep(0.25)
+    return previous
+
+
+async def configure(preference):
+    from gi.repository import Qmi, Qrtr
+
+    bus = await gi_call(Qrtr.Bus.new, Qrtr.Bus.new_finish, 1000)
+    node = await gi_call(bus.wait_for_node, bus.wait_for_node_finish, 0, 5000)
+    device = await gi_call(Qmi.Device.new_from_node, Qmi.Device.new_from_node_finish, node)
+    await gi_call(device.open, device.open_finish, Qmi.DeviceOpenFlags.NONE, 5)
+    try:
+        async with client(device, Qmi.Service.UIM) as uim:
+            status = await gi_call(uim.get_card_status, uim.get_card_status_finish, None, 5)
+            status.get_result()
+            cards = status.get_card_status().value_card_status_cards_ptr
+            if not any(card.card_state == Qmi.UimCardState.PRESENT for card in cards):
+                print('SIM absent; NAS preference left unchanged', flush=True)
+                return
+
+        async with client(device, Qmi.Service.NAS) as nas:
+            previous = await ensure_usage(preference, partial(read_usage, nas),
+                                          partial(write_usage, nas))
+            if previous != preference:
+                print(f'NAS usage changed from {previous.value_nick} to {preference.value_nick}')
+    finally:
+        await gi_call(device.close_async, device.close_finish, 5)
+
+
+if __name__ == '__main__':
+    import gi
+
+    gi.require_version('Qmi', '1.0')
+    gi.require_version('Qrtr', '1.0')
+    from gi.events import GLibEventLoop
+    from gi.repository import GLib, Qmi
+
+    choices = {value.value_nick: value for value in
+               (Qmi.NasUsagePreference.DATA_CENTRIC, Qmi.NasUsagePreference.VOICE_CENTRIC)}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('preference', choices=choices)
+    # libqrtr-glib dispatches its discovery sources on the global context.
+    asyncio.run(configure(choices[parser.parse_args().preference]),
+                loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))

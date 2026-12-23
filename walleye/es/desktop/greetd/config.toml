@@ -1,0 +1,6 @@
+[terminal]
+vt = 1
+
+[default_session]
+user = "_greetd"
+command = "env PIXEL2_GREETER=1 FD_MESA_DEBUG=sysmem,noubwc dbus-run-session -- pixel2-console --config /etc/greetd/sway-greeter.conf"

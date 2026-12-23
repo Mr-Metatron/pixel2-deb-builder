@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Opt-in same-channel IPv4 hotspot for the Pixel 2 LiveCD."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import threading
+import time
+
+UNIT = "pixel2-hotspot.service"
+RUN = Path("/run/pixel2-hotspot")
+TABLE = "pixel2_hotspot"
+# Pick a private /24 for this activation. Check for overlaps before use.
+SUBNET = ipaddress.IPv4Network(f"10.{secrets.randbelow(256)}.{secrets.randbelow(256)}.0/24")
+GATEWAY = str(SUBNET[1])
+AP_NAME = "Pixel2-Hotspot"
+
+
+def command(*args, input_text=None):
+    return subprocess.run(args, input=input_text, text=True, stdout=subprocess.PIPE,
+                          check=True).stdout
+
+
+def ip_json(*args):
+    return json.loads(command("ip", "-j", *args))
+
+
+def nft_objects(kind):
+    return [item[kind] for item in json.loads(command("nft", "-j", "list", kind + "s"))["nftables"]
+            if kind in item]
+
+
+def linked_frequency(link):
+    if not link.startswith("Connected to "):
+        raise ValueError("wlan0 is not associated")
+    match = re.search(r"^\s*freq:\s*(\d+)(?:\.0+)?\s*$", link, re.MULTILINE)
+    if not match:
+        raise ValueError("iw did not report a station frequency")
+    return int(match[1])
+
+
+def channel_for(freq, phy):
+    # iw prints prohibitions after the power. Only accept an unrestricted 20 MHz entry.
+    line = re.search(rf"^\s*\* {freq}(?:\.0+)? MHz \[(\d+)\] \([\d.]+ dBm\)[ \t]*$",
+                     phy, re.MULTILINE)
+    if line:
+        ch = int(line[1])
+        if 1 <= ch <= 13 and freq == 2407 + 5 * ch:
+            return "g", ch
+        if ch in (36, 40, 44, 48, 149, 153, 157, 161, 165) and freq == 5000 + 5 * ch:
+            return "a", ch
+    raise ValueError(f"{freq} MHz is disabled, restricted, DFS or outside the supported bands")
+
+
+def validate_routes(routes):
+    for route in routes:
+        dst = route.get("dst", "default")
+        if dst not in ("default", "0.0.0.0/0") and SUBNET.overlaps(ipaddress.IPv4Network(dst)):
+            raise ValueError(f"{SUBNET} overlaps an existing route: {route}")
+
+
+def check_host_policy(share, containers):
+    """Return whether Docker's IPv4 policy requires its documented user hook."""
+    needs_docker = False
+    hooks = {"input"}
+    if share or containers:
+        if Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() != "1":
+            raise ValueError("IPv4 forwarding is disabled on the host")
+        hooks.add("forward")
+    for chain in nft_objects("chain"):
+        if (chain["family"] in ("inet", "ip") and chain.get("hook") in hooks
+                and chain.get("policy") == "drop"):
+            if (chain["family"], chain["table"], chain["name"]) == ("ip", "filter", "FORWARD"):
+                if "-A FORWARD -j DOCKER-USER" in command("iptables", "-w", "-S", "FORWARD").splitlines():
+                    needs_docker = True
+                    continue
+            raise ValueError(f"Cannot share through default-drop chain "
+                             f"{chain['family']} {chain['table']} {chain['name']}")
+    return needs_docker
+
+
+def docker_transaction(lines):
+    if lines:
+        command("iptables-restore", "--wait", "--noflush",
+                input_text="\n".join(["*filter", *lines, "COMMIT", ""]))
+
+
+def docker_chain(mac):
+    # The kernel has xt_conntrack but no xt_comment. A per-session chain identifies
+    # our two jumps and rules without depending on a kernel comment match.
+    return "P2HS_" + mac.replace(":", "")
+
+
+def allow_docker_forward(directory, mac, share, containers):
+    chain = docker_chain(mac)
+    if any((c["family"], c["table"], c["name"]) == ("ip", "filter", chain) for c in nft_objects("chain")):
+        raise ValueError(f"Docker chain {chain} already exists")
+    existing = [r for r in command("iptables", "-w", "-S", "DOCKER-USER").splitlines()
+                if r.startswith("-A DOCKER-USER ")]
+    terminator = "-A DOCKER-USER -j RETURN"
+    where = (f"-I DOCKER-USER {existing.index(terminator) + 1}" if terminator in existing
+             else "-A DOCKER-USER")
+    rules = [f"-N {chain}"]
+    paths = [("wlan0", None)] if share else []
+    if containers:
+        paths.extend([("docker0", 8081), ("br-+", 8081), ("lxcbr0", 8082)])
+    for interface, port in paths:
+        outgoing = f"-i ap0 -s {SUBNET} -o {interface}"
+        reply = f"-i {interface} -o ap0 -d {SUBNET}"
+        if port:
+            published = f"-m conntrack --ctstate DNAT --ctorigdst {GATEWAY} --ctorigdstport {port}"
+            outgoing += f" -p tcp --dport 8080 {published} --ctdir ORIGINAL"
+            reply += f" -p tcp --sport 8080 {published} --ctdir REPLY"
+        else:
+            reply += " -m conntrack --ctstate ESTABLISHED,RELATED"
+        rules.extend(f"-A {chain} {match} -j ACCEPT" for match in (outgoing, reply))
+    # Both jumps follow any existing user policy and precede the plain RETURN.
+    rules.extend([f"{where} -i ap0 -j {chain}", f"{where} -o ap0 -j {chain}"])
+    (directory / "docker-user").touch()
+    docker_transaction(rules)
+
+
+def remove_docker_forward(mac):
+    chain = docker_chain(mac)
+    chains = {c["name"] for c in nft_objects("chain") if (c["family"], c["table"]) == ("ip", "filter")}
+    if chain not in chains:
+        return
+    delete = []
+    if "DOCKER-USER" in chains:
+        for rule in command("iptables", "-w", "-S", "DOCKER-USER").splitlines():
+            if rule in (f"-A DOCKER-USER -i ap0 -j {chain}", f"-A DOCKER-USER -o ap0 -j {chain}"):
+                delete.append("-D" + rule[2:])
+    docker_transaction([*delete, f"-F {chain}", f"-X {chain}"])
+
+
+def hostapd_config(directory, band, channel, passphrase):
+    if not re.fullmatch(r"[ -~]{8,63}", passphrase):
+        raise ValueError("WPA2 passphrase must contain 8 to 63 printable ASCII characters")
+    settings = {
+        "interface": "ap0",
+        "driver": "nl80211",
+        "ctrl_interface": directory / "hostapd",
+        "ssid": AP_NAME,
+        "hw_mode": band,
+        "channel": channel,
+        "auth_algs": 1,
+        "wpa": 2,
+        "wpa_key_mgmt": "WPA-PSK",
+        "rsn_pairwise": "CCMP",
+        "wpa_psk": hashlib.pbkdf2_hmac("sha1", passphrase.encode(), AP_NAME.encode(), 4096, 32).hex(),
+        "ap_isolate": 1,
+        "max_num_sta": 32,
+    }
+    return "".join(f"{name}={value}\n" for name, value in settings.items())
+
+
+def station_dns(servers):
+    if not servers:
+        raise ValueError("wlan0 has no IPv4 DNS servers")
+    sources = {}
+    for address in servers:
+        dns = str(ipaddress.IPv4Address(address))
+        route = ip_json("-4", "route", "get", dns)[0]
+        if route.get("dev") != "wlan0":
+            raise ValueError(f"{dns} is not routed through wlan0")
+        sources[dns] = str(ipaddress.IPv4Address(route["prefsrc"]))
+    return sources
+
+
+def dnsmasq_config(directory, servers):
+    upstream = "".join(f"server={dns}@{source}\n" for dns, source in servers.items())
+    router = f",{GATEWAY}" if servers else ""
+    return f"""interface=ap0
+except-interface=lo
+bind-interfaces
+no-resolv
+no-hosts
+domain-needed
+bogus-priv
+local=/hotspot/
+host-record=pixel2.hotspot,{GATEWAY}
+dhcp-range={SUBNET[10]},{SUBNET[41]},{SUBNET.netmask},1h
+dhcp-option=option:router{router}
+dhcp-option=option:dns-server,{GATEWAY}
+dhcp-leasefile={directory}/leases
+pid-file={directory}/dnsmasq.pid
+{upstream}"""
+
+
+def firewall(mac, share, containers):
+    # Only traffic entering or leaving the new interface is subject to these rules.
+    incoming = f'iifname "ap0" ip saddr {SUBNET}'
+    forward = []
+    extra = []
+    if share:
+        forward.append(f'{incoming} oifname "wlan0" accept')
+        extra.append(f"""chain nat {{
+ type nat hook postrouting priority srcnat; policy accept;
+ {incoming} oifname "wlan0" masquerade
+}}""")
+    if containers:
+        addresses = command("lxc-info", "-n", "pixel2-lxc", "-iH").splitlines()
+        guest, = [ip for ip in map(ipaddress.ip_address, addresses) if ip.version == 4]
+        # Docker already publishes :8081 on local IPv4 addresses. Limit both
+        # published ports by original destination, translated port and bridge.
+        for bridge, port in (("docker0", 8081), ("br-*", 8081), ("lxcbr0", 8082)):
+            forward.append(f'{incoming} oifname "{bridge}" ct status dnat '
+                           f'ct original ip daddr {GATEWAY} ct original proto-dst {port} '
+                           'tcp dport 8080 counter accept')
+        extra.append(f"""chain publish {{
+ type nat hook prerouting priority dstnat - 1; policy accept;
+ {incoming} ip daddr {GATEWAY} tcp dport 8082 dnat ip to {guest}:8080
+}}""")
+    forward_rules = "\n  ".join(forward)
+    nat_chains = "\n ".join(extra)
+    return f"""create table inet {TABLE} {{ comment "pixel2-hotspot {mac}"; }}
+table inet {TABLE} {{
+ chain input {{
+  type filter hook input priority filter - 10; policy accept;
+  iifname "ap0" meta nfproto ipv4 udp sport 68 udp dport 67 accept
+  {incoming} ip daddr {GATEWAY} udp dport 53 accept
+  {incoming} ip daddr {GATEWAY} tcp dport 53 accept
+  {incoming} ip daddr {GATEWAY} icmp type echo-request accept
+  iifname "ap0" drop
+ }}
+ chain forward {{
+  type filter hook forward priority filter - 10; policy accept;
+  {forward_rules}
+  iifname "ap0" drop
+  oifname "ap0" ip daddr {SUBNET} ct state established,related accept
+  oifname "ap0" drop
+ }}
+ {nat_chains}
+}}
+"""
+
+
+def remove_owned_network(directory):
+    marker = directory / "ap-mac"
+    if not marker.exists():
+        return
+    mac = marker.read_text()
+    # Stop the radio before removing the AP firewall. Foreign resources survive
+    # collisions and partial starts, including a failed exclusive table creation.
+    if any(dev["ifname"] == "ap0" and dev.get("address") == mac for dev in ip_json("link")):
+        command("iw", "dev", "ap0", "del")
+    if (directory / "docker-user").exists():
+        remove_docker_forward(mac)
+    for table in nft_objects("table"):
+        if (table["family"], table["name"], table.get("comment")) == (
+                "inet", TABLE, "pixel2-hotspot " + mac):
+            command("nft", "delete", "table", "inet", TABLE)
+
+
+def stop_child(process):
+    if process.poll() is None:
+        process.terminate()
+    process.wait(timeout=5)
+
+
+def require_alive(process):
+    if process.poll() is not None:
+        raise RuntimeError(f"{process.args[0]} exited with status {process.returncode}")
+
+
+def ap_enabled(control, frequency):
+    fields = command("hostapd_cli", "-p", str(control), "-i", "ap0", "status").splitlines()
+    return "state=ENABLED" in fields and f"freq={frequency}" in fields
+
+
+def serve(share, containers, password_file, require_5ghz):
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    frequency = linked_frequency(command("iw", "dev", "wlan0", "link"))
+    info = command("iw", "dev", "wlan0", "info")
+    phy = re.search(r"^\s*wiphy (\d+)\s*$", info, re.MULTILINE)
+    if not phy or not re.search(r"^\s*type managed\s*$", info, re.MULTILINE):
+        raise ValueError("wlan0 is not a managed station on a known PHY")
+    phy_name = "phy" + phy[1]
+    band, channel = channel_for(frequency, command("iw", "phy", phy_name, "info"))
+    if require_5ghz and band != "a":
+        raise ValueError(f"wlan0 must already be on an allowed 5 GHz channel; observed {frequency} MHz")
+    validate_routes(ip_json("-4", "route", "list", "table", "all"))
+    needs_docker = check_host_policy(share, containers)
+    servers = {}
+    if share:
+        servers = station_dns(command("nmcli", "-g", "IP4.DNS", "device", "show", "wlan0").splitlines())
+        if ip_json("-4", "route", "get", "1.1.1.1")[0]["dev"] != "wlan0":
+            raise ValueError("Sharing requires wlan0 IPv4 DNS and a wlan0 uplink route")
+
+    password = password_file.read_text().removesuffix("\n") if password_file else secrets.token_urlsafe(18)
+    config = RUN / "hostapd.conf"
+    config.write_text(hostapd_config(RUN, band, channel, password))
+    (RUN / "passphrase").write_text(password + "\n")
+    dns = RUN / "dnsmasq.conf"
+    dns.write_text(dnsmasq_config(RUN, servers))
+    command("dnsmasq", "--test", f"--conf-file={dns}")
+    mac = "02:" + ":".join(f"{octet:02x}" for octet in secrets.token_bytes(5))
+    rules = firewall(mac, share, containers)
+    command("nft", "-c", "-f", "-", input_text=rules)
+    # Record identity before either exclusive create, so ExecStopPost can also
+    # clean up a killed supervisor. The AP is never brought up without its filter.
+    (RUN / "ap-mac").write_text(mac)
+    command("iw", "dev", "wlan0", "interface", "add", "ap0", "type", "__ap", "addr", mac)
+    deadline = time.monotonic() + 3
+    while "ap0" not in command("nmcli", "-g", "DEVICE", "device", "status").splitlines():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("NetworkManager did not report the new ap0")
+        time.sleep(0.1)
+    if command("nmcli", "-g", "GENERAL.NM-MANAGED", "device", "show", "ap0").strip() != "no":
+        raise ValueError("NetworkManager must report ap0 unmanaged")
+    command("nft", "-f", "-", input_text=rules)
+    if needs_docker:
+        allow_docker_forward(RUN, mac, share, containers)
+    command("ip", "address", "add", f"{GATEWAY}/24", "dev", "ap0")
+    command("ip", "link", "set", "dev", "ap0", "up")
+    if linked_frequency(command("iw", "dev", "wlan0", "link")) != frequency:
+        raise RuntimeError("Station changed channel before AP startup")
+    ap_socket = RUN / "hostapd/ap0"
+    with ExitStack() as children:
+        hostapd = subprocess.Popen(["hostapd", str(config)])
+        children.callback(stop_child, hostapd)
+        dnsmasq = subprocess.Popen(["dnsmasq", "--keep-in-foreground", f"--conf-file={dns}"])
+        children.callback(stop_child, dnsmasq)
+        deadline = time.monotonic() + 10
+        while not stopping.is_set():
+            require_alive(hostapd)
+            require_alive(dnsmasq)
+            if ap_socket.exists() and (RUN / "dnsmasq.pid").exists():
+                if ap_enabled(ap_socket.parent, frequency):
+                    break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Timed out waiting for DHCP and AP-ENABLED on the station frequency")
+            stopping.wait(0.1)
+        if stopping.is_set():
+            return
+        if linked_frequency(command("iw", "dev", "wlan0", "link")) != frequency:
+            raise RuntimeError("Station changed channel during startup")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            address = os.environ["NOTIFY_SOCKET"]
+            if address.startswith("@"):
+                address = "\0" + address[1:]
+            notify.sendto(b"READY=1", address)
+        while not stopping.wait(2):
+            require_alive(hostapd)
+            require_alive(dnsmasq)
+            if linked_frequency(command("iw", "dev", "wlan0", "link")) != frequency:
+                raise RuntimeError("Station disconnected or changed channel")
+            channel_for(frequency, command("iw", "phy", phy_name, "info"))
+            if not ap_enabled(ap_socket.parent, frequency):
+                raise RuntimeError("AP is no longer enabled on the station frequency")
+            if share and station_dns(servers) != servers:
+                raise RuntimeError("The wlan0 DNS source address changed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("start", "_serve"):
+        start = commands.add_parser(name)
+        start.add_argument("--share", action="store_true", help="share IPv4 via wlan0")
+        start.add_argument("--containers", action="store_true", help="allow published web ports 8081/8082")
+        start.add_argument("--require-5ghz", action="store_true", help="require a 5 GHz station channel before creating the AP")
+        start.add_argument("--passphrase-file", type=Path)
+    for name in ("stop", "status", "_cleanup"):
+        commands.add_parser(name)
+    args = parser.parse_args()
+    os.environ["LC_ALL"] = "C"
+    if args.action == "start":
+        program = str(Path(__file__).resolve())
+        options = [flag for flag in ("--share", "--containers") if getattr(args, flag[2:])]
+        if args.require_5ghz:
+            options.append("--require-5ghz")
+        if args.passphrase_file:
+            options.extend(["--passphrase-file", str(args.passphrase_file.resolve(strict=True))])
+        subprocess.run(["systemd-run", "--quiet", "--collect", "--unit=" + UNIT, "--service-type=notify",
+                        "-p", "RuntimeDirectory=pixel2-hotspot", "-p", "RuntimeDirectoryMode=0700",
+                        "-p", "UMask=0077", "-p", "TimeoutStartSec=30", "-p", "KillMode=mixed",
+                        "-p", f'ExecStopPost="{program}" _cleanup', program, "_serve", *options], check=True)
+        print(f"{AP_NAME} is ready. Passphrase: {RUN}/passphrase")
+    elif args.action == "_serve":
+        serve(args.share, args.containers, args.passphrase_file, args.require_5ghz)
+    elif args.action == "_cleanup":
+        remove_owned_network(RUN)
+    elif args.action == "stop":
+        # --collect unloads a stopped unit; stop is also safe to repeat.
+        if command("systemctl", "show", "-p", "LoadState", "--value", UNIT).strip() != "not-found":
+            subprocess.run(["systemctl", "stop", UNIT], check=True)
+    else:
+        print(command("systemctl", "show", "-p", "ActiveState", "--value", UNIT).strip())
+
+
+if __name__ == "__main__":
+    main()

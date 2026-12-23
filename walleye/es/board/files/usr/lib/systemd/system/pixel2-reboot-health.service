@@ -1,0 +1,10 @@
+[Unit]
+Description=Hand the Pixel 2 watchdog to PID 1 after stopping services
+DefaultDependencies=no
+RefuseManualStart=yes
+After=shutdown.target umount.target final.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop pixel2-health.service
+TimeoutStartSec=12s

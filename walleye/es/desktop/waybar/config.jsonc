@@ -1,0 +1,72 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 38,
+  "spacing": 6,
+  "margin-top": 4,
+  "margin-left": 8,
+  "margin-right": 8,
+  "modules-left": [
+    "custom/osk",
+    "custom/ws-term",
+    "custom/ws-web"
+  ],
+  "modules-center": [
+    "clock"
+  ],
+  "modules-right": [
+    "battery",
+    "custom/control-center"
+  ],
+  "custom/osk": {
+    "format": "",
+    "tooltip": false,
+    "on-click": "pixel2-osk-toggle toggle"
+  },
+  "custom/ws-term": {
+    "format": "",
+    "exec": "exec pixel2-workspace-status 1:term",
+    "return-type": "json",
+    "exec-on-event": false,
+    "tooltip": false,
+    "on-click": "swaymsg workspace 1:term"
+  },
+  "custom/ws-web": {
+    "format": "",
+    "exec": "exec pixel2-workspace-status 2:web",
+    "return-type": "json",
+    "exec-on-event": false,
+    "tooltip": false,
+    "on-click": "swaymsg workspace 2:web && { swaymsg -rt get_tree | jq -e '.. | objects | select(.app_id? | strings | test(\"^(org[.]pixel2[.]Browser|badwolf|org.gnome.Epiphany)$\"; \"i\"))' >/dev/null || pixel2-browser-launch; }"
+  },
+  "clock": {
+    "format": "{:%H:%M}",
+    "tooltip": false
+  },
+  "battery": {
+    "interval": 15,
+    "states": {
+      "warning": 30,
+      "critical": 20
+    },
+    "format": "{icon} {capacity}%",
+    "format-charging": " {capacity}%",
+    "format-not-charging": " {capacity}%",
+    "format-icons": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "tooltip": false,
+    "on-click": "/usr/local/bin/pixel2-control-center --toggle --page power",
+    "bat": "bms",
+    "adapter": "pmi8998-charger"
+  },
+  "custom/control-center": {
+    "format": "  ",
+    "tooltip": false,
+    "on-click": "/usr/local/bin/pixel2-control-center --toggle"
+  }
+}

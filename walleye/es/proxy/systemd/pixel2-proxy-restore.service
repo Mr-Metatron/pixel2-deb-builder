@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore the selected Pixel 2 application proxy
+ConditionPathExists=/etc/pixel2/proxy/active-core
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pixel2-proxy-ctl restore
+TimeoutStartSec=100s

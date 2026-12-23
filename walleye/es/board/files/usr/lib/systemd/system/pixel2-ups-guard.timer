@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the persistent Pixel 2 UPS monitor after boot
+
+[Timer]
+OnActiveSec=15s
+AccuracySec=1s
+WakeSystem=false
+
+[Install]
+WantedBy=timers.target

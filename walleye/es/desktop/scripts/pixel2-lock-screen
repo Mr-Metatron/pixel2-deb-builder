@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+    --locked)
+        . /usr/libexec/pixel2-ui/panel.sh
+        dismiss_control_center
+        exec pixel2-osk-toggle hide
+        ;;
+    ''|--quiet) ;;
+    *) echo "Usage: pixel2-lock-screen [--quiet]" >&2; exit 2 ;;
+esac
+exec 9>"$SWAYSOCK.lock-guard"
+if ! flock -n 9; then
+    # An already-locked session can become idle again after waking.
+    if [ "${1:-}" = --quiet ]; then exec pixel2-screen-toggle off; fi
+    exit 0
+fi
+export LC_ALL=C.UTF-8
+if [ "${1:-}" = --quiet ]; then
+    # ext-session-lock's locked event fires once the secure frame is presented.
+    exec gtklock --lock-command 'pixel2-screen-toggle off'
+fi
+exec gtklock --lock-command 'pixel2-lock-screen --locked'

@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = configure ]; then
+    if ! id -u pixel2-proxy >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin --user-group pixel2-proxy
+    fi
+    active_core=""
+    if [ -d /run/systemd/system ]; then
+        for core in mihomo sing-box; do
+            unit="pixel2-proxy-$core.service"
+            dir="/var/lib/pixel2-proxy-$core"
+            if [ -L "$dir" ] && systemctl is-active --quiet "$unit"; then
+                active_core="$core"
+                systemctl stop "$unit"
+            fi
+        done
+    fi
+    for core in mihomo sing-box; do
+        dir="/var/lib/pixel2-proxy-$core"
+        priv="/var/lib/private/pixel2-proxy-$core"
+        if [ -L "$dir" ] && [ -d "$priv" ]; then
+            rm -f "$dir"
+            mv "$priv" "$dir"
+        elif [ -L "$dir" ]; then
+            rm -f "$dir"
+        fi
+        if [ -L "/run/pixel2-proxy-$core" ]; then
+            rm -f "/run/pixel2-proxy-$core"
+        fi
+        install -d -o pixel2-proxy -g pixel2-proxy -m 0700 "$dir"
+        chown -R pixel2-proxy:pixel2-proxy "$dir"
+    done
+    # Each RAM session generates its own controller secret during enrollment.
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if systemctl is-active --quiet pixel2-proxy-webui.service; then
+            systemctl restart pixel2-proxy-webui.service
+        fi
+        if [ -n "$active_core" ]; then
+            systemctl start "pixel2-proxy-$active_core.service"
+        else
+            for core in mihomo sing-box; do
+                if systemctl is-active --quiet "pixel2-proxy-$core.service"; then
+                    systemctl restart "pixel2-proxy-$core.service"
+                fi
+            done
+        fi
+    fi
+fi

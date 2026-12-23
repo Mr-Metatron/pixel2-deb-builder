@@ -1,0 +1,6 @@
+[Match]
+OriginalName=usb0
+
+[Link]
+NamePolicy=keep
+MACAddressPolicy=none

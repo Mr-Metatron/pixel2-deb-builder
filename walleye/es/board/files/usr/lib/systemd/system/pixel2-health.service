@@ -1,0 +1,31 @@
+[Unit]
+Description=Pixel 2 sole PMIC watchdog owner and battery policy
+DefaultDependencies=no
+Requires=pixel2-root-check.service
+After=systemd-remount-fs.service pixel2-root-check.service
+Before=sysinit.target pixel2-usb.service ssh.service pixel2-mss.service
+# Normal reboot stops this unit after the ordinary shutdown jobs.
+Conflicts=systemd-halt.service systemd-poweroff.service systemd-kexec.service systemd-soft-reboot.service
+Before=systemd-halt.service systemd-poweroff.service systemd-kexec.service systemd-soft-reboot.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+OOMScoreAdjust=-900
+ExecStart=/usr/libexec/pixel2/pixel2-health
+ExecStartPost=/usr/libexec/pixel2/pixel2-root-check health-ready $MAINPID
+Restart=always
+RestartSec=2
+TimeoutStartSec=15
+TimeoutStopSec=10
+KillMode=control-group
+RuntimeDirectory=pixel2
+RuntimeDirectoryPreserve=yes
+StateDirectory=pixel2
+StateDirectoryMode=0700
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target

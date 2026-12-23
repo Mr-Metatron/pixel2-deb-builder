@@ -1,0 +1,17 @@
+{
+  "layer": "top",
+  "height": 36,
+  "modules-left": ["custom/online"],
+  "modules-right": ["battery"],
+  "custom/online": {
+    "exec": "if systemctl is-active --quiet ssh.service; then echo 'Server Online'; else echo 'SSH Offline'; fi",
+    "interval": 15,
+    "tooltip": false
+  },
+  "battery": {
+    "bat": "bms",
+    "adapter": "pmi8998-charger",
+    "format": "{capacity}%",
+    "tooltip": false
+  }
+}

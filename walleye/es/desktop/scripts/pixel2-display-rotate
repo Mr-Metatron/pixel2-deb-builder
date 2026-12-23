@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+. /usr/libexec/pixel2-ui/panel.sh
+exec 9>"$SWAYSOCK.output-guard"
+flock 9
+case "${1:-toggle}" in
+    portrait|normal) next=normal ;;
+    landscape|90) next=90 ;;
+    toggle)
+        case "$(panel_value transform)" in normal) next=90 ;; 90) next=normal ;; *) exit 1 ;; esac ;;
+    *) echo "Usage: pixel2-display-rotate [portrait|landscape|toggle]" >&2; exit 2 ;;
+esac
+swaymsg --quiet "output DSI-1 transform $next"
+swaymsg --quiet 'input type:touch map_to_output DSI-1'
+check_panel_value transform "$next"
+exec pixel2-osk-toggle --reload-orientation

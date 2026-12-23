@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -Es /usr/libexec/pixel2-control-center/panel.py "$@"

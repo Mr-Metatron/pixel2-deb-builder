@@ -1,0 +1,13 @@
+[Unit]
+Description=Register GPU, IOMMUs and display in walleye probe order
+Requires=pixel2-health.service pixel2-kmsg-persist.service ssh.service
+After=pixel2-health.service pixel2-kmsg-persist.service ssh.service systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pixel2/pixel2-graphics
+RemainAfterExit=yes
+TimeoutStartSec=150s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+"""Stream the focus class for one Waybar workspace pill."""
+import json
+import subprocess
+import sys
+
+
+def watch(workspace):
+    def show(focused):
+        state = "focused" if focused == workspace else "unfocused"
+        print(json.dumps({"class": state}), flush=True)
+
+    with subprocess.Popen(["swaymsg", "-rmt", "subscribe", '["workspace", "tick"]'],
+                          stdout=subprocess.PIPE, text=True) as events:
+        try:
+            for line in events.stdout:
+                event = json.loads(line)
+                # Sway sends the first tick when the subscription is ready.
+                if event.get("first"):
+                    workspaces = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_workspaces"]))
+                    show(next(item["name"] for item in workspaces if item["focused"]))
+                elif event.get("change") == "focus":
+                    show(event["current"]["name"])
+            raise RuntimeError(f"Sway workspace subscription ended (status {events.wait()})")
+        finally:
+            if events.poll() is None:
+                events.terminate()
+
+
+if __name__ == "__main__":
+    watch(sys.argv[1])

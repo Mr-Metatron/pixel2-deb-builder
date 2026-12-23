@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample Pixel 2 battery for the low battery shutdown policy
+
+[Service]
+Type=exec
+OOMScoreAdjust=-900
+ExecStart=/usr/libexec/pixel2/pixel2-ups-monitor
+Restart=on-failure
+RestartSec=15s
+UMask=0077

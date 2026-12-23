@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkBox" id="window-box">
+    <property name="orientation">vertical</property>
+    <property name="halign">center</property>
+    <property name="valign">center</property>
+    <property name="spacing">5</property>
+    <property name="margin-bottom">300</property>
+    <child>
+      <object class="GtkBox" id="info-box">
+        <property name="halign">center</property>
+        <property name="spacing">8</property>
+        <child>
+          <object class="GtkBox" id="time-box">
+            <property name="spacing">8</property>
+            <child><object class="GtkLabel" id="clock-label"><property name="name">clock-label</property></object></child>
+            <child><object class="GtkLabel" id="date-label"/></child>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="GtkLabel">
+        <property name="name">lock-status</property>
+        <property name="label">Session locked</property>
+        <property name="halign">center</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkRevealer" id="body-revealer">
+        <property name="transition-type">none</property>
+        <child>
+          <object class="GtkGrid" id="body-grid">
+            <property name="row-spacing">4</property>
+            <property name="column-spacing">5</property>
+            <child>
+              <object class="GtkLabel" id="input-label"><property name="label">Password</property></object>
+              <packing><property name="left-attach">0</property><property name="top-attach">0</property></packing>
+            </child>
+            <child>
+              <object class="GtkEntry" id="input-field">
+                <property name="width-chars">12</property>
+                <property name="visibility">false</property>
+                <property name="input-purpose">password</property>
+                <property name="caps-lock-warning">false</property>
+                <signal name="activate" handler="window_pw_check"/>
+              </object>
+              <packing><property name="left-attach">1</property><property name="top-attach">0</property></packing>
+            </child>
+            <child>
+              <object class="GtkButton" id="unlock-button">
+                <property name="label">Unlock</property>
+                <signal name="clicked" handler="window_pw_check"/>
+              </object>
+              <packing><property name="left-attach">2</property><property name="top-attach">0</property></packing>
+            </child>
+            <child>
+              <object class="GtkBox">
+                <child><object class="GtkLabel" id="warning-label"/></child>
+                <child><object class="GtkLabel" id="error-label"/></child>
+              </object>
+              <packing><property name="left-attach">0</property><property name="top-attach">1</property><property name="width">3</property></packing>
+            </child>
+            <child>
+              <object class="GtkRevealer" id="message-revealer">
+                <child>
+                  <object class="GtkScrolledWindow" id="message-scrolled-window">
+                    <property name="max-content-height">60</property>
+                    <property name="propagate-natural-height">true</property>
+                    <child>
+                      <object class="GtkBox" id="message-box"><property name="orientation">vertical</property></object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+              <packing><property name="left-attach">0</property><property name="top-attach">2</property><property name="width">3</property></packing>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>

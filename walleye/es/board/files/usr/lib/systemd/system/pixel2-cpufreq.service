@@ -1,0 +1,14 @@
+[Unit]
+Description=Load walleye CPU frequency and touch boost drivers
+Requires=pixel2-health.service ssh.service
+After=pixel2-health.service ssh.service pixel2-graphics.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe -a --ignore-install spm qcom_cpr3 qcom_cpufreq_hw
+ExecStart=/bin/sh -ec 'for p in /sys/devices/system/cpu/cpufreq/policy0 /sys/devices/system/cpu/cpufreq/policy4; do echo schedutil > "$p/scaling_governor"; done'
+ExecStart=/usr/sbin/modprobe walleye_touch_boost
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

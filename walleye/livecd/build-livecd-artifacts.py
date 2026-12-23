@@ -226,12 +226,12 @@ def build(args):
         cmdline = (f"rdinit=/init console=tty0 panic=10 reboot=w systemd.mask=sleep.target "
                    f"drm_kms_helper.fbdev_emulation=0 msm.dpu_use_virtual_planes=1 "
                    f"ath10k_core.force_vht80=1 ath10k_core.ps_inactivity_ms=500 "
-                   f"walleye.live_usb={args.usb_mode} walleye.live_timeout={args.timeout}")
+                   f"walleye.live_usb={args.usb_mode} walleye.live_timeout={args.timeout} "
+                   f"pm8916_wdt.arm_on_probe=1 watchdog.open_timeout={args.timeout + 90}")
+        # Allow the USB transfer plus 90 seconds for the ES health service to take over.
+        # The optional desktop reboot timer is independent of the hardware watchdog.
         if args.stage2_timeout:
-            # Guarded walleye kernels keep the PMIC armed through device shutdown.
-            # Allow the full USB transfer window plus the normal 90 s handoff.
-            cmdline += (f" pm8916_wdt.arm_on_probe=1 watchdog.open_timeout={args.timeout + 90}"
-                        f" walleye.live_stage2_timeout={args.stage2_timeout}")
+            cmdline += f" walleye.live_stage2_timeout={args.stage2_timeout}"
         subprocess.run([*mkboot_command(args.mkbootimg), "--header_version", "0", "--base", "0",
                         "--pagesize", "4096", "--kernel_offset", "0x8000", "--ramdisk_offset",
                         "0x01000000", "--tags_offset", "0x100", "--kernel", combined, "--ramdisk",

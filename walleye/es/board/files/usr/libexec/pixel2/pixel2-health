@@ -1,0 +1,127 @@
+#!/usr/bin/python3
+"""Own the 30-second PMIC watchdog and apply the board's battery policy."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import signal
+import syslog
+import time
+
+from pixel2_charge_mode import ChargeMode
+from pixel2_charge_policy import ChargePolicy, write_value
+
+# Bypass and voltage-sag protection also require one sample every five seconds.
+PERIOD = 5
+HEARTBEAT_PERIOD = 30
+WATCHDOG_FD = 3
+STOP_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
+
+
+@contextmanager
+def watchdog(path):
+    fd = os.open(path, os.O_WRONLY)
+    if fd != WATCHDOG_FD:
+        os.dup2(fd, WATCHDOG_FD, inheritable=False)
+        os.close(fd)
+    try:
+        yield WATCHDOG_FD
+    finally:
+        # Never write the magic-close character. PID 1 takes over on reboot.
+        os.close(WATCHDOG_FD)
+
+
+def durable_write(path, text):
+    with path.open('w') as output:
+        output.write(text)
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def trial_deadline(path):
+    # The separate stage-two unit owns the normal LiveCD reboot timer.
+    # An operator may also request a later bootloader return in uptime seconds.
+    if not path.exists():
+        return None
+    requested = path.read_bytes().rstrip(b'\n')
+    if not requested.isdigit() or not 300 <= int(requested) <= 604800:
+        raise ValueError('Expected an absolute bootloader deadline of 300 to 604800 seconds')
+    return int(requested)
+
+
+class Health:
+    def __init__(self, policy, modes, runtime, state, proc):
+        self.policy = policy
+        self.modes = modes
+        self.runtime = runtime
+        self.state = state
+        self.proc = proc
+        self.mode = 'inhibit-charge'
+        self.next_heartbeat = 0
+
+    def trial_expired(self, now):
+        deadline = trial_deadline(self.runtime / 'server-deadline')
+        return deadline is not None and now >= deadline
+
+    def tick(self, fd, now):
+        if self.trial_expired(now):
+            self.policy.inhibit()
+            os.sync()
+            os.execv('/usr/sbin/reboot-bootloader', ['/usr/sbin/reboot-bootloader'])
+
+        temp, capacity, voltage = self.policy.sample()
+        next_mode = 'inhibit-charge'
+        if not (self.runtime / 'pixel2-stop-charging').exists():
+            online = self.modes.usb_online()
+            self.policy.sag_guard(online, capacity, voltage)
+            with self.modes.lock(timeout=2):
+                selection = self.modes.active_mode(now, update=True)
+            next_mode = self.policy.charge_limits(selection, self.mode, online, temp, capacity, voltage)
+        if next_mode != self.mode or f'[{next_mode}]' not in self.policy.behaviour.read_text():
+            write_value(self.policy.behaviour, next_mode)
+            self.mode = next_mode
+            syslog.syslog(f'mode={self.mode} capacity={capacity} temp={temp}')
+        os.write(fd, b'.')
+        if now >= self.next_heartbeat:
+            heartbeat = self.runtime / 'pixel2/watchdog-heartbeat'
+            temporary = heartbeat.with_suffix('.new')
+            temporary.write_text((self.proc / 'uptime').read_text())
+            temporary.replace(heartbeat)
+            self.next_heartbeat = now + HEARTBEAT_PERIOD
+
+    def run(self, path):
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        stop = None
+        self.policy.inhibit()
+        try:
+            with watchdog(path) as fd:
+                while stop is None:
+                    now = time.clock_gettime(time.CLOCK_BOOTTIME)
+                    self.tick(fd, now)
+                    stop = signal.sigtimedwait(STOP_SIGNALS, max(
+                        0, now + PERIOD - time.clock_gettime(time.CLOCK_BOOTTIME)))
+                if stop.si_signo == signal.SIGTERM:
+                    os.write(fd, b'.')
+                    uptime = (self.proc / 'uptime').read_text().split()[0]
+            if stop.si_signo == signal.SIGTERM:
+                boot_id = (self.proc / 'sys/kernel/random/boot_id').read_text().strip()
+                durable_write(self.state / 'watchdog-stop', f'boot_id={boot_id} final_ping_uptime_s={uptime}\n')
+        finally:
+            self.policy.inhibit()
+            self.policy.restore_sag_limits()
+
+
+def main():
+    etc, runtime = Path('/etc'), Path('/run')
+    sysfs = Path('/sys')
+    if (etc / 'pixel2-server').read_text().strip() != 'walleye':
+        raise RuntimeError('Pixel 2 walleye identity is required')
+    if (sysfs / 'class/watchdog/watchdog0/timeout').read_text().strip() != '30':
+        raise RuntimeError('PMIC watchdog timeout must be 30 seconds')
+    policy = ChargePolicy(sysfs, etc / 'pixel2', runtime / 'pixel2')
+    modes = ChargeMode(etc / 'pixel2', runtime / 'pixel2', policy.behaviour.with_name('online'))
+    syslog.openlog('pixel2-power')
+    Health(policy, modes, runtime, Path('/var/lib/pixel2'), Path('/proc')).run(Path('/dev/watchdog0'))
+
+
+if __name__ == '__main__':
+    main()

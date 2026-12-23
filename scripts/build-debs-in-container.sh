@@ -421,23 +421,22 @@ build_sing_box() {
 }
 
 build_zashboard() {
-  local ver="3.30.0"
-  local url="https://github.com/Zephyruso/zashboard/releases/download/v${ver}/dist.zip"
-  local pkg="$WORK/pkg-zashboard"
-  mkdir -p "$pkg/usr/share/pixel2-proxy/zashboard"
-  curl -fsSL "$url" -o "$WORK/zashboard.zip"
-  unzip -q "$WORK/zashboard.zip" -d "$WORK/zashboard-unzip"
-  if [[ -d "$WORK/zashboard-unzip/dist" ]]; then
-    cp -a "$WORK/zashboard-unzip/dist/." "$pkg/usr/share/pixel2-proxy/zashboard/"
-  else
-    cp -a "$WORK/zashboard-unzip/." "$pkg/usr/share/pixel2-proxy/zashboard/"
-  fi
-  test -f "$pkg/usr/share/pixel2-proxy/zashboard/index.html"
-  install_release_copyright "$pkg" zashboard-static Zephyruso/zashboard "v$ver" \
-    "$pkg/usr/share/pixel2-proxy/zashboard/THIRD_PARTY_NOTICES.md"
-  pack_deb "zashboard-static" "${ver}-2" "all" "$pkg" "" "" \
-    "Static Zashboard WebUI bundle for mihomo and sing-box" \
-    "$url"
+  local kit="$SRC/walleye"
+  local sources="$WORK/zashboard-sources"
+  mkdir -p "$sources"
+  python3 -B - "$kit/release-ci" "$sources" <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from release_inputs import EXTERNAL, download
+
+for name, record in EXTERNAL["zashboard"].items():
+    download(record["url"], Path(sys.argv[2]) / name, record["sha256"])
+PY
+  bash "$kit/es/proxy/build-zashboard.sh" "$sources" "$OUT"
+  record_pkg zashboard-static 3.30.0-3 all "$OUT/zashboard-static_3.30.0-3_all.deb" \
+    "https://github.com/Zephyruso/zashboard/releases/download/v3.30.0/dist-no-fonts.zip"
 }
 
 for pkg_name in "${SELECTED[@]}"; do

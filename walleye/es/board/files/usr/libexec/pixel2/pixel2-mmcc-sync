@@ -1,0 +1,330 @@
+#!/usr/bin/python3
+"""Bind the remaining idle MMCC consumers while the internal panel is off."""
+from contextlib import ExitStack
+from pathlib import Path
+import subprocess
+import time
+MMCC_STATE = 'devices/platform/soc@0/c8c0000.clock-controller/state_synced'
+MMCC_DISABLE = (Path('/etc/pixel2/disable-mmcc-auto'), Path('/run/pixel2-disable-mmcc-auto'))
+VENUS = 'cc00000.video-codec'
+VENUS_CHILDREN = {'video-decoder': 'venus_dec', 'video-encoder': 'venus_enc'}
+PCIE_ENDPOINT = '0000:01:00.0'
+
+
+def load(name, *, timeout=None):
+    # Bypass the candidate's coldplug restrictions for this request and its module dependencies.
+    subprocess.run(['modprobe', '-C', '/dev/null', name], check=True, timeout=timeout)
+
+
+def set_power_control(device, policy):
+    control = device / 'power/control'
+    control.write_text(policy + '\n')
+    if control.read_text().strip() != policy:
+        raise RuntimeError(f'Could not set {control} to {policy}')
+
+
+def require_driver(device, module):
+    if (device / 'driver/module').resolve(strict=True).name != module:
+        raise RuntimeError(f'{device} did not bind to {module}')
+
+
+def prepare_easel(sysfs, release, host_power_off, guard, *, timeout=None):
+    pci = sysfs / 'bus/pci/devices'
+    root_port = pci / '0000:00:00.0'
+    endpoint = pci / PCIE_ENDPOINT
+    host = sysfs / 'bus/platform/devices/1c00000.pcie'
+    guard()
+    if host_power_off:
+        release.callback(set_power_control, host, 'auto')
+    set_power_control(host, 'on')
+    for module in ('bcm15602_easel', 'phy_qcom_qmp_pcie'):
+        guard()
+        load(module, timeout=timeout)
+    guard()
+    subprocess.run(['udevadm', 'wait', '--initialized=no', '--timeout=8', str(endpoint)],
+                   check=True, timeout=10)
+    require_easel_endpoint(endpoint)
+    guard()
+    for device in (root_port, endpoint):
+        release.callback(set_power_control, device, 'auto')
+        set_power_control(device, 'on')
+    if not (endpoint / 'driver').is_symlink():
+        guard()
+        load('easel_mipi', timeout=timeout)
+    require_driver(endpoint, 'easel_mipi')
+    # Easel permits suspend in probe. Hold it until CAMSS completes the graph.
+    set_power_control(endpoint, 'on')
+
+
+def require_easel_endpoint(endpoint):
+    if (endpoint / 'vendor').read_text().strip() != '0x8086' or (endpoint / 'device').read_text().strip() != '0x3140':
+        raise RuntimeError('Expected the Intel 8086:3140 camera endpoint')
+
+
+def media_in_use(dev, proc):
+    nodes = {str(path.resolve()) for pattern in ('video*', 'media*', 'v4l-subdev*')
+             for path in dev.glob(pattern)}
+    if not nodes:
+        return False
+    for fd in proc.glob('[0-9]*/fd/[0-9]*'):
+        try:
+            target = str(fd.readlink())
+        except FileNotFoundError:
+            # A process may close the descriptor between enumeration and readlink.
+            continue
+        if target.removesuffix(' (deleted)') in nodes:
+            return True
+    return False
+
+
+def flash_is_off(sysfs):
+    outputs = list((sysfs / 'class/leds').glob(':flash*'))
+    if not outputs and (sysfs / 'module/leds_qcom_flash').is_dir():
+        return False
+    return all((output / field).read_text().strip() == '0'
+               for output in outputs for field in ('brightness', 'flash_strobe'))
+
+
+def audio_is_silent(sysfs, dev, proc):
+    remoteproc = sysfs / 'class/remoteproc'
+    if not remoteproc.is_dir() or (sysfs / 'module/drv2624').is_dir():
+        return False
+    adsp = [device for device in remoteproc.glob('remoteproc*')
+            if (device / 'name').read_text().strip() == 'adsp']
+    if len(adsp) == 1 and (adsp[0] / 'state').read_text().strip() == 'offline':
+        return True
+    # The ALSA playback stream reports "closed" only when no client has it open.
+    playback = list((proc / 'asound').glob('card*/pcm*p/sub*/status'))
+    if len(adsp) > 1 or (not playback and any((dev / 'snd').glob('pcm*p'))):
+        return False
+    return all(status.read_text().strip() == 'closed' for status in playback)
+
+
+def panel_is_off(sysfs, *, allow_attached):
+    panels = list((sysfs / 'class/drm').glob('card*-DSI-1'))
+    if len(panels) != 1:
+        return False
+    try:
+        enabled = (panels[0] / 'enabled').read_text().strip()
+        dpms = (panels[0] / 'dpms').read_text().strip()
+    except FileNotFoundError:
+        return False  # DRM may still be registering the connector.
+    return dpms == 'Off' and (enabled == 'disabled' or (allow_attached and enabled == 'enabled'))
+
+
+def mmcc_skip_reason(sysfs, dev, proc, disable_paths, *, allow_attached_off=True):
+    if any(path.exists() for path in disable_paths):
+        return 'disabled by operator'
+    state = sysfs / MMCC_STATE
+    if not state.is_file():
+        return 'MMCC state is not exposed'
+    value = state.read_text().strip()
+    if value == '1':
+        return 'already synchronized'
+    if value != '0':
+        raise RuntimeError(f'Unexpected MMCC state_synced value: {value!r}')
+    if not panel_is_off(sysfs, allow_attached=allow_attached_off):
+        return 'the DSI panel is on or its state is unknown'
+    if media_in_use(dev, proc):
+        return 'a media node is open'
+    watchdog = sysfs / 'class/watchdog/watchdog0'
+    if ('PM8916' not in (watchdog / 'identity').read_text() or
+            (watchdog / 'state').read_text().strip() != 'active' or
+            (watchdog / 'timeout').read_text().strip() != '30'):
+        return 'PM8916 watchdog is not active at 30 seconds'
+    if not flash_is_off(sysfs):
+        return 'flash output is active or unknown'
+    if not audio_is_silent(sysfs, dev, proc):
+        return 'audio or haptics are active or unknown'
+    return None
+
+
+def require_mmcc_foundation():
+    if b'google,walleye' not in Path('/proc/device-tree/compatible').read_bytes().split(b'\0'):
+        raise RuntimeError('MMCC supplier preparation requires Walleye')
+    if Path('/proc/sys/kernel/osrelease').read_text().strip() != '6.18.64-walleye-bringup':
+        raise RuntimeError('MMCC supplier preparation requires the PCIe power-off fix')
+    uptime = float(Path('/proc/uptime').read_text().split()[0])
+    heartbeat = float(Path('/run/pixel2/watchdog-heartbeat').read_text().split()[0])
+    if not 0 <= uptime - heartbeat <= 45:
+        raise RuntimeError('The health heartbeat is stale')
+    if not subprocess.check_output(['ss', '-H', '-ltn', 'sport = :22'], text=True, timeout=4):
+        raise RuntimeError('SSH is not listening on port 22')
+    sleep = subprocess.check_output(
+        ['systemctl', 'show', '-p', 'LoadState', '--value', 'sleep.target'], text=True, timeout=4)
+    if sleep.strip() != 'masked':
+        raise RuntimeError('sleep.target must be masked for MMCC supplier preparation')
+
+
+def require_mmcc_driver(sysfs, device, module):
+    if not (device / 'driver').is_symlink():
+        deferred = sysfs / 'kernel/debug/devices_deferred'
+        entries = deferred.read_text().splitlines() if deferred.is_file() else []
+        reason = next((line for line in entries if line.split(maxsplit=1)[:1] == [device.name]), '')
+        raise RuntimeError(f'{device.name} did not bind to {module}' + (f' ({reason})' if reason else ''))
+    require_driver(device, module)
+
+
+def prepare_venus(platform, guard):
+    core = platform / VENUS
+    if not (core / 'driver').is_symlink():
+        iommu = platform / 'cd00000.iommu/driver'
+        if not (core / 'iommu_group').is_symlink() or iommu.resolve(strict=True).name != 'arm-smmu':
+            raise RuntimeError('Venus must use the bound multimedia IOMMU')
+        guard()
+        set_power_control(core, 'auto')
+        override = core / 'driver_override'
+        if override.read_text().strip() not in ('', '(null)'):
+            raise RuntimeError('Venus already has a driver override')
+        # Register the module first, then explicitly bind with runtime PM in auto.
+        override.write_text('pixel2-deferred\n')
+        try:
+            for module in ('videobuf2-dma-contig', 'v4l2-mem2mem', 'venus_core'):
+                guard()
+                load(module, timeout=15)
+            guard()
+        finally:
+            override.write_text('\n')
+        guard()
+        subprocess.run(
+            ['sh', '-ec', 'printf "%s\\n" "$1" > "$2"', 'venus-bind',
+             core.name, str(platform.parent / 'drivers/qcom-venus/bind')],
+            check=True, timeout=20)
+    guard()
+    require_driver(core, 'venus_core')
+    set_power_control(core, 'auto')
+    for suffix, module in VENUS_CHILDREN.items():
+        device = core / f'{VENUS}:{suffix}'
+        guard()
+        if not (device / 'driver').is_symlink():
+            load(module, timeout=14)
+        require_driver(device, module)
+        set_power_control(device, 'auto')
+
+
+def prepare_mmcc_suppliers(sysfs=Path('/sys'), dev=Path('/dev'), proc=Path('/proc'),
+                           disable_paths=MMCC_DISABLE, *, check=mmcc_skip_reason):
+    reason = check(sysfs, dev, proc, disable_paths)
+    if reason:
+        print(f'MMCC supplier preparation skipped: {reason}')
+        return
+    require_mmcc_foundation()
+
+    def guard():
+        reason = check(sysfs, dev, proc, disable_paths)
+        if reason:
+            raise RuntimeError(f'MMCC safety conditions changed: {reason}')
+
+    platform = sysfs / 'bus/platform/devices'
+    prepare_venus(platform, guard)
+    with ExitStack() as release:
+        prepare_easel(sysfs, release, True, guard, timeout=8)
+        for name, module in (('ca0c000.cci', 'i2c_qcom_cci'), ('ca00020.camss', 'qcom_camss')):
+            guard()
+            device = platform / name
+            if not (device / 'driver').is_symlink():
+                load(module, timeout=8)
+            require_mmcc_driver(sysfs, device, module)
+            set_power_control(device, 'auto')
+    print('MMCC media suppliers ready')
+
+
+def wait_for_mmcc(state, devices, *, timeout=5):
+    deadline = time.monotonic() + timeout
+    while True:
+        if (state.read_text().strip() == '1' and
+                all((device / 'power/runtime_status').read_text().strip() == 'suspended'
+                    for device in devices)):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('MMCC did not sync and suspend both sensors and CCI in time')
+        time.sleep(min(0.1, remaining))
+
+
+def sync_mmcc(sysfs=Path('/sys'), dev=Path('/dev'), proc=Path('/proc'), disable_paths=MMCC_DISABLE, *, check=mmcc_skip_reason):
+    reason = check(sysfs, dev, proc, disable_paths)
+    if reason:
+        print(f'MMCC synchronization skipped: {reason}')
+        return
+    state = sysfs / MMCC_STATE
+    platform = sysfs / 'bus/platform/devices'
+    cci = platform / 'ca0c000.cci'
+    venus = platform / VENUS
+    endpoint = sysfs / 'bus/pci/devices' / PCIE_ENDPOINT
+    # Only the sensors may be registered here. In particular, both sensor
+    # modules depend on easel_mipi, which must already be bound before modprobe.
+    suppliers = {cci: 'i2c_qcom_cci', platform / 'ca00020.camss': 'qcom_camss',
+                 venus: 'venus_core', endpoint: 'easel_mipi'}
+    suppliers.update({venus / f'{VENUS}:{suffix}': module for suffix, module in VENUS_CHILDREN.items()})
+    for device, module in suppliers.items():
+        require_mmcc_driver(sysfs, device, module)
+    require_easel_endpoint(endpoint)
+
+    i2c = sysfs / 'bus/i2c/devices'
+    sensors = {i2c / '5-001a': 'imx362', i2c / '6-0010': 'imx179'}
+    if any(not (device / 'driver').is_symlink() for device in sensors):
+        require_mmcc_foundation()
+    for device, module in sensors.items():
+        if not (device / 'driver').is_symlink():
+            reason = check(sysfs, dev, proc, disable_paths)
+            if reason:
+                raise RuntimeError(f'MMCC safety conditions changed: {reason}')
+            if (device / 'of_node/compatible').read_bytes() != f'sony,{module}\0'.encode():
+                raise RuntimeError(f'Unexpected sensor at {device}')
+            load(module, timeout=4)
+        require_mmcc_driver(sysfs, device, module)
+    wait_for_mmcc(state, (*sensors, cci))
+    if not flash_is_off(sysfs):
+        raise RuntimeError('Camera flash output changed during MMCC synchronization')
+    print('MMCC state_synced=1; both sensors and CCI suspended')
+
+
+
+POWER_DOMAINS = ('mdss', 'bimc_smmu', 'camss_top', 'video_top')
+
+
+def idle_readback(states, s1, mmcc):
+    return mmcc in (None, '1') and s1 == 'disabled' and all(states[name] == 'off-0' for name in POWER_DOMAINS)
+
+
+def confirm_idle(*, require_synced=False):
+    sysfs = Path('/sys')
+    domains = sysfs / 'kernel/debug/pm_genpd'
+    regulators = sysfs / 'class/regulator'
+    rail, = [r for r in regulators.glob('regulator.*') if (r / 'name').read_text().strip() == 'vdd-gfx-test']
+    deadline = time.monotonic() + 8
+    while panel_is_off(sysfs, allow_attached=True):
+        states = {name: (domains / name / 'current_state').read_text().strip()
+                  for name in POWER_DOMAINS}
+        s1 = (rail / 'state').read_text().strip()
+        synced = (sysfs / MMCC_STATE).read_text().strip() if require_synced else None
+        if idle_readback(states, s1, synced):
+            if require_synced:
+                if not panel_is_off(sysfs, allow_attached=True):
+                    raise RuntimeError('Display resumed during the MMCC idle check')
+                print('MMCC state_synced=1; DSI panel off')
+            print('Four multimedia domains off-0; GPU S1 disabled')
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'Display idle readback: {states}, GPU S1={s1}, state_synced={synced}')
+        time.sleep(0.2)
+    if require_synced:
+        raise RuntimeError('DSI panel must be off to verify MMCC idle state')
+    print('Display has resumed')
+
+
+def needs_media_suppliers(release):
+    if release == '6.18.64-walleye-es-next':
+        return False
+    if release == '6.18.64-walleye-bringup':
+        return True
+    raise RuntimeError(f'Unknown MMCC kernel profile: {release}')
+
+
+if __name__ == '__main__':
+    needs_media = needs_media_suppliers(Path('/proc/sys/kernel/osrelease').read_text().strip())
+    if needs_media:
+        prepare_mmcc_suppliers()
+        sync_mmcc()
+    confirm_idle(require_synced=not needs_media)

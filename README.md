@@ -26,7 +26,7 @@ Native ARM64 (`ubuntu-24.04-arm`) GitHub Actions builder for open-source Debian 
 2. **Build Debian 13 Base Rootfs (`.github/workflows/build-base-rootfs.yml`)**
    Runs native ARM64 `mmdebstrap --arch=arm64 trixie` from `rootfs/debian13-trixie-base.json` and emits `debian13-trixie-arm64-base.tar.zst`, `dpkg-query.tsv`, `manifest.json`, and `SHA256SUMS.txt`.
 
-3. **[Build Pixel 2 Debian images](.github/workflows/build-public-release.yml)**
-   Builds both Debian 13 LiveCD profiles for the 5-inch Pixel 2, the matching boot image and DTBO, and the corresponding sources. [Build and verify the images](walleye/README.md).
+3. **[Build Pixel 2 ES LiveCD](.github/workflows/build-public-release.yml)**
+   Builds the original ES touch desktop, the matching boot image and DTBO, the owner setup tools and the source volumes. [Try the LiveCD](walleye/README.md) · [Build and verify](walleye/BUILD.md).
 
 The [image build kit](walleye/) and its workflow use [GPL-3.0-only](walleye/LICENSE), subject to the notices in that directory. The existing kernel and package recipes retain their own licenses.

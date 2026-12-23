@@ -1,0 +1,18 @@
+[Unit]
+Description=Start the modem processor used by WCN3990
+Requires=pixel2-health.service rmtfs.service tqftpserv.service pixel2-diag.service
+After=pixel2-health.service rmtfs.service tqftpserv.service pixel2-diag.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo 500 > /sys/module/ath10k_core/parameters/ps_inactivity_ms'
+ExecStartPre=/usr/libexec/pixel2/pixel2-qrtr-ready
+ExecStart=/usr/libexec/pixel2/pixel2-mss start
+ExecStop=/usr/libexec/pixel2/pixel2-mss stop
+RemainAfterExit=yes
+TimeoutStartSec=40
+TimeoutStopSec=20
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

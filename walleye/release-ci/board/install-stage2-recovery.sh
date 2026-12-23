@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# Used for both public bases and the local wizard's private RAM root.
+# Use the existing ES USB gadget for authenticated serial login.
 set -eu
 root=$(realpath -e "${1:?expected an unbooted root}")
 [ "$root" != / ]
@@ -15,7 +15,7 @@ cat > "$dropin/95-walleye-serial.conf" <<'UNIT'
 # SPDX-License-Identifier: GPL-3.0-only
 [Unit]
 Wants=walleye-first-boot.service
-After=walleye-first-boot.service walleye-usb.service
+After=walleye-first-boot.service pixel2-usb.service
 
 [Service]
 ImportCredential=

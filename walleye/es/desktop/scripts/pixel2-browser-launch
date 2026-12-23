@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+fallback=false
+case "${1:-}" in --fallback) fallback=true; shift ;; esac
+if [ "$#" -gt 1 ]; then echo "Usage: pixel2-browser-launch [--fallback] [URL]" >&2; exit 2; fi
+export GDK_BACKEND=wayland
+export MESA_LOADER_DRIVER_OVERRIDE=msm
+if "$fallback"; then
+    set -- /usr/bin/epiphany-browser "${1:-${PIXEL2_BROWSER_URL:-http://127.0.0.1:9091/pixel2-settings}}"
+else
+    [ "$#" -eq 0 ] || [ -n "$1" ] || shift
+    set -- /usr/local/bin/pixel2-browser "$@"
+fi
+if systemctl --user show-environment >/dev/null 2>&1; then
+    exec systemd-run --user --scope --quiet --unit="pixel2-browser-app-$$" \
+        --property=MemoryHigh=768M --property=MemoryMax=1024M \
+        --property=MemorySwapMax=512M --property=OOMPolicy=kill -- "$@"
+fi
+exec "$@"

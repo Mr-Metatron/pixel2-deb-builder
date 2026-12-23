@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Wait for both local QRTR servers to advertise before powering the modem."""
+import subprocess
+import time
+
+deadline = time.monotonic() + 12
+while time.monotonic() < deadline:
+    rows = subprocess.check_output(["qrtr-lookup"], text=True, timeout=4).splitlines()
+    services = {line.split()[0] for line in rows if line.split()}
+    if {"14", "4096"} <= services:
+        break
+    time.sleep(0.2)
+else:
+    raise SystemExit("Missing QRTR storage or firmware service (14/4096)")

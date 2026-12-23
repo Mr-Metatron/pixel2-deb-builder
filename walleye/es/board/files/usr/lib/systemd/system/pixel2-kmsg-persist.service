@@ -1,0 +1,22 @@
+[Unit]
+Description=Bounded kernel frames with sequence checks and periodic fdatasync
+Requires=pixel2-root-check.service
+After=pixel2-root-check.service local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/pixel2/pixel2-kmsg-persist --directory /var/log/pixel2-kmsg
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillMode=control-group
+LogsDirectory=pixel2-kmsg
+LogsDirectoryMode=0700
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Debian 1.1 does a single read for -r. Copy each whole partition into
+# tmpfs first; use only the regular RAM files for subsequent reads/writes.
+set -eu
+dir=/run/pixel2-rmtfs
+test "$(findmnt -nro FSTYPE -T "$dir")" = tmpfs
+/usr/libexec/pixel2/pixel2-rmtfs-paths
+for pair in modemst1:modem_fs1 modemst2:modem_fs2 fsg:modem_fsg fsc:modem_fsc; do
+    source="$dir/${pair%:*}"
+    dest="$dir/${pair#*:}"
+    size=$(blockdev --getsize64 "$source")
+    test "$size" -gt 0
+    dd if="$source" of="$dest.new" bs=128K status=none
+    test "$(stat -c %s "$dest.new")" = "$size"
+    mv "$dest.new" "$dest"
+    unlink "$source"
+done

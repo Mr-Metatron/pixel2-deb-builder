@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+    --status)
+        printf 'NETWORK\n'
+        ip -brief -4 address show up
+        printf '\nPOWER\n'
+        bms=/sys/class/power_supply/bms
+        charger=/sys/class/power_supply/pmi8998-charger
+        awk '{printf "Battery    %d%%\n", $1}' "$bms/capacity"
+        awk '{printf "Battery    %.1f °C\n", $1 / 10}' "$bms/temp"
+        awk '{print "USB power  " ($1 ? "online" : "offline")}' "$charger/online"
+        printf '\nSERVICES\n'
+        for unit in ssh docker lxc; do
+            state=$(systemctl show -p ActiveState --value "$unit.service")
+            printf '%-10s %s\n' "$unit" "$state"
+        done
+        # docker group membership would grant root access. Use service/cgroup
+        # state for this unprivileged, read-only overview.
+        printf '\nCONTAINERS\n'
+        systemctl list-units --state=running --type=scope --no-pager --plain --no-legend 'docker-*.scope' 'lxc*.scope' |
+            awk '{print substr($1,1,32); n++} END {if (!n) print "No running container scopes"}'
+        ;;
+    --toggle|'')
+        if [ "$#" -gt 0 ]; then shift; fi
+        if [ "$#" -ne 0 ] && [ "$*" != "--page power" ]; then exit 2; fi
+        if swaymsg -rt get_tree | jq -e '.. | objects | select(.app_id? == "pixel2-status")' >/dev/null; then
+            exec swaymsg --quiet '[app_id="^pixel2-status$"] kill'
+        fi
+        exec foot --app-id=pixel2-status --title='Server status' -e /usr/bin/pixel2-console-status
+        ;;
+    *) echo "Usage: pixel2-control-center-stub [--toggle [--page power]|--status]" >&2; exit 2 ;;
+esac

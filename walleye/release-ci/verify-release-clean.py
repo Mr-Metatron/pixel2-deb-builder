@@ -7,17 +7,22 @@ import configparser
 import fnmatch
 import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shlex
 import subprocess
 import tarfile
 import tempfile
 from urllib.parse import unquote
 
-PROFILES = ("core", "console")
+INPUTS = runpy.run_path(str(Path(__file__).with_name("release_inputs.py")))
+PROFILES = ("console",)
+ARCHIVED_PROFILES = ("core", "console")
+TOOLS = "walleye-livecd-tools.tar.gz"
 BOOT = "walleye-livecd-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 # The six entries point at the same identity-only overlay from the kit's DTS.
@@ -28,7 +33,7 @@ BUILDER_SHA = "3e1e5efbc7c4050524f9405fce09788561b2c035"
 SOURCE_DOC = "usr/share/doc/walleye-release/source-manifest.json"
 SUMS = "SHA256SUMS.txt"
 MANIFEST = "release-manifest.json"
-SQUASH = {p: f"walleye-debian13-{p}-base.squashfs" for p in PROFILES}
+SQUASH = {p: f"walleye-debian13-{p}-base.squashfs" for p in ARCHIVED_PROFILES}
 APP_PACKAGES = {"qbootctl", "diag-router", "tqftpserv", "swclock-offset", "wvkbd", KERNEL}
 KERNEL_SOURCES = {"project/linux-6.18.64.tar.xz", "project/builder.tar.gz", "project/kernel.config",
                   "project/qcom-pmic-typec-smb2-4164801fa70216a8687cdfdc57026df740926a14.tar.gz"}
@@ -38,6 +43,8 @@ PRIVATE_STATE = (
     "etc/walleye/enroll", "etc/walleye/bluetooth-address", "etc/walleye/ram-trial-id",
     "var/lib/walleye/identity-ready", "var/lib/systemd/random-seed", "var/lib/urandom/random-seed",
     "var/lib/systemd/credential.secret", "var/lib/NetworkManager/secret_key",
+    "etc/pixel2-permanent", "etc/pixel2/proxy/controller-secret", "etc/pixel2/proxy/active-core",
+    "usr/share/pixel2/modem-mcfg", "etc/sudoers.d/90-pixel2-user", "etc/walleye/identity-ready",
 )
 
 
@@ -87,8 +94,13 @@ def check_privacy(root):
                 f"Nonempty machine ID: /{rel}")
     for rel in ("usr/lib/firmware", "lib/firmware", "etc/ssl/private", "var/lib/bluetooth"):
         path = rooted(root, rel)
-        require(not path.exists() or (path.is_dir() and not any(path.iterdir())),
-                f"Public image requires an empty /{rel}")
+        if not path.exists():
+            continue
+        # Debian wireless-regdb installs country rules and detached signatures here.
+        allowed = {base + suffix for base in ("regulatory.db", "regulatory.db.p7s")
+                   for suffix in ("", "-debian", "-upstream")} if rel.endswith("/firmware") else set()
+        require(path.is_dir() and all(item.name in allowed and rooted(root, item.relative_to(root)).is_file()
+                                      for item in path.iterdir()), f"Unexpected file in /{rel}")
     shadow = rooted(root, "etc/shadow")
     require(shadow.is_file() and any(line.startswith("root:") for line in shadow.read_text().splitlines()),
             "Missing root password record in /etc/shadow")
@@ -154,7 +166,7 @@ def verify_dtb(path):
     require("google,walleye" in compatible.split(), "Wrong board DTB")
 
 
-def verify_recovery_units(root):
+def verify_recovery_units(root, *, usb_unit="pixel2-usb.service"):
     system = Path("etc/systemd/system")
     instance = "serial-getty@ttyGS0.service"
     template = "serial-getty@.service"
@@ -168,7 +180,7 @@ def verify_recovery_units(root):
     config.read(dropin)
     require("walleye-first-boot.service" in config.get("Unit", "Wants", fallback="").split()
             and "walleye-first-boot.service" not in config.get("Unit", "Requires", fallback="").split()
-            and {"walleye-first-boot.service", "walleye-usb.service"} <=
+            and {"walleye-first-boot.service", usb_unit} <=
             set(config.get("Unit", "After", fallback="").split())
             and config.get("Service", "ImportCredential", fallback=None) == "",
             "Wrong ttyGS0 enrollment ordering or credential policy")
@@ -212,22 +224,48 @@ def verify_recovery_units(root):
         require(script.is_file() and os.access(script, os.X_OK), "Missing executable " + name)
 
 
-def required_files(root, profile):
+def required_files(root, profile, *, schema=1):
     paths = ["sbin/init", "etc/systemd/system/walleye-first-boot.service",
              "etc/systemd/system/multi-user.target.wants/walleye-first-boot.service",
              "usr/libexec/walleye/first-boot-identity.sh", "usr/share/doc/" + KERNEL + "/copyright",
              "usr/share/doc/walleye-release/copyright", "usr/share/common-licenses/GPL-2",
-             "usr/share/common-licenses/GPL-3", "etc/systemd/system/multi-user.target.wants/walleye-ups.service",
+             "usr/share/common-licenses/GPL-3", "usr/bin/python3", "usr/bin/btmgmt"]
+    if schema == 2:
+        paths += ["usr/bin/pixel2-console", "usr/bin/pixel2-browser-launch", "usr/bin/pixel2-control-centerd",
+                  "usr/local/bin/pixel2-control-center", "etc/skel/.config/sway/config",
+                  "etc/skel/.config/waybar/config.jsonc", "etc/greetd/sway-greeter.conf",
+                  "usr/libexec/pixel2/pixel2-health", "usr/libexec/pixel2/pixel2-root-check", "usr/bin/gtklock",
+                  "usr/lib/systemd/system/pixel2-bluetooth.service", "etc/systemd/system.conf.d/90-pixel2-watchdog.conf",
+                  "usr/share/pixel2-proxy/zashboard/index.html", "usr/bin/pixel2-proxy-ctl",
+                  "etc/systemd/system/sysinit.target.wants/pixel2-health.service",
+                  "etc/systemd/system/multi-user.target.wants/pixel2-usb.service"]
+        for rel in ("etc/greetd/sway-greeter.conf", "etc/skel/.config/sway/config"):
+            require("XF86PowerOff exec pixel2-screen-toggle" in (root / rel).read_text(),
+                    "Missing display power key binding in " + rel)
+        for rel in ("logind.conf.d/95-walleye-livecd-powerkey.conf",
+                    "system/tqftpserv-populate-readwrite.service", "system/fstrim.timer",
+                    "system/NetworkManager-wait-online.service", "system/sleep.target"):
+            require(rooted(root, "etc/systemd/" + rel) == root / "dev/null", "Required mask absent: " + rel)
+        for record in ("passwd", "group"):
+            require(all(line.split(":")[0] != "user" and line.split(":")[2] != "10000"
+                        for line in (root / "etc" / record).read_text().splitlines()),
+                    "Owner name or numeric identity already in use: " + record)
+        for font in (root / "usr/share/pixel2-proxy/zashboard").rglob("*"):
+            if font.suffix.lower() in {".ttf", ".woff", ".woff2", ".otf"}:
+                require(font.name.startswith(("NotoColorEmoji-flagsonly-", "TwemojiMozilla-flags-")),
+                        "Unexpected dashboard font: " + font.name)
+    else:
+        paths += ["etc/systemd/system/multi-user.target.wants/walleye-ups.service",
              "etc/systemd/system/multi-user.target.wants/walleye-usb.service",
              "etc/systemd/system.conf.d/90-walleye-watchdog.conf", "usr/bin/python3",
              "usr/libexec/walleye/battery_ups_guard.py", "etc/battery-ups-guard.conf",
              "etc/systemd/system/pixel2-bluetooth.service", "usr/bin/btmgmt"]
-    if profile == "console":
+    if schema == 1 and profile == "console":
         paths += ["usr/bin/walleye-browser", "usr/bin/walleye-controls", "etc/walleye/mocha.css"]
     for rel in paths:
         path = rooted(root, rel)
         require(path.is_file() and path.stat().st_size, "Missing required file: /" + rel)
-    verify_recovery_units(root)
+    verify_recovery_units(root, usb_unit="pixel2-usb.service" if schema == 2 else "walleye-usb.service")
     return kernel_files(root)
 
 
@@ -245,9 +283,50 @@ def installed_packages(root):
     return packages
 
 
+def validate_es_package(name, item, files, inputs, kit_url):
+    """Bind a schema 2 manifest to the public release recipe used for this audit."""
+    pins = INPUTS["PACKAGES"]
+    modules = INPUTS["GO_INPUTS"].get(name, {})
+    if name in INPUTS["DEBIAN"]:
+        require(item["version"] == INPUTS["DEBIAN"][name] and item["origin"] == "debian-main",
+                "Wrong Debian package version or origin: " + name)
+        mirrors = (INPUTS["SNAPSHOT"] + "/pool/main/", INPUTS["SECURITY"] + "/pool/updates/main/")
+        require(item["binary_url"].startswith(mirrors)
+                and any(k.endswith(".dsc") for k in item["sources"]), "Missing Debian source: " + name)
+        for path in item["sources"]:
+            url = unquote(files[path]["url"])
+            require(url.startswith(mirrors) and url in (INPUTS["SNAPSHOT"] + "/" + path,
+                    INPUTS["SECURITY"] + "/" + path), "Wrong source location: " + path)
+        return
+    if name == KERNEL:
+        pin = INPUTS["KERNEL_INPUT"]
+        filename = pin["name"]
+        require(item["sha256"] == pin["sha256"] and item["origin"] == "builder", "Wrong kernel input")
+        sources = KERNEL_SOURCES
+    elif name in pins:
+        pin = pins[name]
+        filename = pin["file"]
+        require(item["origin"] == pin["origin"] and item["sha256"] == pin["sha256"]
+                and item["binary_url"] == pin["url"], "Wrong binary input: " + name)
+        recipe = "project/builder.tar.gz" if pin["origin"] == "builder" else "project/kit.tar.gz"
+        sources = {recipe, *("project/" + p for p in pin["sources"]), *("go/" + p for p in modules)}
+    else:
+        require(name in INPUTS["KIT_PACKAGES"] and item["origin"] == "release-kit"
+                and item["binary_url"] == kit_url, "Unexpected locally built package: " + name)
+        filename = f'{name}_{item["version"]}_{item["architecture"]}.deb'
+        sources = {"project/kit.tar.gz"}
+        if name == "zashboard-static":
+            sources.update("project/" + n for n in INPUTS["EXTERNAL"]["zashboard"])
+    path = "project/debs/" + filename
+    require(set(item["sources"]) == sources and path in files and files[path] == {
+        "url": item["binary_url"], "sha256": item["sha256"]}, "Wrong package record: " + name)
+    inputs.add(path)
+
+
 def validate_inventory(doc, profile):
-    require((doc["schema"], doc["profile"], doc["suite"], doc["architecture"], doc["components"]) ==
-            (1, profile, "trixie", "arm64", ["main"]), "Wrong profile or Debian distribution")
+    schema = doc["schema"]
+    require(schema in (1, 2) and (doc["profile"], doc["suite"], doc["architecture"], doc["components"]) ==
+            (profile, "trixie", "arm64", ["main"]), "Wrong profile or Debian distribution")
     snapshot = doc["debian_snapshot"]
     require(re.fullmatch(r"https://snapshot\.debian\.org/archive/debian/\d{8}T\d{6}Z", snapshot),
             "Missing exact Debian snapshot")
@@ -257,7 +336,23 @@ def validate_inventory(doc, profile):
         require(re.fullmatch("[a-f0-9]{40}", upstream["commit"]) and upstream["url"].startswith("https://"),
                 "Unpinned source repository: " + name)
     packages = doc["packages"]
-    require(CORE_PACKAGES <= packages.keys() and packages[KERNEL]["version"] == REVISION, "Wrong server packages")
+    require(packages[KERNEL]["version"] == REVISION, "Wrong kernel package")
+    if schema == 2:
+        require(profile == "console" and snapshot == INPUTS["SNAPSHOT"]
+                and doc["security_snapshot"] == INPUTS["SECURITY"] and doc["build_image"] == INPUTS["IMAGE"],
+                "Wrong ES profile or pinned build environment")
+        expected = INPUTS["DEBIAN"].keys() | INPUTS["PACKAGES"].keys() | INPUTS["KIT_PACKAGES"] | {KERNEL}
+        require(packages.keys() == expected, "ES inventory differs from the selected software")
+        kit = doc["upstreams"]["kit"]
+        kit_url = kit["url"] + "/tree/" + kit["commit"]
+        for item in [*INPUTS["PACKAGES"].values(), {"sources": INPUTS["EXTERNAL"]["zashboard"]}]:
+            for filename, record in item["sources"].items():
+                require(doc["source_files"]["project/" + filename] == record, "Unexpected source: " + filename)
+        for modules in INPUTS["GO_INPUTS"].values():
+            for filename, record in modules.items():
+                require(doc["source_files"]["go/" + filename] == record, "Unexpected module: " + filename)
+    else:
+        require(CORE_PACKAGES <= packages.keys(), "Wrong server packages")
     if profile == "core":
         require(not UI_PACKAGES.intersection(packages), "Desktop packages in the headless base")
     else:
@@ -266,14 +361,16 @@ def validate_inventory(doc, profile):
     inputs = {"project/kit.tar.gz", "project/mkbootimg/mkbootimg.py",
               "project/mkbootimg/gki/generate_gki_certificate.py"}
     for path, info in files.items():
-        require(path.startswith(("pool/main/", "project/")) and ".." not in PurePosixPath(path).parts
+        require(path.startswith(("pool/main/", "pool/updates/main/", "go/", "project/")) and ".." not in PurePosixPath(path).parts
                 and info["url"].startswith("https://") and re.fullmatch("[a-f0-9]{64}", info["sha256"]),
                 "Invalid corresponding source: " + path)
     for name, item in packages.items():
         require(item["sources"] and set(item["sources"]) <= files.keys() and item["source_package"] and
                 item["source_version"] and re.fullmatch("[a-f0-9]{64}", item["sha256"]),
                 "Incomplete package provenance: " + name)
-        if name in APP_PACKAGES:
+        if schema == 2:
+            validate_es_package(name, item, files, inputs, kit_url)
+        elif name in APP_PACKAGES:
             expected = KERNEL_SOURCES if name == KERNEL else {"project/builder.tar.gz", f"project/{name}.tar.gz"}
             require(item["origin"] == "builder" and set(item["sources"]) == expected,
                     "Wrong project package provenance: " + name)
@@ -298,8 +395,8 @@ def verify_root(root, profile):
     root = root.resolve(strict=True)
     require(root != Path("/"), "Supply an unbooted image tree")
     check_privacy(root)
-    image, dtb = required_files(root, profile)
     doc = read_json(rooted(root, SOURCE_DOC))
+    image, dtb = required_files(root, profile, schema=doc["schema"])
     validate_inventory(doc, profile)
     config = image.with_name(image.name.replace("Image.gz-", "config-", 1))
     require(sha256(config) == doc["source_files"]["project/kernel.config"]["sha256"],
@@ -310,7 +407,7 @@ def verify_root(root, profile):
 
 
 def payload_name(name):
-    return name in (BOOT, DTBO, *SQUASH.values()) or re.fullmatch(r"walleye-sources-[0-9]{2,}\.tar", name)
+    return name in (BOOT, DTBO, TOOLS, *SQUASH.values()) or re.fullmatch(r"walleye-sources-[0-9]{2,}\.tar", name)
 
 
 def records(directory, names):
@@ -331,10 +428,17 @@ def write_metadata(directory, manifest):
     (directory / SUMS).write_text(checksum_text({**manifest["assets"], **records(directory, [MANIFEST])}))
 
 
+def release_names(schema, bundles):
+    if schema == 2:
+        return {BOOT, DTBO, TOOLS, SQUASH["console"], *bundles}
+    require(schema == 1, "Unknown release schema")
+    return {BOOT, DTBO, *SQUASH.values(), *bundles}
+
+
 def seal(directory, work, usb_mode):
     names = {p.name for p in directory.iterdir()}
     bundles = read_json(work / "source-bundles.json")
-    require(bundles and names == {BOOT, DTBO, *SQUASH.values(), *bundles} and all(map(payload_name, names)),
+    require(bundles and names == release_names(2, bundles) and all(map(payload_name, names)),
             "Unexpected or missing release files before sealing")
     profiles = {p: read_json(work / (p + ".json")) for p in PROFILES}
     for p, doc in profiles.items():
@@ -347,11 +451,11 @@ def seal(directory, work, usb_mode):
         missing = required - doc["packages"].keys()
         require(not missing, f"Missing {p} hardware dependencies: {sorted(missing)}")
     assets = records(directory, names)
-    core = profiles["core"]
-    manifest = dict(schema=1, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
-                    architecture="arm64", compression="gzip", build_image=core["build_image"],
-                    source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=core["debian_snapshot"],
-                    upstreams=core["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
+    console = profiles["console"]
+    manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
+                    architecture="arm64", compression="gzip", build_image=console["build_image"],
+                    source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
+                    upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
                     build_tool_packages=(work / "build-tools.tsv").read_text().splitlines())
     write_metadata(directory, manifest)
 
@@ -360,7 +464,7 @@ def verify_checksums(directory):
     for path in directory.iterdir():
         require(path.is_file() and not path.is_symlink(), "Unexpected release entry: " + path.name)
     manifest = read_json(directory / MANIFEST)
-    names = {BOOT, DTBO, *SQUASH.values(), *manifest["source_bundles"]}
+    names = release_names(manifest["schema"], manifest["source_bundles"])
     require(manifest["source_bundles"] and all(map(payload_name, names)) and set(manifest["assets"]) == names,
             "Unexpected release asset list")
     require({p.name for p in directory.iterdir()} == names | {SUMS, MANIFEST}, "Unexpected or missing release entry")
@@ -369,6 +473,30 @@ def verify_checksums(directory):
     require((directory / SUMS).read_text() == checksum_text({**actual, **records(directory, [MANIFEST])}),
             "SHA256SUMS.txt does not cover the exact release")
     return manifest
+
+
+def verify_tools(directory, kit):
+    """The downloadable wizard must be an exact subset of the reviewed source archive."""
+    required = {"walleye/pixel2-linux-wizard.py", "walleye/LICENSE", "walleye/README.md",
+                "walleye/wizard/cli.py", "walleye/wizard/release.py", "walleye/wizard/README.md",
+                "walleye/byof-firmware-extractor/walleye-files.json",
+                "walleye/byof-firmware-extractor/extract-walleye-firmware.py",
+                "walleye/public-provisioning/owner_overlay.py", "walleye/livecd/send-livecd-over-usb.py"}
+    with tarfile.open(fileobj=kit, mode="r|gz") as source:
+        expected = {entry.name: source.extractfile(entry).read() for entry in source
+                    if entry.isfile() and (entry.name in required or
+                       entry.name.startswith(("walleye/wizard/", "walleye/byof-firmware-extractor/")))}
+    require(required <= expected.keys(), "Source archive lacks owner tools")
+    with tarfile.open(directory / TOOLS, "r:gz") as package:
+        for entry in package:
+            require(".." not in PurePosixPath(entry.name).parts and entry.name.startswith("walleye/"),
+                    "Invalid owner tools path")
+            if entry.isdir():
+                continue
+            require(entry.isfile() and entry.name in expected and
+                    package.extractfile(entry).read() == expected.pop(entry.name),
+                    "Owner tools differ from the verified source: " + entry.name)
+    require(not expected, "Missing owner tools")
 
 
 def verify_sources(directory, manifest):
@@ -385,7 +513,12 @@ def verify_sources(directory, manifest):
                 require(entry.isfile() and entry.name in expected and entry.name not in seen,
                         "Unexpected source member: " + entry.name)
                 with bundle.extractfile(entry) as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if entry.name == "project/kit.tar.gz" and manifest["schema"] == 2:
+                        kit = stream.read()
+                        digest = hashlib.sha256(kit).hexdigest()
+                        verify_tools(directory, io.BytesIO(kit))
+                    else:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 require(digest == expected[entry.name]["sha256"], "Wrong source bytes: " + entry.name)
                 seen.add(entry.name)
                 actual.append(entry.name)
@@ -393,7 +526,7 @@ def verify_sources(directory, manifest):
     require(seen == expected.keys(), "Missing corresponding source files")
 
 
-def verify_boot(boot, root, image, dtb, tmp, usb_mode):
+def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema):
     require(0 < boot.stat().st_size <= 32 << 20, "Boot image exceeds board limit")
     folder = tmp / "android"
     cmdline = subprocess.check_output(["unpack_bootimg", "--boot_img", boot, "--out", folder,
@@ -401,6 +534,9 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode):
     fields = shlex.split(cmdline)
     args = fields[fields.index("--cmdline") + 1].split()
     require("walleye.live_usb=" + usb_mode in args and "rdinit=/init" in args, "Wrong LiveCD command line")
+    if schema == 2:
+        require({"pm8916_wdt.arm_on_probe=1", "watchdog.open_timeout=390", "walleye.live_timeout=300"} <=
+                set(args), "ES boot requires early protection and the complete USB transfer window")
     require(all(value == "walleye.live_stage2_timeout=0" for value in args
                 if value.startswith("walleye.live_stage2_timeout=")), "Public release enables a stage-two deadline")
     require((folder / "kernel").read_bytes() == image.read_bytes() + dtb.read_bytes(),
@@ -421,12 +557,13 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode):
 
 def verify_release(directory):
     manifest = verify_checksums(directory)
-    require(manifest["schema"] == 1 and manifest["board"] == "walleye" and manifest["compression"] == "gzip"
+    profiles = PROFILES if manifest["schema"] == 2 else ARCHIVED_PROFILES
+    require(manifest["board"] == "walleye" and manifest["compression"] == "gzip"
             and manifest["kernel_version"] == REVISION and manifest["usb_mode"] in ("rndis", "ncm")
-            and set(manifest["profiles"]) == set(PROFILES), "Unexpected release format")
+            and set(manifest["profiles"]) == set(profiles), "Unexpected release format")
     require((directory / DTBO).stat().st_size == 4096 and sha256(directory / DTBO) == DTBO_SHA256,
             "Wrong identity-only DTBO table")
-    for profile in PROFILES:
+    for profile in profiles:
         squash = directory / SQUASH[profile]
         require(squash.stat().st_size <= 1536 << 20, "SquashFS exceeds the LiveCD RAM limit")
         info = subprocess.check_output(["unsquashfs", "-s", squash], text=True, env={**os.environ, "LC_ALL": "C"})
@@ -441,8 +578,9 @@ def verify_release(directory):
             require(doc == manifest["profiles"][profile] and doc["upstreams"] == manifest["upstreams"]
                     and doc["debian_snapshot"] == manifest["debian_snapshot"] and doc["build_image"] == manifest["build_image"],
                     "Embedded and external source manifests differ")
-            if profile == "core":
-                verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"])
+            require(doc["schema"] == manifest["schema"], "Release and inventory schemas differ")
+            if profile == profiles[0]:
+                verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"], manifest["schema"])
                 kernel_pair = sha256(image), sha256(dtb)
             else:
                 require((sha256(image), sha256(dtb)) == kernel_pair, "Console kernel differs from boot image")

@@ -1,0 +1,565 @@
+{
+  "device": "walleye",
+  "build": "RP1A.201005.004.A1",
+  "factory_sha256": "0c23f6cf9e2194a3e72b1288f65c5a7f2f6c020080af49c8a494ee99ab3eb543",
+  "files": [
+    {
+      "partition": "vendor",
+      "source": "firmware/bdwlan.b80",
+      "target": "usr/lib/firmware/ath10k/WCN3990/hw1.0/board.bin",
+      "size": 19152,
+      "sha256": "128cb009607c59e577b7a2ac2bd4fc95ed91bb087bc1eca93f5c734c32f016b1"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a540_zap.b00",
+      "target": "usr/lib/firmware/qcom/walleye/a540_zap.b00",
+      "size": 148,
+      "sha256": "5302ecf8978c825bdc9d8455a828a4ac1e1d762cf09ff821f9f506fb89a549e5"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a540_zap.b01",
+      "target": "usr/lib/firmware/qcom/walleye/a540_zap.b01",
+      "size": 6536,
+      "sha256": "06b4a345df3d09c7f15892494494d8a1b9c501fcece96ff7b98252833ebbfba1"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a540_zap.b02",
+      "target": "usr/lib/firmware/qcom/walleye/a540_zap.b02",
+      "size": 4916,
+      "sha256": "997933766e93f7692329f397808f8c23128a58b565d6305e48608cfce711e5d7"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a540_zap.mdt",
+      "target": "usr/lib/firmware/qcom/walleye/a540_zap.mdt",
+      "size": 6684,
+      "sha256": "4295c8d1d04f774c3603fe9dd161cf01e7d24c9a93c4d80979bd4124aa14fa4c"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/bdwlan.b09",
+      "target": "usr/lib/firmware/qcom/walleye/bdwlan.b09",
+      "size": 19152,
+      "sha256": "4d36c2bc66e79af43517bbed0d8d45e3a07a3c3f8d71d7b5de3867d8c2806c12"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/bdwlan.b80",
+      "target": "usr/lib/firmware/qcom/walleye/bdwlan.b80",
+      "size": 19152,
+      "sha256": "128cb009607c59e577b7a2ac2bd4fc95ed91bb087bc1eca93f5c734c32f016b1"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/bdwlan.bin",
+      "target": "usr/lib/firmware/qcom/walleye/bdwlan.bin",
+      "size": 19152,
+      "sha256": "128cb009607c59e577b7a2ac2bd4fc95ed91bb087bc1eca93f5c734c32f016b1"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.b00",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.b00",
+      "size": 212,
+      "sha256": "98392dd51753daaaa61b4218f6577895dc3596053551b61a8c9d40de2abf5bfa"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.b01",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.b01",
+      "size": 6600,
+      "sha256": "82d88f46444e9433cda5585a8f9760a8c374a24d761c2c06810eda90993b31ff"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.b02",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.b02",
+      "size": 13608,
+      "sha256": "402234ff0f0cdac076339c89bb4488f040bb92df5ff53718e655d37169001cb4"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.b03",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.b03",
+      "size": 128,
+      "sha256": "14024088f436ebd24b097cb113b2177e12c939efdac0211d560c7cc498611507"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.b04",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.b04",
+      "size": 320,
+      "sha256": "8d572c4b4dee9572d90ab90137ec030331856bbfd8bf2e6ee315da4a5bab3373"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/ipa_fws.mdt",
+      "target": "usr/lib/firmware/qcom/walleye/ipa_fws.mdt",
+      "size": 6812,
+      "sha256": "41476c4e1b32f8b0887ce23ebe878bdf7da40ee6ef2b60c906c8614d6adb6ddb"
+    },
+    {
+      "partition": "modem",
+      "source": "image/mba.mbn",
+      "target": "usr/lib/firmware/qcom/walleye/mba.mbn",
+      "size": 234152,
+      "sha256": "3211bbad8415ec53dca6b3c6f628fe34c3347f9257e9806c941cc35c2731286a"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b00",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b00",
+      "size": 980,
+      "sha256": "43c7bb3ec84e93bd2672fabaec90a5f8566bc8b8f838630e8187214c41634597"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b01",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b01",
+      "size": 7368,
+      "sha256": "10510e71c360934471ef27ce2f0a0784bac77573076085473103dce00931f222"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b02",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b02",
+      "size": 8480,
+      "sha256": "08788d16b0c86345174465ba22232ca61b263a34fad39d41633fdca8992ba0d8"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b03",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b03",
+      "size": 8744,
+      "sha256": "1f91b329033b5cf87122ca2d0db1b35ade2afd6b8de7c0feb3cb952fa4292b05"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b04",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b04",
+      "size": 219008,
+      "sha256": "a079726270d83666c350a1ec61dbd16763b24cad7b1e741c4792cb2ce9c0abb1"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b05",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b05",
+      "size": 308683,
+      "sha256": "8571983961188d842b5c2fc4cf24285538967012f37a47afb0f6db8226bffe11"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b06",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b06",
+      "size": 50444,
+      "sha256": "fad80e822579a9bfa279512f0f3324324ded16c0838466af36067b5513857664"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b07",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b07",
+      "size": 132316,
+      "sha256": "158c33687b2123558605796e8dc3ef8d35b29c5d3be3a2e3b52ae1c55719d8c2"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b08",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b08",
+      "size": 352340,
+      "sha256": "700cddcfadc104da85b8313fbfaf917195c127c21a68a1d0ae1266e3122d35b2"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b09",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b09",
+      "size": 2550172,
+      "sha256": "61b5bb82b4e3b323b1136816e2f6f692033067cbe12156a35106defadc656f4d"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b10",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b10",
+      "size": 45,
+      "sha256": "a966195ffae2d15be1b9a7c839130dcb6d5f48da172d683929c82e50e628c3af"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b11",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b11",
+      "size": 1097728,
+      "sha256": "3066fd36cff545c047a69c6e8e30bc72f0a5a416f5f1ef4cabb5c31015fc9dfe"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b12",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b12",
+      "size": 18955152,
+      "sha256": "a8a87e67301f5d01be94bb6713f1f7bd009150d61c82f5015eeaafbbeb94c0b7"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b13",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b13",
+      "size": 287644,
+      "sha256": "4b713aa09b47d1428d555c4f1f707f27f18f9afc7ac170722ed04b267b1be370"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b14",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b14",
+      "size": 364,
+      "sha256": "85ef6a84afea80eb5b2f8be1dabc7b71474854e5e37c073448ae6694437fdea4"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b16",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b16",
+      "size": 517520,
+      "sha256": "87e208a2efcc7f03c23ccdea8371b4a18fd6c6c69a61012bb1bf1ae5817e320f"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b17",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b17",
+      "size": 15942225,
+      "sha256": "9a7eae92bf68a2595cc5c0580b38ce32bc545f6101717f18393e9e863f67cc4a"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b18",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b18",
+      "size": 3111112,
+      "sha256": "4ba3a8d730374f2580b3945daff06752f99883ab48c77d1cfa8e34efc3182e0f"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b20",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b20",
+      "size": 66560,
+      "sha256": "e983955c8513e743caef9266feaf1668cc1b8b8c89ac021bb4b79c7ac9184d7a"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b21",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b21",
+      "size": 662626,
+      "sha256": "21e2e4c3f528ccca813b19ed57c41f7131cc3882758763371a8e306561290dd5"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b22",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b22",
+      "size": 11083776,
+      "sha256": "b345ec502948bb1ac5333516a040cdf6f67de6715a0c7befa43fc2563c08a70c"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b23",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b23",
+      "size": 131072,
+      "sha256": "ea2f5750bcad0904f6da7c5e9e4727b6d58cfaec1901b17db659a4a5542a6d88"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b24",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b24",
+      "size": 434020,
+      "sha256": "b2dea50e95f1da0e412e1dca7d14215d83e797f8e8658ec5aa25043e9d7460e1"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b25",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b25",
+      "size": 81476,
+      "sha256": "ebdfb675196a1a29d07bb4425bb509822a49d0620360a1ad511375e15ea6533e"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b26",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b26",
+      "size": 4856,
+      "sha256": "25f6c7942b4e3b4665d8885f03aa73cb00cd6e8c64eb5fa143647f7b4f9e9db7"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.b27",
+      "target": "usr/lib/firmware/qcom/walleye/modem.b27",
+      "size": 224,
+      "sha256": "06a8a231de7fae5dcb1b13526eb2990696872ace14068a6e2fa5fe11b9655556"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modem.mdt",
+      "target": "usr/lib/firmware/qcom/walleye/modem.mdt",
+      "size": 8348,
+      "sha256": "765649f6757b3bad6d13cc57f288fb2c8e86c168da377052bdb5e7cb7bb9491b"
+    },
+    {
+      "partition": "modem",
+      "source": "image/modemr.jsn",
+      "target": "usr/lib/firmware/qcom/walleye/modemr.jsn",
+      "size": 405,
+      "sha256": "44ebb965dd299e798c69914718ae23525db343b5f2169b81e686bdd7db841e3d"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/modemuw.jsn",
+      "target": "usr/lib/firmware/qcom/walleye/modemuw.jsn",
+      "size": 713,
+      "sha256": "e75d94b61df3e86c5b3f7a976d93f726cb85f2b897a8ea80a0924b9bb9c1a3bf"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/wlanmdsp.mbn",
+      "target": "usr/lib/firmware/qcom/walleye/wlanmdsp.mbn",
+      "size": 3723164,
+      "sha256": "3a65cff9dd208f75a3ec1970674d0051d38137a75aaeb8510021be87c7686be0"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/crbtfw21.tlv",
+      "target": "usr/lib/firmware/qca/crbtfw21.tlv",
+      "size": 144252,
+      "sha256": "c331db3b548ec7ce3324b5766bfdf228c3364360c11ba00e79141b9c7ae4b668"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/crnv21.bin",
+      "target": "usr/lib/firmware/qca/crnv21.bin",
+      "size": 4422,
+      "sha256": "d462863ba6418e13b25b16277ad96847ebfc0b1a69526e2a98030e66439efbdf"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a530_pfp.fw",
+      "target": "usr/lib/firmware/qcom/a530_pfp.fw",
+      "size": 17108,
+      "sha256": "2a51c25b1f7299cb84c3685d3d1fb88bf0504494456345b2dfde32816e13bc8e"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a530_pm4.fw",
+      "target": "usr/lib/firmware/qcom/a530_pm4.fw",
+      "size": 19652,
+      "sha256": "a02c9be11787472d4ab0173ed8552afbde1f31b1e81bcd87adf1fcea97b6115f"
+    },
+    {
+      "partition": "vendor",
+      "source": "firmware/a540_gpmu.fw2",
+      "target": "usr/lib/firmware/qcom/a540_gpmu.fw2",
+      "size": 11736,
+      "sha256": "57d7653c4dcc1130ac2c31512ec7fbb6348613d4bcd99b9b6221e3f9ee52f535"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/APAC/Reliance/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/APAC/Reliance/Commercial/mcfg_sw.mbn",
+      "size": 86504,
+      "sha256": "282192df5cbb0211556e2a25a3a4ada683f412f6334fbcf4c8600dda00c13539"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/AUS/Default/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/AUS/Default/VoLTE/mcfg_sw.mbn",
+      "size": 105904,
+      "sha256": "72294077cd35e53512b60111e7f4901da42e739f9053117527f90d93d062d9ee"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/AUS/Telstra/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/AUS/Telstra/VoLTE/mcfg_sw.mbn",
+      "size": 106500,
+      "sha256": "fb4b86ff7ac9be64bb54f0aa8ba9eb4dceeec76ed96d3cf2f0ca8a467fd65ce5"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/DT/VoLTE/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/DT/VoLTE/Commercial/mcfg_sw.mbn",
+      "size": 106116,
+      "sha256": "74c0cff2d27c2ed475410e77d27bddfdc9272f496217749b677c73e6dcd2e6d9"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/EE/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/EE/Commercial/mcfg_sw.mbn",
+      "size": 108436,
+      "sha256": "4f066552cb668238370b7af160fa867274146fcfac961591b62bdc555dae57c9"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/H3G/VoLTE/UK/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/H3G/VoLTE/UK/mcfg_sw.mbn",
+      "size": 80676,
+      "sha256": "e1d3ea5e5c8dc903d4ec2d2d7388734f4f73b97c20f236eda05918574b47747b"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/ID/Non_VoLTE/UK/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/ID/Non_VoLTE/UK/mcfg_sw.mbn",
+      "size": 57532,
+      "sha256": "4b3b40266bdf34fbb2eb55975c57a8fda3621d1b362e3af0547c379f204b96e1"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/Telefonica/Commercial/DE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/Telefonica/Commercial/DE/mcfg_sw.mbn",
+      "size": 56968,
+      "sha256": "586360e489f32d6da25f4bbf71a7447f1a6fd8903c86d39ba24d3ff2970465c6"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/Telefonica/Non_VoLTE/UK/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/Telefonica/Non_VoLTE/UK/mcfg_sw.mbn",
+      "size": 55324,
+      "sha256": "5e84fe7d318914672372c8b97a731054c33ea47487ec836085ae1f0353d9c399"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/Vodafone/Lab/VoLTE/Germany/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/Vodafone/Lab/VoLTE/Germany/mcfg_sw.mbn",
+      "size": 108368,
+      "sha256": "780b5c006fce03ddab507a7d800a63cdb73ea14b1fdc3ff1a5dcc196579b4845"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/Vodafone/VoLTE/Germany/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/Vodafone/VoLTE/Germany/mcfg_sw.mbn",
+      "size": 108268,
+      "sha256": "bf18f17858851881b67d6a699a99361752f3362f24f706a725213772f925d5c9"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/EU/Vodafone/VoLTE/UK/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/EU/Vodafone/VoLTE/UK/mcfg_sw.mbn",
+      "size": 87980,
+      "sha256": "b78283d5cdbfb43bf2f1e29574b8947e0037ff2c467e5c0fe1bb4cc2f72956c0"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/ATT/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/ATT/VoLTE/mcfg_sw.mbn",
+      "size": 76436,
+      "sha256": "d334bcea34a703d08b70c4ea99758c13867d783efd57214e36fb90c840f8a461"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Bell/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Bell/VoLTE/mcfg_sw.mbn",
+      "size": 109532,
+      "sha256": "ee2ec5e77f64d155141ef49ef551af9745059bbc29ef24a7fe52cdfad366f9d4"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Cricket/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Cricket/VoLTE/mcfg_sw.mbn",
+      "size": 76396,
+      "sha256": "a23812e31e4d7229613c822095b885bcff32b63d0bba9b77cb6f9937045525e8"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Freedom/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Freedom/VoLTE/mcfg_sw.mbn",
+      "size": 100824,
+      "sha256": "f281f31955818b19832365508a6ef455422e5b218245fc69b59d3748d48266d0"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Koodo/non_VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Koodo/non_VoLTE/mcfg_sw.mbn",
+      "size": 58272,
+      "sha256": "bada8a1ffcd4900fd49e9f5c16ef6a39c4b31363f049ad8df8eb7d0f601a1630"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/ROGERS/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/ROGERS/Commercial/mcfg_sw.mbn",
+      "size": 107424,
+      "sha256": "26c3a670616e0569f2c9ff8d71bd10ce3b9156311ff8ac21ba3f01b12c1e4fe6"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Sprint/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Sprint/Commercial/mcfg_sw.mbn",
+      "size": 54276,
+      "sha256": "d1c0369b4d198e0d120f9979c73ad0fbf1bc6d3a64c3f52ec4e23ed624468236"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/TMO/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/TMO/Commercial/mcfg_sw.mbn",
+      "size": 110164,
+      "sha256": "09f0954a8c5758dd18622d7d8105177cebd84ee93377d25df436b03e2efd0057"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Telus/VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Telus/VoLTE/mcfg_sw.mbn",
+      "size": 104320,
+      "sha256": "7d4421e3935cceb1cffdbba2933413348536296545cc42ddfdc62ff2dab93974"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/USCC/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/USCC/Commercial/mcfg_sw.mbn",
+      "size": 13320,
+      "sha256": "c3dfcc2f0902edd05efd7568e9b906e0e287f77558c60ac8bf5f848bf2469720"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Verizon/hVoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Verizon/hVoLTE/mcfg_sw.mbn",
+      "size": 88740,
+      "sha256": "e284513bc9e1d70f0fd9ed0b7e2865f3f0f28282fa9cee61ce90fb11cb4d4dbd"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/NA/Videotron/non_VoLTE/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/NA/Videotron/non_VoLTE/mcfg_sw.mbn",
+      "size": 65500,
+      "sha256": "8de0cb2650c78964d840f9bc4161d87c78138e648035b474a6345d00af22203c"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/common/PixelLite/Commercial/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/common/PixelLite/Commercial/mcfg_sw.mbn",
+      "size": 132804,
+      "sha256": "799ebc6fd2f9750da0993a35f7d828a96ff620e1c35bd7c26e3585688d213d85"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/generic/common/WildCard/WildCard/mcfg_sw.mbn",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/generic/common/WildCard/WildCard/mcfg_sw.mbn",
+      "size": 69952,
+      "sha256": "123feb31974a5dc4da8bbdd5071acade9d5fca1f2f5dfc558d80472c995820e3"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/mbn.ver",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/mbn.ver",
+      "size": 28,
+      "sha256": "1c9c05c5e466a1f8e53ce0fc31a3956dbb1fcc19159ec6a995d83f4d2378f071"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/mbn_sw.dig",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/mbn_sw.dig",
+      "size": 32,
+      "sha256": "132672d79ba1e027d218a40847254c9e52a706898de58df5a2944dbcac919b2b"
+    },
+    {
+      "partition": "vendor",
+      "source": "mbn/mcfg/configs/mcfg_sw/oem_sw.txt",
+      "target": "usr/share/pixel2/modem-mcfg/mcfg_sw/oem_sw.txt",
+      "size": 1264,
+      "sha256": "e6d6541ba2adc059d04d13da36370b5e7ea51f996e83239b93f76f8b389e4f15"
+    }
+  ],
+  "atheros": {
+    "target": "usr/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin",
+    "size": 60,
+    "sha256": "fef6539e0127579536bc977be57a90d018b83f2931fedc3a8870fbe38d6c4127"
+  }
+}

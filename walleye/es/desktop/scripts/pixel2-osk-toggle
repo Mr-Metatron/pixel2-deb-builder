@@ -1,0 +1,129 @@
+#!/usr/bin/python3
+"""Control the keyboard belonging to this Sway session."""
+import argparse
+import fcntl
+import json
+import os
+import select
+import shutil
+import signal
+import subprocess
+from pathlib import Path
+
+
+def output_geometry(outputs, private):
+    panel = next((output for output in outputs if output["name"] == "DSI-1" and output["active"]), {})
+    mode = panel.get("current_mode") or {"width": 1080, "height": 1920}
+    scale = panel.get("scale") or (1.5 if private else 2.5)
+    return mode["width"], mode["height"], scale
+
+
+def keyboard_args(binary, geometry, private, layers=()):
+    width, height, scale = geometry
+    portrait = round(max(width, height) / scale * 0.40)
+    landscape = round(min(width, height) / scale * 0.44)
+    font_size = max(12, round(15 * 2.5 / scale))
+    rounding = max(4, round(8 * 2.5 / scale))
+    layout = "full,special"
+    if private and "login" in layers:
+        layout = "login,login_special"
+    args = [binary, "-l", layout, "--layers", layout, "--landscape-layers", layout,
+            "-H", str(portrait), "-L", str(landscape),
+            "--fn", f"JetBrainsMono Nerd Font Mono {font_size}", "-R", str(rounding),
+            "--wayland-layer", "overlay",
+            "--bg", "181825", "--fg", "313244", "--fg-sp", "45475a",
+            "--text", "cdd6f4", "--text-sp", "b4befe", "--press", "585b70",
+            "--press-sp", "585b70"]
+    return args + (["--no-feedback"] if private else ["--hidden", "--auto"])
+
+
+def spawn_keyboard(args):
+    # wvkbd consumes these via signalfd. Queue early key presses during startup.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1, signal.SIGUSR2, signal.SIGRTMIN])
+    try:
+        return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def start(visible, private):
+    binary = shutil.which("wvkbd-pixel2") or shutil.which("wvkbd-mobintl")
+    if not binary:
+        raise SystemExit("Install the Pixel 2 wvkbd package")
+    result = subprocess.run(["swaymsg", "-t", "get_outputs"], capture_output=True, text=True)
+    outputs = json.loads(result.stdout) if result.returncode == 0 else []
+    layers = subprocess.check_output([binary, "--list-layers"], text=True).splitlines() if private else ()
+    process = spawn_keyboard(keyboard_args(binary, output_geometry(outputs, private), private, layers))
+    if visible != private:
+        process.send_signal(signal.SIGUSR2 if visible else signal.SIGUSR1)
+    return process.pid
+
+
+def live_keyboard(pid):
+    # pidfd keeps subsequent signals attached to the process we inspected.
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return None
+    # The binary on disk can be replaced while the old keyboard is running.
+    try:
+        name = Path(f"/proc/{pid}/comm").read_text().strip()
+    except FileNotFoundError:
+        os.close(fd)
+        return None
+    if name in ("wvkbd-pixel2", "wvkbd-mobintl"):
+        return fd
+    os.close(fd)
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    for flag in ("daemon", "privacy", "reload-orientation"):
+        group.add_argument("--" + flag, dest="mode", action="store_const", const=flag)
+    parser.add_argument("action", nargs="?", choices=["show", "hide", "toggle"])
+    options = parser.parse_args()
+    if options.mode and options.action:
+        parser.error("choose one keyboard action")
+    action = options.mode or options.action or "toggle"
+    session = Path(os.environ["SWAYSOCK"]).name
+    state_file = Path(os.environ["XDG_RUNTIME_DIR"]) / (session + ".osk")
+    greeter = os.environ.get("PIXEL2_GREETER") == "1"
+
+    with state_file.with_suffix(".osk-guard").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        pid, visible, private = 0, greeter, greeter
+        if state_file.exists():
+            pid, visible, private = json.loads(state_file.read_text())
+        fd = live_keyboard(pid) if pid else None
+        old_private = private
+        if action == "privacy":
+            private, visible = True, True
+        elif action == "daemon":
+            private, visible = greeter, greeter
+        elif action in ("show", "hide", "toggle"):
+            visible = (fd is None or not visible) if action == "toggle" else action == "show"
+
+        if fd is not None and old_private != private:
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            stopped = select.poll()
+            stopped.register(fd, select.POLLIN)
+            stopped.poll()
+            os.close(fd)
+            fd = None
+        if fd is None:
+            pid = start(visible, private)
+        elif action != "reload-orientation":
+            # SIGRTMIN uses wvkbd's actual visibility, including focus-driven changes.
+            sig = signal.SIGUSR2 if visible else signal.SIGUSR1
+            signal.pidfd_send_signal(fd, signal.SIGRTMIN if action == "toggle" else sig)
+        if fd is not None:
+            os.close(fd)
+        # wvkbd handles rotation itself. The file records the last requested state.
+        state_file.write_text(json.dumps([pid, visible, private]))
+
+
+if __name__ == "__main__":
+    main()
