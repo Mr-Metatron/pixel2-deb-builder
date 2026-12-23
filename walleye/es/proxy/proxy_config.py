@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -41,6 +42,26 @@ def merge_origins(existing):
     return origins
 
 
+def application_ports(core, data):
+    """Report configured client ports without passing credentials or routes to the UI."""
+    ports = []
+    if core == "mihomo":
+        for field, kind in (("mixed-port", "mixed"), ("port", "http"), ("socks-port", "socks")):
+            port = data.get(field)
+            if port and port != "0":
+                ports.append({"type": kind, "port": port})
+        listeners, port_field = data.get("listeners", []), "port"
+    else:
+        listeners, port_field = data.get("inbounds", []), "listen_port"
+    for listener in listeners:
+        kind = listener.get("type")
+        if kind in ("http", "mixed", "socks"):
+            if core == "sing-box" and kind == "http" and listener.get("tls", {}).get("enabled"):
+                kind = "https"
+            ports.append({"type": kind, "port": listener.get(port_field, 0)})
+    return ports
+
+
 def render_with_meta(core, source, secret):
     if core == "mihomo":
         data = yaml.safe_load(source)
@@ -59,7 +80,7 @@ def render_with_meta(core, source, secret):
             data["external-controller-cors"] = {"allow-origins": list(LOCAL_ORIGINS)}
         elif isinstance(cors, dict):
             cors["allow-origins"] = merge_origins(cors.get("allow-origins"))
-        meta = {**controller_probe(controller), "secret": effective_secret}
+        meta = {**controller_probe(controller), "secret": effective_secret, "ports": application_ports(core, data)}
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True), meta
 
     data = json.loads(source)
@@ -80,7 +101,7 @@ def render_with_meta(core, source, secret):
         effective_secret = secret
         api["secret"] = effective_secret
     api["access_control_allow_origin"] = merge_origins(api.get("access_control_allow_origin"))
-    meta = {**controller_probe(controller), "secret": effective_secret}
+    meta = {**controller_probe(controller), "secret": effective_secret, "ports": application_ports(core, data)}
     return json.dumps(data, ensure_ascii=False), meta
 
 
@@ -97,7 +118,7 @@ def main():
     args = parser.parse_args()
 
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
-    source = (credentials / "proxy-config").read_text()
+    source = sys.stdin.buffer.read().decode("utf-8")
     secret = (credentials / "controller-secret").read_text().strip()
     try:
         config, meta = render_with_meta(args.core, source, secret)

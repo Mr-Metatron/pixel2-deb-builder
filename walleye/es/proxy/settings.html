@@ -21,7 +21,7 @@
     section, details { background: #242436; border: 1px solid #45475a; border-radius: 16px; margin-bottom: 14px; }
     section { padding: 16px; }
     .hint, small, footer, #services { color: #a6adc8; font-size: 14px; }
-    #controller { margin-top: 2px; }
+    #controller, #ports { margin-top: 2px; overflow-wrap: anywhere; }
     button, input, select, textarea { font: inherit; color: inherit; border: 1px solid #45475a; background: #313244; border-radius: 10px; }
     button, select, input { min-height: 44px; }
     button, summary { cursor: pointer; }
@@ -47,9 +47,10 @@
     input, select, textarea { padding: 6px 9px; margin: 5px 0 10px; }
     textarea { min-height: 7rem; resize: vertical; font-family: monospace; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
-    #message, #dashboard-hint, #selection { margin: 8px 0; overflow-wrap: anywhere; }
-    #message { color: #a6e3a1; }
-    #message.error { color: #f38ba8; }
+    #dashboard-hint, #selection, p[role=status] { margin: 8px 0; overflow-wrap: anywhere; }
+    p[role=status] { color: #a6e3a1; }
+    p[role=status].error { color: #f38ba8; }
+    #import button { width: 100%; }
     p:empty { display: none; }
     footer { text-align: center; }
   </style>
@@ -65,6 +66,7 @@
     <section aria-labelledby="cores-heading">
       <h2 id="cores-heading">Proxy Core</h2>
       <p id="controller" class="hint"></p>
+      <p id="ports" class="hint"></p>
       <div class="segments" role="group" aria-label="Proxy core">
         <button type="button" data-core="mihomo" aria-pressed="false" disabled>Mihomo</button>
         <button type="button" data-core="sing-box" aria-pressed="false" disabled>sing-box</button>
@@ -83,10 +85,11 @@
       <form id="import">
         <label for="config-core">Target core</label>
         <select id="config-core"><option value="mihomo">Mihomo · YAML</option><option value="sing-box">sing-box · JSON</option></select>
-        <label for="config-file">Config file</label>
-        <input type="file" id="config-file" accept=".yaml,.yml,.json">
-        <label for="config">Configuration</label>
+        <label for="config-file">Choose a file <small id="file-limit"></small></label>
+        <input type="file" id="config-file" accept=".yaml,.yml,.json" disabled>
+        <label for="config">Paste or edit configuration</label>
         <textarea id="config" spellcheck="false" required></textarea>
+        <p id="import-message" role="status"></p>
         <button type="submit" disabled>Validate and apply</button>
       </form>
     </details>

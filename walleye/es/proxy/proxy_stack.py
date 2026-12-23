@@ -41,8 +41,8 @@ class StackError(Exception):
     pass
 
 
-def run(*command, timeout=100):
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout)
+def run(*command, timeout=100, stdin=None):
+    result = subprocess.run(command, stdin=stdin, capture_output=True, text=True, errors="replace", timeout=timeout)
     if result.returncode:
         raise StackError((result.stderr or result.stdout).strip() or f"{command[0]} exited {result.returncode}")
     return result.stdout
@@ -118,11 +118,12 @@ class ProxyStack:
                         "address": str(meta["address"]),
                         "port": int(meta["port"]),
                         "secret": str(meta.get("secret", "")),
+                        "ports": meta["ports"],
                     }
             except (OSError, ValueError, TypeError):
                 pass
         secret = self.secret.read_text().strip() if self.secret.is_file() else ""
-        return {"address": CONTROLLER, "port": 9090, "secret": secret}
+        return {"address": CONTROLLER, "port": 9090, "secret": secret, "ports": []}
 
     def status(self):
         services = self.service_states()
@@ -139,6 +140,8 @@ class ProxyStack:
             "selected_core": self.selected_core(),
             "active_core": active,
             "control": {"address": controller["address"], "listening": listening},
+            "ports": controller["ports"],
+            "max_config_bytes": MAX_CONFIG,
             "services": services,
         }
 
@@ -179,12 +182,14 @@ class ProxyStack:
         command.extend((
             "--property", f"StateDirectory={state_dir}",
             "--property", "StateDirectoryMode=0700",
-            "--property", f"LoadCredential=proxy-config:{Path(source).resolve()}",
             "--property", f"LoadCredential=controller-secret:{self.secret}",
             PYTHON, LIBEXEC / "proxy_config.py", core,
             "/run/pixel2-proxy-check", f"/var/lib/{state_dir}",
         ))
-        run(*command)
+        # Match StandardInput=file: in the services. The config can exceed
+        # systemd's credential budget, while the controller key stays separate.
+        with Path(source).open("rb") as config:
+            run(*command, stdin=config)
 
     def reload(self):
         with self.locked():
@@ -197,7 +202,7 @@ class ProxyStack:
 
     def import_config(self, core, contents):
         if not 0 < len(contents) <= MAX_CONFIG:
-            raise StackError("Configuration must be between 1 byte and 1 MiB")
+            raise StackError(f"Configuration must be between 1 byte and {MAX_CONFIG // 2**20} MiB")
         path = self.config_root / core / CONFIG_NAMES[core]
         with self.locked(), staged_file(path.parent, contents) as candidate:
             self.validate(core, candidate)

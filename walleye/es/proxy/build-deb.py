@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 PACKAGE = "pixel2-proxy-stack"
-VERSION = "0.1.0-4+live1"
+VERSION = "0.1.0-4+live2"
 CONTROL = f"""Package: {PACKAGE}
 Version: {VERSION}
 Architecture: all

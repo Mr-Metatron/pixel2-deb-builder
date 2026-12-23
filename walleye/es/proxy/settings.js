@@ -4,14 +4,24 @@ const byId = (id) => document.getElementById(id);
 const coreButtons = [...document.querySelectorAll("[data-core]")];
 const applyButton = byId("import").querySelector("button");
 const dashboardButton = byId("dashboard");
+const editor = byId("config");
+const picker = byId("config-file");
+const target = byId("config-core");
+const protocols = { mixed: "HTTP/SOCKS", socks: "SOCKS", http: "HTTP", https: "HTTPS" };
 const names = { mihomo: "Mihomo", "sing-box": "sing-box", off: "stopped" };
 const states = { active: "running", inactive: "standby", failed: "failed", activating: "starting", deactivating: "stopping" };
 let status;
 let busy = false;
 
-function message(text, error = false) {
-  byId("message").textContent = text;
-  byId("message").classList.toggle("error", error);
+function message(text, error = false, id = "message") {
+  const output = byId(id);
+  output.textContent = text;
+  output.classList.toggle("error", error);
+  if (text) output.scrollIntoView({block: "nearest"});
+}
+
+function importMessage(text, error = false) {
+  message(text, error, "import-message");
 }
 
 async function request(path, options = {}) {
@@ -34,7 +44,10 @@ function updateButtons() {
     button.disabled = busy || !status;
     button.setAttribute("aria-pressed", String(status?.active_core === button.dataset.core));
   }
-  applyButton.disabled = busy || !status;
+  picker.disabled = busy || !status;
+  editor.readOnly = busy;
+  target.disabled = busy;
+  applyButton.disabled = busy || !status || !editor.value.trim();
   byId("refresh").disabled = busy;
   dashboardButton.disabled = busy || status?.active_core !== "mihomo" || !status?.management.dashboard_local;
 }
@@ -46,7 +59,12 @@ async function refresh() {
   const badge = byId("status");
   badge.textContent = active ? "● Active · " + names[status.active_core] : "● Stopped";
   badge.classList.toggle("active", active);
-  byId("controller").textContent = "Control " + status.control.address + " · SOCKS/HTTP :7890";
+  byId("controller").textContent = active ? "Control " + status.control.address : "";
+  const ports = status.ports.map(({type, port}) =>
+    protocols[type] + " " + (port && port !== "0" ? port : "dynamic"));
+  byId("ports").textContent = !active ? "" : ports.length
+    ? "Configured · " + ports.join(" · ") : "No HTTP or SOCKS ports configured";
+  byId("file-limit").textContent = "· up to " + status.max_config_bytes / 2**20 + " MiB";
   byId("controller").title = status.control.listening ? "Controller listening" : "Controller offline";
   byId("services").replaceChildren(...["mihomo", "sing-box"].map((core) => {
     const service = status.services[core];
@@ -60,22 +78,22 @@ async function refresh() {
   byId("access").textContent = status.management.dashboard_local
     ? "Localhost only · SSH tunnel supported" : "Private LAN · Management token required";
   byId("dashboard-hint").textContent = !status.management.dashboard_local
-    ? "Forward ports 9090 and 9091 over SSH to open the dashboard on your computer."
+    ? "Use SSH to forward the controller port and port 9091 to your computer."
     : status.active_core === "sing-box" ? "Zashboard requires Mihomo." : "";
   updateButtons();
 }
 
-async function change(action, success) {
+async function change(action, success, report = message) {
   if (busy) return;
   busy = true;
   updateButtons();
-  message("Working…");
+  report("Working…");
   try {
     await action();
     await refresh();
-    message(success);
+    report(success);
   } catch (error) {
-    message(error.message, true);
+    report(error.message, true);
   } finally {
     busy = false;
     updateButtons();
@@ -91,27 +109,44 @@ for (const button of coreButtons) {
 
 byId("import").addEventListener("submit", (event) => {
   event.preventDefault();
-  const core = byId("config-core").value;
-  const config = byId("config").value;
+  const core = target.value;
+  const config = editor.value;
+  if (applyButton.disabled) return;
   change(async () => {
     await request("/api/config", {auth: true, body: {core, config}});
-    byId("config").value = "";
-    byId("config-file").value = "";
-  }, "Configuration validated and saved.");
+    editor.value = "";
+    picker.value = "";
+  }, names[core] + " configuration validated and saved.", importMessage);
 });
 
-byId("config-file").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
+editor.addEventListener("input", () => {
+  picker.value = "";
+  importMessage("");
+  updateButtons();
+});
+
+picker.addEventListener("change", async () => {
+  const file = picker.files[0];
   if (!file) return;
-  if (file.size > 1024 * 1024) {
-    message("Choose a file of 1 MiB or smaller.", true);
+  editor.value = "";
+  importMessage("");
+  if (!file.size || file.size > status.max_config_bytes) {
+    picker.value = "";
+    updateButtons();
+    importMessage("Choose a nonempty file up to " + status.max_config_bytes / 2**20 + " MiB.", true);
     return;
   }
+  busy = true;
+  updateButtons();
   try {
-    byId("config").value = await file.text();
-    byId("config-core").value = file.name.toLowerCase().endsWith(".json") ? "sing-box" : "mihomo";
+    editor.value = await file.text();
+    target.value = file.name.toLowerCase().endsWith(".json") ? "sing-box" : "mihomo";
   } catch (error) {
-    message(error.message, true);
+    picker.value = "";
+    importMessage(error.message, true);
+  } finally {
+    busy = false;
+    updateButtons();
   }
 });
 
