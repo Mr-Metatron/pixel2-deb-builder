@@ -32,13 +32,32 @@ exit 1
 """
 
 
+def check_device_count(count, tr):
+    if count == 0:
+        raise SystemExit(tr(
+            "No Fastboot device found. Power off the Pixel 2, hold Volume Down + Power until Fastboot appears, "
+            "then connect it directly with a USB data cable and retry start --check.\n"
+            "On Windows, check Device Manager for Android Bootloader Interface. If missing, install the "
+            "Google USB Driver. In WSL, point --fastboot to the Windows fastboot.exe.",
+            "没有找到 Fastboot 设备。请先关机，按住音量减和电源键，看到 Fastboot 界面后用 USB 数据线直连电脑，"
+            "再运行 start --check。\n"
+            "在 Windows 设备管理器中查看 Android Bootloader Interface。找不到时请安装 Google USB Driver。"
+            "在 WSL 中用 --fastboot 指定 Windows 的 fastboot.exe 路径。"))
+    if count > 1:
+        raise SystemExit(tr("Multiple Fastboot devices found. Disconnect the others, leave only the intended "
+                            "Pixel 2 in Fastboot and retry start --check.",
+                            "检测到多台 Fastboot 设备。请断开其他设备，只保留要试用的 Pixel 2，"
+                            "让它停留在 Fastboot 界面，再运行 start --check。"))
+
+
 def check_phone(program, tr):
     """Bind all subsequent commands to the one device seen at entry."""
     devices = subprocess.check_output([program, "devices"], text=True, timeout=10).splitlines()
     phones = [line.split() for line in devices if line.strip()]
-    if len(phones) != 1 or len(phones[0]) != 2 or phones[0][1] != "fastboot":
-        raise SystemExit(tr("Connect only the intended phone and leave it on the Fastboot screen.",
-                            "请只连接要试用的手机，并停留在 Fastboot 界面。"))
+    check_device_count(len(phones), tr)
+    if len(phones[0]) != 2 or phones[0][1] != "fastboot":
+        raise SystemExit(tr("Cannot access the Fastboot device. Check USB permissions and retry start --check.",
+                            "无法访问 Fastboot 设备。请检查 USB 访问权限，再运行 start --check。"))
     target = [program, "-s", phones[0][0]]
 
     def query(name):
@@ -70,6 +89,15 @@ def check_phone(program, tr):
     return target
 
 
+def livecd_interface(name):
+    """The network interface's USB parent must be the LiveCD composite device."""
+    usb = Path("/sys/class/net", name, "device").resolve().parent
+    serial = usb / "serial"
+    return (serial.is_file() and serial.read_text().strip() == USB_SERIAL
+            and (usb / "idVendor").read_text().strip() == "1d6b"
+            and (usb / "idProduct").read_text().strip() == "0104")
+
+
 def linux_link(host):
     """Match the kernel's chosen direct route to the live gadget in sysfs."""
     deadline = time.monotonic() + 120
@@ -77,35 +105,25 @@ def linux_link(host):
         result = subprocess.run(["ip", "-j", "-4", "route", "get", host], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             route, = json.loads(result.stdout)
-            if "gateway" not in route:
-                device = Path("/sys/class/net", route["dev"], "device").resolve()
-                for parent in device.parents:
-                    serial = parent / "serial"
-                    if serial.is_file() and serial.read_text().strip() == USB_SERIAL:
-                        return True
+            if "gateway" not in route and livecd_interface(route["dev"]):
+                return True
         time.sleep(1)
     return False
 
 
-def start(program, image, host, check_only, tr):
-    if not shutil.which(program):
-        raise SystemExit(tr("Use --fastboot to specify the platform-tools fastboot executable.",
-                            "请用 --fastboot 指定平台工具中的 fastboot 程序。"))
-    windows = program.lower().endswith(".exe")
-    if windows:
-        if not POWERSHELL.is_file() or not shutil.which("wslpath"):
-            raise SystemExit(tr("Use Windows Fastboot from WSL.", "请在 WSL 中使用 Windows 版 Fastboot。"))
-        image = subprocess.check_output(["wslpath", "-w", image.resolve()], text=True).strip()
-    elif not shutil.which("ip"):
+def require_ip(tr):
+    if not shutil.which("ip"):
         raise SystemExit(tr("Install iproute2 on the Linux host.", "请在 Linux 上安装 iproute2。"))
-    target = check_phone(program, tr)
-    if check_only:
-        print(tr("Checks passed. The phone is still in Fastboot.", "检查通过，手机仍停留在 Fastboot。"))
-        return
-    print(tr("Booting from RAM. Keep the USB cable connected.",
-             "正在从内存启动，请保持 USB 连接。"), flush=True)
-    subprocess.run([*target, "boot", image], check=True, timeout=45)
-    print(tr("Waiting for the phone's direct USB connection…", "正在确认手机的 USB 直连网络…"), flush=True)
+
+
+def require_usb(host, tr, *, windows=None):
+    """Manual send has no Fastboot command. Under WSL the adapter belongs to Windows."""
+    if windows is None:
+        windows = POWERSHELL.is_file()
+        if not windows:
+            require_ip(tr)
+    print(tr("Checking the LiveCD USB adapter and direct connection…",
+             "正在核对 LiveCD 的 USB 网卡和直连网络…"), flush=True)
     if windows:
         script = "& { " + WINDOWS_LINK + " } '" + host + "'"
         result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script], timeout=140)
@@ -117,3 +135,26 @@ def start(program, image, host, check_only, tr):
                             "Once the direct link is ready, use send within the 300-second startup window.",
                             "未确认 USB 直连，未发送私人文件。请按 wizard/README.md 检查 USB 网卡。"
                             "确认直连后，在启动起算的 300 秒内用 send 继续。"))
+
+
+def start(program, image, host, check_only, tr):
+    if not shutil.which(program):
+        raise SystemExit(tr("Fastboot program not found. Use --fastboot with the path to fastboot in Platform Tools. "
+                            "In WSL, use the path to Windows fastboot.exe.",
+                            "找不到 Fastboot 程序。请用 --fastboot 指定平台工具中的 fastboot 路径。"
+                            "在 WSL 中请指定 Windows 的 fastboot.exe 路径。"))
+    windows = program.lower().endswith(".exe")
+    if windows:
+        if not POWERSHELL.is_file() or not shutil.which("wslpath"):
+            raise SystemExit(tr("Use Windows Fastboot from WSL.", "请在 WSL 中使用 Windows 版 Fastboot。"))
+        image = subprocess.check_output(["wslpath", "-w", image.resolve()], text=True).strip()
+    else:
+        require_ip(tr)
+    target = check_phone(program, tr)
+    if check_only:
+        print(tr("Checks passed. The phone is still in Fastboot.", "检查通过，手机仍停留在 Fastboot。"))
+        return
+    print(tr("Booting from RAM. Keep the USB cable connected.",
+             "正在从内存启动，请保持 USB 连接。"), flush=True)
+    subprocess.run([*target, "boot", image], check=True, timeout=45)
+    require_usb(host, tr, windows=windows)

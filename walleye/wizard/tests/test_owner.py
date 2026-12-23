@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise enrollment and tar permissions using disposable OpenSSH credentials."""
+from argparse import Namespace
 from configparser import ConfigParser
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import secrets
@@ -15,7 +18,7 @@ import uuid
 KIT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(KIT))
 
-from wizard import cli, release
+from wizard import android, cli, release
 from owner_overlay import password_hash, public_key, write_livecd_overlay
 from walleye_firmware import tool
 
@@ -25,6 +28,26 @@ class FactoryTools(unittest.TestCase):
         self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
         os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
         subprocess.run([tool("debugfs", "e2fsprogs"), "-V"], check=True, capture_output=True)
+
+
+class TransferChecks(unittest.TestCase):
+    def test_fastboot_guidance_for_missing_and_multiple_devices(self):
+        for tr, missing, multiple in ((lambda en, zh: en, "No Fastboot device", "Disconnect the others"),
+                                      (lambda en, zh: zh, "没有找到", "断开其他设备")):
+            android.check_device_count(1, tr)
+            with self.assertRaisesRegex(SystemExit, missing) as error:
+                android.check_device_count(0, tr)
+            self.assertIn("Android Bootloader Interface", str(error.exception))
+            self.assertIn("fastboot.exe", str(error.exception))
+            with self.assertRaisesRegex(SystemExit, multiple):
+                android.check_device_count(2, tr)
+
+    def test_manual_send_skips_usb_only_for_dry_run(self):
+        args = Namespace(action="send", dry_run=True)
+        self.assertIsNone(cli.transfer_check(args, lambda en, zh: en))
+        args.dry_run = False
+        self.assertIs(cli.transfer_check(args, lambda en, zh: en).func, android.require_usb)
+        self.assertFalse(android.livecd_interface("lo"))
 
 
 class OwnerEnrollment(unittest.TestCase):
@@ -87,6 +110,25 @@ class OwnerEnrollment(unittest.TestCase):
         password_file.chmod(0o644)
         with self.assertRaises(ValueError):
             cli.read_password(password_file, lambda en, zh: en)
+
+    def test_password_file_preserves_every_login_key_and_spaces(self):
+        password = " " + self.password + "".join(map(chr, range(32, 127))) + " "
+        path = self.work / "password"
+        path.touch(mode=0o600)
+        path.write_bytes(password.encode() + b"\r\n")
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(cli.read_password(path, lambda en, zh: en), password)
+        self.assertIn("#+=", output.getvalue())
+        self.assertNotIn(self.password, output.getvalue())
+
+    def test_password_file_rejects_untypable_input_without_echo(self):
+        path = self.work / "password"
+        path.touch(mode=0o600)
+        for invalid in ("中".encode(), "\u3000".encode(), b"\t", b"\x7f", b"\x00", b"\n", b"\xff"):
+            path.write_bytes(self.password.encode() + invalid + b"\n")
+            with redirect_stdout(StringIO()) as output, self.assertRaisesRegex(SystemExit, "屏幕键盘") as error:
+                cli.read_password(path, lambda en, zh: zh)
+            self.assertNotIn(self.password, output.getvalue() + str(error.exception))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Prepare a walleye ES session and start the USB transfer."""
 import argparse
-from getpass import getpass
+from functools import partial
+from getpass import GetPassWarning, getpass
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import warnings
 
 from . import android, release
 
@@ -20,18 +22,37 @@ from owner_overlay import password_hash, public_key, write_livecd_overlay
 from walleye_firmware import stage_firmware
 
 
+def hidden_input(prompt):
+    with warnings.catch_warnings():
+        # Stop before getpass can read from a terminal with echo enabled.
+        warnings.simplefilter("error", GetPassWarning)
+        return getpass(prompt)
+
+
 def read_password(path, tr):
     if path:
         mode = path.lstat().st_mode
         if not stat.S_ISREG(mode) or mode & 0o077:
             raise ValueError(tr("Choose a private password file and run chmod 600 on it.",
                                 "请选择本机密码文件，并用 chmod 600 限制访问权限。"))
-        return path.read_text(encoding="utf-8").removesuffix("\n")
-    if not sys.stdin.isatty():
+    elif not sys.stdin.isatty():
         raise ValueError(tr("Use a terminal or supply --password-file.",
                             "请在终端中输入密码或指定 --password-file。"))
-    password = getpass(tr("Set the phone login password  ", "设置手机登录密码  "))
-    if password != getpass(tr("Repeat the password  ", "再次输入密码  ")):
+
+    print(tr("For login and unlock, use English letters, digits, spaces or ASCII punctuation. "
+             "Tap #+= on the phone for symbols.",
+             "登录和解锁时，屏幕键盘可以输入英文字母、数字、半角空格和半角符号。点按 #+= 切换到符号键盘。"),
+          flush=True)
+    if path:
+        password = path.read_text(encoding="utf-8", errors="surrogateescape").removesuffix("\n")
+    else:
+        password = hidden_input(tr("Set the phone login password  ", "设置手机登录密码  "))
+
+    # Both layers in wvkbd/login-keys.h are shared with the lock screen.
+    if not password or not password.isascii() or not password.isprintable():
+        raise SystemExit(tr("Choose a nonempty, single-line password the on-screen keyboard can type.",
+                            "请使用屏幕键盘能输入的字符设置密码。密码不能为空或包含换行。"))
+    if not path and password != hidden_input(tr("Repeat the password  ", "再次输入密码  ")):
         raise ValueError(tr("Passwords differ.", "两次密码不一致。"))
     return password
 
@@ -75,6 +96,16 @@ def prepare(args, tr):
              "进入 Fastboot 前请先充好电。桌面启动时，电量需至少 30%，电池温度需在 0 ℃ 至 42 ℃ 之间（不含 42 ℃）。"))
 
 
+def transfer_check(args, tr):
+    """Only send --dry-run is entirely local. start --check still checks Fastboot."""
+    if args.action == "start":
+        return partial(android.start, args.fastboot, args.release_dir / release.BOOT,
+                       check_only=args.dry_run, tr=tr)
+    if args.dry_run:
+        return None
+    return partial(android.require_usb, tr=tr)
+
+
 def send(args, tr):
     starting = args.action == "start"
     revision, usb_mode, digest = release.verify(args.release_dir, sending=True, android=starting)
@@ -93,11 +124,8 @@ def send(args, tr):
     if args.dry_run:
         command.append("--dry-run")
 
-    def boot(host):
-        android.start(args.fastboot, args.release_dir / release.BOOT, host, args.dry_run, tr)
-
     sender = runpy.run_path(str(KIT / "livecd/send-livecd-over-usb.py"))
-    sender["main"](command, before_transfer=boot if starting else None)
+    sender["main"](command, before_transfer=transfer_check(args, tr))
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
@@ -126,7 +154,8 @@ def main():
     wifi.add_argument("--fetch-wifi", action="store_true",
                       help="Fetch firmware-5.bin from linux-firmware · 从上游下载 Wi-Fi 固件")
     prepare_cmd.add_argument("--authorized-key", type=Path, help="Use an existing SSH public key · 使用已有 SSH 公钥")
-    prepare_cmd.add_argument("--password-file", type=Path, help="One local password line, mode 600 · 单行密码文件")
+    prepare_cmd.add_argument("--password-file", type=Path,
+                             help="One line of printable ASCII, mode 600 · 单行可打印 ASCII 密码，文件权限 600")
     prepare_cmd.add_argument("--timezone", default="UTC", help="IANA time zone · 时区名称")
     start_cmd.add_argument("--fastboot", default="fastboot", help="Fastboot program · Fastboot 程序路径")
     start_cmd.add_argument("--check", action="store_true", dest="dry_run",
