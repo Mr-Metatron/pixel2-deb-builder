@@ -223,18 +223,19 @@ def network(io, board, units):
                 if r.get("dev") == "wlan0" and "gateway" in r and not ip_address(r["gateway"]).is_link_local]
     proxy = io.proxy()
     core = proxy.get("active_core") if proxy else None
-    controller = io.connects("127.0.0.1", 9090) if core in ("mihomo", "sing-box") else None
+    controller = proxy["control"] if core in ("mihomo", "sing-box") else None
     # Only the daemon can check the destination of the current LXC forwarding rule.
     forwarding = units.get("lxc-net") == units.get("pixel2-lxc-usb-publish") == "active"
     services = {"SSH :22": io.connects("127.0.0.1", 22), "Docker :8081": io.connects("127.0.0.1", 8081),
                 "LXC :8082": None if forwarding else False, "WebUI :9091": proxy is not None,
-                "Proxy :9090": controller}
+                "Proxy": controller["listening"] if controller else None}
     usb_state = json.loads(io.read(USB_NET_STATE) or "{}")
     usb = {**board.get("usb", {}), "net_mode": io.read(USB_NET_MODE) or "auto",
            **{key: usb_state.get(key) for key in ("effective_role", "lease_ip", "peer_ip")}}
     return {**board, "interfaces": interfaces, "wifi_ipv6": wlan_ipv6, "active": len(active) if addr is not None else None,
             "primary": primary, "gateway": ", ".join(gateways) or None,
-            "services": services, "core": core, "usb": usb, "mdns_host": usb_state.get("mdns_host"),
+            "services": services, "core": core, "controller": controller["address"] if controller else None,
+            "usb": usb, "mdns_host": usb_state.get("mdns_host"),
             "radios": {radio: RADIO_STATES.get(units.get("pixel2-" + radio)) for radio in RADIOS}}
 
 

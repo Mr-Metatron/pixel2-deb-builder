@@ -8,6 +8,8 @@
 
 ## Try it
 
+**Download just `pixel2-es-v1.0-android-trial.zip` for the trial.** Use Linux or Windows with WSL 2, Python 3.11 or later, and Fastboot. Allow about 3 GiB of temporary space in addition to the downloads and extracted files. Check the five files using `download/SHA256SUMS.txt` inside the ZIP. The separate images, checksums and source volumes are for verification and rebuilding.
+
 **Charge before starting.** The desktop needs at least 30% battery and a battery temperature of 0 °C to below 42 °C. Leave a margin for startup. Fastboot can accept the boot image before these desktop conditions are met. The USB tests used Windows networking with WSL 2.
 
 1. Download **`pixel2-es-v1.0-android-trial.zip`** and extract it into a **new, empty folder under your Linux home directory**. In WSL 2 use `~/`, so SSH key permissions work. Older `pixel2-es-v1.0-livecd.zip` archives require a prepared Linux slot. Keep the two packages separate.
@@ -16,13 +18,17 @@
 4. Sign in as `user` with your chosen password. Open Control Center at the top right. Short-press Power to toggle the screen. Volume Up toggles the keyboard and Volume Down rotates the display. Docker CE, LXC and key-only SSH run independently of the desktop.
 5. Check the SSH fingerprint under **Network** using `connect --check`. Use [save](wizard/README.md#save-your-work) to copy files, folders, images or volumes before choosing **Power → Restart → Restart**. Restarting clears the trial. If you reach Fastboot, choose **Start** to boot the original slot.
 
-The startup transfer has a 300-second limit. The desktop has no scheduled reboot. The screen locks after three minutes and the server stays awake.
+To leave before signing in, choose **Exit trial → Restart**. The startup transfer has a 300-second limit. Once the desktop is up there is no scheduled reboot. The screen locks after three minutes and the server stays awake.
+
+**Connection note.** Keep USB connected. A temporary Windows Wi-Fi Direct network sometimes remained visible while reconnection failed. Use [USB access](wizard/README.md#connect-after-login) to save your work if Wi-Fi is unavailable. Home routers and native Linux USB still need testing. An earlier trial saw the modem restart once without rebooting the phone.
 
 ## 中文说明
 
 **这是原厂 Android 11 的首次试用候选包。** 适用于已经解锁、能够正常启动的小屏 Pixel 2（`walleye`），版本号为 `RP1A.201005.004.A1`。从原厂 Android 进入试用、退出后返回 Android 仍需真机确认。请使用备用机。大屏 Pixel 2 XL 不适用。
 
 **引导程序未解锁时请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。** 向导从内存启动，不会解锁、刷写分区或切换启动槽。随包的 DTBO 文件留在电脑上即可。
+
+**试用只需下载一个附件 `pixel2-es-v1.0-android-trial.zip`。** 电脑需使用 Linux 或 Windows + WSL 2，准备 Python 3.11 或更高版本及 Fastboot。除了下载和解压的文件，另预留约 3 GiB 临时空间。用 ZIP 内的 `download/SHA256SUMS.txt` 核对五个文件。其他附件供复核和重建使用。
 
 **先给手机充好电。** 桌面启动时需至少 30% 电量，电池温度不低于 0 ℃ 且低于 42 ℃。请为开机耗电留出余量。Fastboot 允许启动时，桌面仍可能因电量或温度不合适而无法显示。实测环境是 Windows 管理 USB 网络、WSL 2 运行向导。
 
@@ -31,6 +37,10 @@ The startup transfer has a 300-second limit. The desktop has no scheduled reboot
 3. 手机进入 Fastboot 后，用可信的数据线只连接这一台。首次传输未经加密。`start --check` 只读取手机状态。运行 `start` 会检查机型、解锁状态、版本、电量和当前启动槽，再启动并发送文件。
 4. 用 `user` 和自选密码登录。右上角可以打开控制中心。短按电源键熄屏或亮屏，音量加控制键盘，音量减旋转屏幕。锁屏后 Docker、LXC 和 SSH 服务继续工作。
 5. **重启会清除试用期间的改动。** 保存前在控制中心的 **Network** 页查看 SSH 指纹，电脑向导用 `connect --check` 核对身份。用 `save` 取回文件、文件夹、镜像或数据卷，确认内容后再选择 **Power → Restart → Restart**。若停留在 Fastboot，选择 **Start** 启动原来的系统。
+
+还没登录时，点 **Exit trial → Restart** 就能退出。启动阶段的传输时限为 300 秒。进入桌面后没有定时重启，闲置三分钟会自动锁屏。
+
+**建议保持 USB 连接。** 实测中，Windows 临时 Wi-Fi Direct 热点有时仍能搜到，却无法重新连上。此时可以继续[通过 USB 连接和保存](wizard/README.md#用电脑连接手机)。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。早期试用中，基带曾自行重启一次，手机仍正常运行。
 
 ## Sources
 

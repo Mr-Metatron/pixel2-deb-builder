@@ -87,6 +87,22 @@ Open **Control Center → Network → Wi-Fi**. Tap **Refresh** if your network i
 
 To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. Allow about three seconds for the phone to disconnect. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile. To reconnect, enter the password again. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
+Keep USB connected when trying Wi-Fi. A temporary Windows hotspot sometimes stayed in the list even when the phone could no longer rejoin. You can [save files over USB](#save-your-work) if a connection times out. Home routers still need testing.
+
+### Local proxy settings
+
+The globe opens **Proxy Settings**. Both proxies are initially switched off. In **Import Config**, choose a local YAML file for Mihomo or JSON for sing-box, or paste the text. Use a trusted configuration up to 8 MiB. Tap **Validate and apply**. This updates the selected profile and restarts that service only if it is running.
+
+To copy a profile from the computer, [pair over USB](#connect-after-login) first. Put the file in the extracted folder and give it a name that is unused on the phone. Run this command from that folder, replacing `profile.yaml` with the filename. This example uses the key generated in `session/`. On the phone, find the file in **Home**.
+
+```sh
+scp -F /dev/null -i session/es-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=session/known_hosts -o GlobalKnownHostsFile=/dev/null \
+  ./profile.yaml user@169.254.77.2:
+```
+
+Tap **Mihomo** or **sing-box** to use it. **Configured** shows the application ports from the running profile. The separate **Control** address is for management. **Open Zashboard** is available with Mihomo. **Off** stops the services and keeps the profiles for the rest of this trial. Keep your original files on the computer.
+
 ## Manual transfer for an existing setup
 
 For a previously prepared Linux slot, the manual procedure also works. Confirm the original slot and matching mainline DTBO first. Keep a single unlocked walleye connected. Use `fastboot.exe` and a path converted with `wslpath -w` if Windows owns the phone.
@@ -284,7 +300,23 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。真机断开需要约三秒。控制中心为新加入的个人网络创建临时配置，断开后会删除，下次连接需重新输入密码。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 
+试用 Wi-Fi 时建议保持 USB 连接。实测中，Windows 临时热点有时仍能搜到，却无法重新连上。如果连接超时，可以继续[通过 USB 保存文件](#把试用数据保存到电脑)。家用路由器仍待实测。
+
 **重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
+
+### 本机代理设置
+
+点地球图标打开 **Proxy Settings**，两种代理默认都关闭。展开 **Import Config**，选择手机里的配置文件，或者直接粘贴内容。Mihomo 使用 YAML，sing-box 使用 JSON。请选择可信来源的配置，最大 8 MiB。点 **Validate and apply** 保存。正在使用的配置更新后，对应服务会重启。
+
+配置文件在电脑上时，先[通过 USB 核对手机身份](#用电脑连接手机)。下面使用默认目录 `session/` 和向导生成的密钥。把文件放在解压目录里，换成手机上还没有的文件名，再把命令里的 `profile.yaml` 替换为这个文件名。传完后在手机的 **Home** 里选择它。
+
+```sh
+scp -F /dev/null -i session/es-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=session/known_hosts -o GlobalKnownHostsFile=/dev/null \
+  ./profile.yaml user@169.254.77.2:
+```
+
+点 **Mihomo** 或 **sing-box** 启用。应用连接时看 **Configured** 显示的配置端口，**Control** 是管理地址。Mihomo 运行时可以点 **Open Zashboard**。点 **Off** 停止代理后，配置仍留在本次试用内存里，重启后清除。请在电脑上保留原始配置文件。
 
 ### 用电脑连接手机
 

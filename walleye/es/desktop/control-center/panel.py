@@ -356,7 +356,7 @@ class Panel(Gtk.ApplicationWindow):
             self.card(right, name).append(self.field(key + "-details"))
         services = self.card(right, "Services")
         strip = Gtk.FlowBox(column_spacing=8, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
-        for name in ("SSH :22", "Docker :8081", "LXC :8082", "WebUI :9091", "Proxy :9090"):
+        for name in ("SSH :22", "Docker :8081", "LXC :8082", "WebUI :9091", "Proxy"):
             group = box(False, 3)
             dot = Gtk.Box()
             dot.set_valign(Gtk.Align.CENTER)
@@ -523,6 +523,8 @@ class Panel(Gtk.ApplicationWindow):
             "cpu": number(c["cpu"], "%"), "freq": "%.0f–%.0f MHz" % tuple(c["freq"]) if c["freq"] else MISSING,
             "ram": memory(c["ram"]), "zram": memory(c["zram"]),
         }
+        if net["controller"]:
+            values["proxy"] += f"   ·   {net['controller']}"
         for key in ("cpu_c", "battery_c", "skin_c"):
             values[key] = number(p[key], " °C")
         values["power-badge"] = values["mode"]
