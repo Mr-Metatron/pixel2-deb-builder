@@ -737,11 +737,51 @@ class Panel(Gtk.ApplicationWindow):
         self.password = Gtk.PasswordEntry(placeholder_text="Wi-Fi password", show_peek_icon=True)
         self.password.add_css_class("wifi-password")
         self.password.set_size_request(-1, 44)
-        self.password.connect("activate", lambda *_: self.join_wifi())
+        self.password.connect("activate", self.password_entered)
         form.append(self.password)
+        self.manual_ip = Gtk.CheckButton(label="Manual IPv4")
+        self.manual_ip.set_size_request(-1, 44)
+        form.append(self.manual_ip)
+        settings = box(True)
+        settings.set_visible(False)
+        self.manual_ip.connect("toggled", lambda check: settings.set_visible(check.get_active()))
+        form.append(settings)
+        settings.append(label("IP address and prefix", "caption"))
+        row = box()
+        self.ip_address = Gtk.Entry(placeholder_text="IPv4 address", hexpand=True)
+        self.ip_prefix = Gtk.SpinButton.new_with_range(1, 32, 1)
+        self.ip_prefix.set_value(24)
+        row.append(self.ip_address)
+        row.append(label("/"))
+        row.append(self.ip_prefix)
+        settings.append(row)
+        self.ip_gateway = Gtk.Entry(placeholder_text="Gateway · blank for local access")
+        self.ip_dns = Gtk.Entry(placeholder_text="DNS server · optional")
+        settings.append(self.ip_gateway)
+        settings.append(self.ip_dns)
+        for entry in (self.ip_address, self.ip_gateway, self.ip_dns):
+            entry.add_css_class("wifi-password")
+            entry.set_size_request(-1, 44)
+            entry.set_width_chars(10)
+        self.ip_address.connect("activate", lambda *_: self.ip_gateway.grab_focus())
+        self.ip_gateway.connect("activate", lambda *_: self.ip_dns.grab_focus())
+        self.ip_dns.connect("activate", lambda *_: self.join_wifi())
+        # Let GTK measure the expanded form before scrolling past the keyboard.
+        viewport = form.get_ancestor(Gtk.Viewport)
+        viewport.get_vadjustment().connect("notify::upper", self.focus_manual_address)
         self.join_button = button("Connect", self.join_wifi)
         form.append(self.join_button)
         self.resize_sheet()
+
+    def focus_manual_address(self, *_):
+        if self.manual_ip.get_active() and self.manual_ip.has_focus():
+            self.ip_address.grab_focus()
+
+    def password_entered(self, entry):
+        if self.manual_ip.get_active():
+            self.ip_address.grab_focus()
+        else:
+            self.join_wifi()
 
     def wifi_menu(self):
         if self.wifi_list is None:
@@ -813,6 +853,7 @@ class Panel(Gtk.ApplicationWindow):
             hint = f"{network.security} Personal · Disconnecting forgets this password."
         self.join_hint.set_label(hint)
         self.join_button.set_label("Disconnect" if network.connected else "Connect")
+        self.manual_ip.set_visible(not network.connected and not network.profile)
         self.password.set_visible(needs_password)
         self.password.set_sensitive(False)
         self.join_button.set_sensitive(not needs_password)
@@ -832,6 +873,11 @@ class Panel(Gtk.ApplicationWindow):
             self.submit(self.writer, lambda: execute("/usr/bin/pixel2-osk-toggle", "--privacy"), ready)
 
     def finish_password(self):
+        if self.joining is not None:
+            self.manual_ip.set_active(False)
+            self.ip_prefix.set_value(24)
+            for entry in (self.ip_address, self.ip_gateway, self.ip_dns):
+                entry.set_text("")
         self.joining = None
         if self.private_keyboard:
             self.private_keyboard = False
@@ -855,6 +901,14 @@ class Panel(Gtk.ApplicationWindow):
                 self.join_hint.set_label("Enter the Wi-Fi password.")
                 self.password.grab_focus()
                 return
+        manual = None
+        if self.manual_ip.get_active():
+            manual = wifi.ManualIPv4(self.ip_address.get_text().strip(), self.ip_prefix.get_value_as_int(),
+                                     self.ip_gateway.get_text().strip(), self.ip_dns.get_text().strip())
+            if message := manual.error():
+                self.join_hint.set_label(message)
+                self.stack.get_visible_child().get_vadjustment().set_value(0)
+                return
         self.show_page("wifi", title="Wi-Fi")
         self.wifi_action = "Disconnecting…" if network.connected else "Connecting…"
         self.wifi_list.set_sensitive(False)
@@ -872,7 +926,9 @@ class Panel(Gtk.ApplicationWindow):
             self.wifi_list.set_sensitive(True)
             self.scan_button.set_label("Refresh")
             self.scan_button.set_sensitive(True)
-            if isinstance(future.exception(), TimeoutError):
+            if isinstance(future.exception(), wifi.AddressError):
+                self.wifi_notice = str(future.exception())
+            elif isinstance(future.exception(), TimeoutError):
                 self.wifi_notice = "Wi-Fi timed out. Check the network and try again."
             elif isinstance(future.exception(), LookupError):
                 self.wifi_notice = "Network changed. Tap Refresh and choose it again."
@@ -895,7 +951,7 @@ class Panel(Gtk.ApplicationWindow):
             else:
                 self.show_page("network")
                 self.refresh()
-        self.submit(self.wireless, lambda: wifi.run(wifi.set_connection, network, secret, cancel), joined)
+        self.submit(self.wireless, lambda: wifi.run(wifi.set_connection, network, secret, cancel, manual), joined)
 
     def keyboard_hold(self, gesture, x, y):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)

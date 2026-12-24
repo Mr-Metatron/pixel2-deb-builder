@@ -2,13 +2,15 @@
 """Discover and join Wi-Fi on the panel's worker thread using libnm."""
 import asyncio
 from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv4Interface
+import socket
 import time
 
 import gi
 
 gi.require_version("NM", "1.0")
 from gi.events import GLibEventLoop
-from gi.repository import GLib, NM
+from gi.repository import Gio, GLib, NM
 
 
 Security = getattr(NM, "80211ApSecurityFlags")
@@ -24,6 +26,52 @@ class Network:
     strength: int
     profile: str | None
     connected: bool
+
+
+class AddressError(RuntimeError):
+    """The link came up, but NetworkManager could not configure an address."""
+
+
+@dataclass(frozen=True)
+class ManualIPv4:
+    address: str
+    prefix: int
+    gateway: str
+    dns: str
+
+    def error(self):
+        for name, value in (("address", self.address), ("gateway", self.gateway), ("DNS server", self.dns)):
+            if not value and name != "address":
+                continue
+            ip = Gio.InetAddress.new_from_string(value)
+            if not ip or ip.get_family() != Gio.SocketFamily.IPV4 or ip.get_is_any() or ip.get_is_multicast():
+                return f"Enter a valid IPv4 {name}."
+        interface = IPv4Interface((self.address, self.prefix))
+        subnet = interface.network
+        if self.prefix < 31 and interface.ip in (subnet.network_address, subnet.broadcast_address):
+            return "Choose a host address in this subnet."
+        if self.gateway and IPv4Address(self.gateway) not in subnet:
+            return "The gateway must be on the same subnet."
+        if self.gateway == self.address:
+            return "The gateway and phone need different addresses."
+
+    def apply(self, connection):
+        ipv4 = NM.SettingIP4Config.new()
+        ipv4.props.method = "manual"
+        ipv4.props.may_fail = False
+        ipv4.add_address(NM.IPAddress.new(socket.AF_INET, self.address, self.prefix))
+        if self.gateway:
+            ipv4.props.gateway = self.gateway
+        else:
+            ipv4.props.never_default = True
+            # A local-only Wi-Fi link must not replace the USB uplink.
+            ipv6 = NM.SettingIP6Config.new()
+            ipv6.props.method = "auto"
+            ipv6.props.never_default = True
+            connection.add_setting(ipv6)
+        if self.dns:
+            ipv4.add_dns(self.dns)
+        connection.add_setting(ipv4)
 
 
 def active_name(client):
@@ -70,7 +118,7 @@ def available(client, device):
     return sorted(networks.values(), key=lambda n: (not n.connected, not n.profile, -n.strength, n.name))
 
 
-def new_profile(network, password):
+def new_profile(network, password, manual=None):
     connection = NM.SimpleConnection.new()
     settings = NM.SettingConnection.new()
     settings.props.type = NM.SETTING_WIRELESS_SETTING_NAME
@@ -90,6 +138,8 @@ def new_profile(network, password):
         security.add_proto("rsn")
         security.props.psk = password
         connection.add_setting(security)
+    if manual:
+        manual.apply(connection)
     connection.verify()
     return connection
 
@@ -140,7 +190,7 @@ async def disconnect(client, active):
         raise RuntimeError("Wi-Fi did not disconnect.")
 
 
-async def set_connection(client, device, network, password, cancel):
+async def set_connection(client, device, network, password, cancel, manual=None):
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
             or security_of(ap) != network.security):
@@ -158,7 +208,7 @@ async def set_connection(client, device, network, password, cancel):
             raise LookupError("The saved network changed. Refresh the Wi-Fi list.")
         active = await client.activate_connection_async(saved, device, network.path, None)
     else:
-        profile = new_profile(network, password)
+        profile = new_profile(network, password, manual)
         options = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "volatile")})
         result = asyncio.get_running_loop().create_future()
         client.add_and_activate_connection2(profile, device, network.path, options, None,
@@ -176,6 +226,12 @@ async def set_connection(client, device, network, password, cancel):
     if state is None:
         return False
     if state != NM.ActiveConnectionState.ACTIVATED:
+        if (active.get_state_reason() == NM.ActiveConnectionStateReason.IP_CONFIG_INVALID or
+                device.get_state_reason() in (NM.DeviceStateReason.IP_CONFIG_UNAVAILABLE,
+                                              NM.DeviceStateReason.DHCP_FAILED)):
+            if manual:
+                raise AddressError("Could not use that address. Check the address and prefix.")
+            raise AddressError("Wi-Fi joined, but no IP address was assigned. Check DHCP or use Manual IPv4.")
         raise RuntimeError("Wi-Fi connection failed.")
     return True
 
