@@ -1,0 +1,208 @@
+Subject: [PATCH] wifi: ath10k: use the WCN3990 WMI response for key commands
+
+WLAN.HL.2.2.4-00161 reports successful installations through both
+HTT and WMI. Pairwise removal only produces a WMI response. Waiting
+for an HTT security indication adds a timeout on every disconnect.
+
+Use the WMI completion for WCN3990. Match the serialized operation to
+its virtual device, peer and slot, and propagate a firmware failure.
+Continue processing HTT indications for receive state. Leave the
+completion path of other hardware unchanged. Log authentication frame
+completion codes under the existing WMI debug mask, without payloads.
+
+Related upstream proposal by Tomas Paukrt (v3, 2026-12-23):
+https://lore.kernel.org/linux-wireless/20261223160835.23435-2-tomaspaukrt@email.cz/
+Wahoo event ABI (wmi_vdev_install_key_complete_event_fixed_param):
+https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/drivers/staging/fw-api/fw/wmi_unified.h#14464
+
+Drop the local change when the base kernel handles WCN3990 removals
+and reports errors from the matching completion.
+
+diff --git a/drivers/net/wireless/ath/ath10k/core.h b/drivers/net/wireless/ath/ath10k/core.h
+index 4e24a774..6416697f 100644
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -1156,6 +1156,14 @@ struct ath10k {
+ 	u8 cfg_rx_chainmask;
+ 
+ 	struct completion install_key_done;
++	/* WCN3990 sends one WMI response per command. Protected by data_lock. */
++	struct {
++		u32 vdev_id;
++		u32 idx;
++		u8 peer[ETH_ALEN];
++		int result;
++		bool pending;
++	} key_request;
+ 
+ 	int last_wmi_vdev_start_status;
+ 	struct completion vdev_setup_done;
+diff --git a/drivers/net/wireless/ath/ath10k/htt_rx.c b/drivers/net/wireless/ath/ath10k/htt_rx.c
+index afe448de..ead9f502 100644
+--- a/drivers/net/wireless/ath/ath10k/htt_rx.c
++++ b/drivers/net/wireless/ath/ath10k/htt_rx.c
+@@ -4228,7 +4228,9 @@ bool ath10k_htt_t2h_msg_handler(struct ath10k *ar, struct sk_buff *skb)
+ 			  __le16_to_cpu(ev->peer_id),
+ 			  !!(ev->flags & HTT_SECURITY_IS_UNICAST),
+ 			  MS(ev->flags, HTT_SECURITY_TYPE));
+-		complete(&ar->install_key_done);
++		/* WCN3990 does not send an HTT indication on key deletion. */
++		if (ar->hw_rev != ATH10K_HW_WCN3990)
++			complete(&ar->install_key_done);
+ 		break;
+ 	}
+ 	case HTT_T2H_MSG_TYPE_RX_FRAG_IND: {
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index d7fdd2c6..910976b9 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -320,20 +320,37 @@ static int ath10k_install_key(struct ath10k_vif *arvif,
+ 
+ 	lockdep_assert_held(&ar->conf_mutex);
+ 
+-	reinit_completion(&ar->install_key_done);
+-
+ 	if (arvif->nohwcrypt)
+ 		return 1;
+ 
++	reinit_completion(&ar->install_key_done);
++	if (ar->hw_rev == ATH10K_HW_WCN3990) {
++		spin_lock_bh(&ar->data_lock);
++		ar->key_request.vdev_id = arvif->vdev_id;
++		ar->key_request.idx = key->keyidx;
++		ether_addr_copy(ar->key_request.peer, macaddr);
++		ar->key_request.result = -ESHUTDOWN;
++		ar->key_request.pending = true;
++		spin_unlock_bh(&ar->data_lock);
++	}
++
+ 	ret = ath10k_send_key(arvif, key, cmd, macaddr, flags);
+-	if (ret)
+-		return ret;
++	if (!ret) {
++		time_left = wait_for_completion_timeout(&ar->install_key_done,
++							3 * HZ);
++		if (!time_left)
++			ret = -ETIMEDOUT;
++	}
+ 
+-	time_left = wait_for_completion_timeout(&ar->install_key_done, 3 * HZ);
+-	if (time_left == 0)
+-		return -ETIMEDOUT;
++	if (ar->hw_rev == ATH10K_HW_WCN3990) {
++		spin_lock_bh(&ar->data_lock);
++		ar->key_request.pending = false;
++		if (!ret)
++			ret = ar->key_request.result;
++		spin_unlock_bh(&ar->data_lock);
++	}
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ static int ath10k_install_peer_wep_keys(struct ath10k_vif *arvif,
+diff --git a/drivers/net/wireless/ath/ath10k/wmi-tlv.c b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
+index ba1294c8..3dafebb2 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi-tlv.c
++++ b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
+@@ -36,6 +36,9 @@ static const struct wmi_tlv_policy wmi_tlv_policies[] = {
+ 		= { .min_len = sizeof(struct wmi_tlv_mgmt_rx_ev) },
+ 	[WMI_TLV_TAG_STRUCT_CHAN_INFO_EVENT]
+ 		= { .min_len = sizeof(struct wmi_chan_info_event) },
++	[WMI_TLV_TAG_STRUCT_VDEV_INSTALL_KEY_COMPLETE_EVENT] = {
++		.min_len = sizeof(struct wmi_tlv_vdev_install_key_complete_ev),
++	},
+ 	[WMI_TLV_TAG_STRUCT_VDEV_START_RESPONSE_EVENT]
+ 		= { .min_len = sizeof(struct wmi_vdev_start_response_event) },
+ 	[WMI_TLV_TAG_STRUCT_PEER_STA_KICKOUT_EVENT]
+@@ -636,6 +639,43 @@ static int ath10k_wmi_tlv_event_peer_delete_resp(struct ath10k *ar,
+ /* TLV ops */
+ /***********/
+ 
++static void ath10k_wmi_tlv_key_complete(struct ath10k *ar, struct sk_buff *skb)
++{
++	const struct wmi_tlv_vdev_install_key_complete_ev *ev;
++	const void **tb;
++
++	tb = ath10k_wmi_tlv_parse_alloc(ar, skb->data, skb->len, GFP_ATOMIC);
++	if (IS_ERR(tb)) {
++		ath10k_warn(ar, "invalid key completion TLV: %ld\n", PTR_ERR(tb));
++		return;
++	}
++
++	ev = tb[WMI_TLV_TAG_STRUCT_VDEV_INSTALL_KEY_COMPLETE_EVENT];
++	if (!ev) {
++		ath10k_warn(ar, "missing key completion event\n");
++		kfree(tb);
++		return;
++	}
++
++	spin_lock_bh(&ar->data_lock);
++	if (ar->key_request.pending &&
++	    ar->key_request.vdev_id == le32_to_cpu(ev->vdev_id) &&
++	    ar->key_request.idx == le32_to_cpu(ev->key_idx) &&
++	    ether_addr_equal(ar->key_request.peer, ev->peer.addr)) {
++		ar->key_request.result = ev->status ? -EIO : 0;
++		ar->key_request.pending = false;
++		ath10k_dbg(ar, ATH10K_DBG_WMI, "key complete status %u\n",
++			   le32_to_cpu(ev->status));
++		complete(&ar->install_key_done);
++	} else {
++		ath10k_warn(ar, "unmatched key completion vdev %u index %u status %u\n",
++			    le32_to_cpu(ev->vdev_id), le32_to_cpu(ev->key_idx),
++			    le32_to_cpu(ev->status));
++	}
++	spin_unlock_bh(&ar->data_lock);
++	kfree(tb);
++}
++
+ static void ath10k_wmi_tlv_op_rx(struct ath10k *ar, struct sk_buff *skb)
+ {
+ 	struct wmi_cmd_hdr *cmd_hdr;
+@@ -755,7 +795,10 @@ static void ath10k_wmi_tlv_op_rx(struct ath10k *ar, struct sk_buff *skb)
+ 		ath10k_wmi_event_addba_complete(ar, skb);
+ 		break;
+ 	case WMI_TLV_VDEV_INSTALL_KEY_COMPLETE_EVENTID:
+-		ath10k_wmi_event_vdev_install_key_complete(ar, skb);
++		if (ar->hw_rev == ATH10K_HW_WCN3990)
++			ath10k_wmi_tlv_key_complete(ar, skb);
++		else
++			ath10k_wmi_event_vdev_install_key_complete(ar, skb);
+ 		break;
+ 	case WMI_TLV_SERVICE_READY_EVENTID:
+ 		ath10k_wmi_event_service_ready(ar, skb);
+diff --git a/drivers/net/wireless/ath/ath10k/wmi-tlv.h b/drivers/net/wireless/ath/ath10k/wmi-tlv.h
+index 8a2f87d0..61d5bec5 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi-tlv.h
++++ b/drivers/net/wireless/ath/ath10k/wmi-tlv.h
+@@ -2098,6 +2098,14 @@ struct wmi_tlv_stats_ev {
+ 	__le32 num_peer_stats_extd;
+ } __packed;
+ 
++struct wmi_tlv_vdev_install_key_complete_ev {
++	__le32 vdev_id;
++	struct wmi_mac_addr peer;
++	__le32 key_idx;
++	__le32 key_flags;
++	__le32 status;
++} __packed;
++
+ struct wmi_tlv_peer_stats_info_ev {
+ 	__le32 vdev_id;
+ 	__le32 num_peers;
+diff --git a/drivers/net/wireless/ath/ath10k/wmi.c b/drivers/net/wireless/ath/ath10k/wmi.c
+index 5e5e2645..91599cb7 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi.c
++++ b/drivers/net/wireless/ath/ath10k/wmi.c
+@@ -2449,6 +2449,10 @@ wmi_process_mgmt_tx_comp(struct ath10k *ar, struct mgmt_tx_compl_params *param)
+ 	info = IEEE80211_SKB_CB(msdu);
+ 	kfree(pkt_addr);
+ 
++	if (ieee80211_is_auth(((struct ieee80211_hdr *)msdu->data)->frame_control))
++		ath10k_dbg(ar, ATH10K_DBG_WMI, "auth tx desc %u status %u\n",
++			   param->desc_id, param->status);
++
+ 	if (param->status) {
+ 		info->flags &= ~IEEE80211_TX_STAT_ACK;
+ 	} else {

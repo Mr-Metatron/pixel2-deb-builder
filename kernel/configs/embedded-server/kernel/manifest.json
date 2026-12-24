@@ -129,7 +129,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext5.1",
+  "deb_version": "6.18.64-1+esnext5.2",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
@@ -228,6 +228,11 @@
     {
       "path": "patches/0216-ath10k-fix-bundled-management-tx-status.patch",
       "sha256": "2a06ec2f81a7b3697dd955a8d56d387bc101d281781b5f710cd5817b48735fc2",
+      "stage": "kernel"
+    },
+    {
+      "path": "patches/0217-ath10k-wcn3990-key-completion.patch",
+      "sha256": "5dac0043058d7037c73cba646ff5984ff9bfced3438303f38270c88a8abe7fa6",
       "stage": "kernel"
     },
     {
