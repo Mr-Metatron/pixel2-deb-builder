@@ -39,7 +39,8 @@ class SaveTests(unittest.TestCase):
         return self.parser.parse_args(["save", "--work-dir", str(self.work), "--output", str(self.output), *options])
 
     def test_upload_publishes_only_complete_new_files(self):
-        target = self.work / "试用 notes.txt"
+        target = self.work / "试用　notes.txt"
+        self.assertEqual(save.selection(self.args("--file", target.name), english), ("file", target.name))
         data = self.notes.read_bytes()
         command = ["sh", "-c", connection.UPLOAD, "upload", target.name, str(len(data))]
         env = dict(os.environ, HOME=str(self.work))

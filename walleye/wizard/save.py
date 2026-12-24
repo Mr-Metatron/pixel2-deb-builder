@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from .connection import PHONE, VERIFY_SESSION, add_options, session
+from .connection import PHONE, VERIFY_SESSION, add_options, printable_path, session
 
 # Keep the SSH channel open during SCP. Closing its input also releases the
 # private RAM directory if the transfer fails. Only positional parameters vary.
@@ -133,7 +133,7 @@ def selection(args, tr):
     if args.file is not None or args.dir is not None:
         kind, name = ("file", args.file) if args.file is not None else ("dir", args.dir)
         path = PurePosixPath(name)
-        if (not path.parts or path.is_absolute() or str(path) != name or not name.isprintable()
+        if (not path.parts or path.is_absolute() or str(path) != name or not printable_path(name)
                 or any(part.startswith(".") for part in path.parts)):
             raise ValueError(tr("Choose a non-hidden path relative to the phone user's home.",
                                 "请使用手机主目录下非隐藏文件或目录的相对路径。"))

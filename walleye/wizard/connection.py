@@ -4,9 +4,9 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import tempfile
+from unicodedata import category
 import uuid
 
 
@@ -45,6 +45,11 @@ ln -T -- "$part" "$1"
 def add_options(cmd):
     cmd.add_argument("--work-dir", type=Path, default=Path("session"), help="Private session · 私有试用目录")
     cmd.add_argument("--identity", type=Path, help="Private key matching --authorized-key · 自备 SSH 私钥")
+
+
+def printable_path(name):
+    """Accept spacing characters such as ideographic space, but no terminal controls."""
+    return all(ch.isprintable() or category(ch) == "Zs" for ch in name)
 
 
 def session(args, tr, *, pending=None):
@@ -118,7 +123,7 @@ def connect(args, tr):
 def upload(args, tr):
     """Wait for the paired session to accept the name before sending any data."""
     source = args.file
-    if not source.is_file() or source.is_symlink() or source.name.startswith(".") or not source.name.isprintable():
+    if not source.is_file() or source.is_symlink() or source.name.startswith(".") or not printable_path(source.name):
         raise SystemExit(tr("Choose a regular file with a visible name.", "请指定一个非隐藏的普通文件。"))
     trial, options = session(args, tr)
     with source.open("rb") as stream:
@@ -128,9 +133,10 @@ def upload(args, tr):
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ssh:
             if ssh.stdout.readline() != b"READY\n":
                 raise SystemExit(tr("The phone did not accept the file.", "手机未接收文件。"))
-            shutil.copyfileobj(stream, ssh.stdin)
+            # Let a closed SSH pipe fail the sender with a status code.
+            sender = subprocess.run(["cat"], stdin=stream, stdout=ssh.stdin)
             ssh.communicate()
-            if ssh.returncode:
+            if sender.returncode or ssh.returncode:
                 raise SystemExit(tr("Upload failed. Check USB and available space on the phone.",
                                     "传输失败，请检查 USB 和手机剩余空间。"))
     print(tr(f"Copied {source.name} to Home on the phone ({size} bytes).",
