@@ -185,6 +185,9 @@ def main():
     connect_cmd = actions.add_parser("connect", help="Verify the session and open SSH · 核对试用身份并登录手机终端")
     connection.add_options(connect_cmd)
     connect_cmd.add_argument("--check", action="store_true", help="Verify without opening a shell · 只核对身份")
+    upload_cmd = actions.add_parser("upload", help="Copy a file to Home on the paired phone · 把文件传到已配对手机的主目录")
+    connection.add_options(upload_cmd)
+    upload_cmd.add_argument("file", type=Path, help="File on this computer · 电脑上的文件")
     save.add_parser(actions)
     for cmd in (prepare_cmd, start_cmd, send_cmd):
         cmd.add_argument("--release-dir", default=KIT.parent / "download", type=Path, help="Release files · 发行文件目录")
@@ -216,6 +219,8 @@ def main():
 
     if args.action == "connect":
         return connection.connect(args, tr)
+    if args.action == "upload":
+        return connection.upload(args, tr)
     if args.action == "save":
         return save.save(args, tr)
     if args.action == "prepare":

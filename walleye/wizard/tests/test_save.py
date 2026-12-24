@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise local selection and file publication without a phone or Docker."""
+"""Exercise file selection and both directions of transfer on a local filesystem."""
 import argparse
 from contextlib import redirect_stderr
 import io
@@ -37,6 +37,24 @@ class SaveTests(unittest.TestCase):
 
     def args(self, *options):
         return self.parser.parse_args(["save", "--work-dir", str(self.work), "--output", str(self.output), *options])
+
+    def test_upload_publishes_only_complete_new_files(self):
+        target = self.work / "试用 notes.txt"
+        data = self.notes.read_bytes()
+        command = ["sh", "-c", connection.UPLOAD, "upload", target.name, str(len(data))]
+        env = dict(os.environ, HOME=str(self.work))
+        partial = subprocess.run(command, env=env, input=data[:-1], capture_output=True)
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertEqual(list(self.work.iterdir()), [self.notes])
+
+        accepted = subprocess.run(command, env=env, input=data, capture_output=True, check=True)
+        self.assertEqual(accepted.stdout, b"READY\n")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        duplicate = subprocess.run(command, env=env, input=b"x" * len(data), capture_output=True)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertEqual(duplicate.stdout, b"")
+        self.assertEqual(target.read_bytes(), data)
+        self.assertCountEqual(self.work.iterdir(), [self.notes, target])
 
     def test_select_one_source(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

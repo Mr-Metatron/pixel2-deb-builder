@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """OpenSSH access to one owner-prepared RAM session over USB."""
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
 import uuid
@@ -16,6 +18,27 @@ if [ "$(cat /run/walleye-livecd)" != 1 ] || [ "$(cat /etc/walleye/ram-trial-id)"
     exit 1
 fi
 shift
+"""
+
+UPLOAD = r"""
+set -eu
+umask 077
+cd "$HOME"
+if [ -e "$1" ] || [ -L "$1" ]; then
+    echo 'Name in use. Rename the local file first. 手机已有同名文件，请先给电脑上的文件改名。' >&2
+    exit 1
+fi
+if [ "$2" -gt "$(df -B1 --output=avail . | tail -1)" ]; then
+    echo 'Not enough space on the phone. 手机剩余空间不足。' >&2
+    exit 1
+fi
+part=$(mktemp .walleye-upload.XXXXXXXXXX)
+trap 'rm -f -- "$part"' EXIT
+trap 'exit 1' HUP INT TERM
+echo READY
+cat > "$part"
+test "$(stat -c %s "$part")" = "$2"
+ln -T -- "$part" "$1"
 """
 
 
@@ -86,6 +109,29 @@ def connect(args, tr):
     elif args.check:
         login(args, tr)
     if args.check:
-        print(tr("The phone and this trial match. You can use save now.", "手机与本次试用匹配。现在可以用 save 保存文件。"))
+        print(tr("The phone and this trial match. Use upload or save to copy files.",
+                 "手机与本次试用匹配。用 upload 传到手机，用 save 存回电脑。"))
     else:
         login(args, tr, shell=True)
+
+
+def upload(args, tr):
+    """Wait for the paired session to accept the name before sending any data."""
+    source = args.file
+    if not source.is_file() or source.is_symlink() or source.name.startswith(".") or not source.name.isprintable():
+        raise SystemExit(tr("Choose a regular file with a visible name.", "请指定一个非隐藏的普通文件。"))
+    trial, options = session(args, tr)
+    with source.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        command = shlex.join(["sh", "-c", VERIFY_SESSION + UPLOAD, "upload", trial, source.name, str(size)])
+        with subprocess.Popen(["ssh", "-T", *options, PHONE, command], cwd=args.work_dir,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ssh:
+            if ssh.stdout.readline() != b"READY\n":
+                raise SystemExit(tr("The phone did not accept the file.", "手机未接收文件。"))
+            shutil.copyfileobj(stream, ssh.stdin)
+            ssh.communicate()
+            if ssh.returncode:
+                raise SystemExit(tr("Upload failed. Check USB and available space on the phone.",
+                                    "传输失败，请检查 USB 和手机剩余空间。"))
+    print(tr(f"Copied {source.name} to Home on the phone ({size} bytes).",
+             f"已传到手机主目录 Home，文件名为 {source.name}（{size} 字节）。"))

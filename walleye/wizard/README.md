@@ -97,17 +97,18 @@ Keep USB connected when trying Wi-Fi. A temporary Windows hotspot sometimes stay
 
 ### Local proxy settings
 
-The globe opens **Proxy Settings**. Both proxies are initially switched off. In **Import Config**, choose a local YAML file for Mihomo or JSON for sing-box, or paste the text. Use a trusted configuration up to 8 MiB. Tap **Validate and apply**. This updates the selected profile and restarts that service only if it is running.
+Tap the globe to open the browser. Use **⌂** on the toolbar to return to **Proxy Settings** from another page. Both proxies are initially off.
 
-To copy a profile from the computer, [pair over USB](#connect-after-login) first. Put the file in the extracted folder and give it a name that is unused on the phone. Run this command from that folder, replacing `profile.yaml` with the filename. This example uses the key generated in `session/`. On the phone, find the file in **Home**.
+If your file is on the computer, [pair over USB](#connect-after-login) first. Replace `profile.yaml` with the path to your file. The wizard copies a regular file into **Home** on the phone under its original name. It leaves existing files intact. Choose a new filename if needed.
 
 ```sh
-scp -F /dev/null -i session/es-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o UserKnownHostsFile=session/known_hosts -o GlobalKnownHostsFile=/dev/null \
-  ./profile.yaml user@169.254.77.2:
+python3 walleye/pixel2-linux-wizard.py upload ./profile.yaml
 ```
 
-Tap **Mihomo** or **sing-box** to use it. **Configured** shows the application ports from the running profile. The separate **Control** address is for management. **Open Zashboard** is available with Mihomo. **Off** stops the services and keeps the profiles for the rest of this trial. Keep your original files on the computer.
+1. In **Import Config**, choose the file from **Home**, or paste the text. Use a trusted configuration up to 8 MiB.
+2. Check **Target core** before applying. Choose **Mihomo** for YAML or **sing-box** for JSON. Selecting a file sets this using its extension. Pasting text keeps the current selection.
+3. Tap **Validate and apply**. Changes to a running profile restart that service. Keep your edits on the computer too. Applying changes in the browser leaves the uploaded file unchanged.
+4. Tap **Mihomo** or **sing-box** to enable it. **Configured** shows the application ports. **Control** is for management. With Mihomo you can open **Zashboard**. Tap **⌂** to return, then **Off** to stop the proxy. Profiles last until the trial ends.
 
 ## Manual transfer for an existing setup
 
@@ -161,7 +162,7 @@ python3 walleye/pixel2-linux-wizard.py send --release-dir download --work-dir se
 
 ## Connect after login
 
-On the phone, open **Control Center → Network → SSH fingerprint**. On the computer, use the ZIP's wizard to check the phone and the trial. Keep the USB cable connected.
+Keep USB connected. On the phone, open **Control Center → Network → SSH fingerprint**. On the computer, verify the session with the wizard. It uses key-only SSH to `user@169.254.77.2` on port 22.
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py connect --check
@@ -170,8 +171,8 @@ python3 walleye/pixel2-linux-wizard.py connect --check
 Compare the full `SHA256:` fingerprint on both screens. Only type `yes` if they match. The wizard checks the trial identifier before starting a shell or copying files. If a host key changes unexpectedly, stop. A new boot creates a different host key. For a new trial, use a fresh directory at `prepare` and keep the old record.
 
 - Run `python3 walleye/pixel2-linux-wizard.py connect` to work in the phone's terminal. Run `exit` to return to your computer.
-- If you chose `--work-dir session2`, add that option to every command for this trial, including `connect` and `save`.
-- If you prepared with `--authorized-key`, include `--identity /path/to/private-key` with `connect` and `save`. The private key stays on your computer.
+- If you chose `--work-dir session2`, add that option to every command for this trial, including `connect`, `upload` and `save`.
+- If you prepared with `--authorized-key`, include `--identity /path/to/private-key` with `connect`, `upload` and `save`. The private key stays on your computer.
 
 ## Save your work
 
@@ -338,21 +339,22 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 ### 本机代理设置
 
-点地球图标打开 **Proxy Settings**，两种代理默认都关闭。展开 **Import Config**，选择手机里的配置文件，或者直接粘贴内容。Mihomo 使用 YAML，sing-box 使用 JSON。请选择可信来源的配置，最大 8 MiB。点 **Validate and apply** 保存。正在使用的配置更新后，对应服务会重启。
+点顶栏的地球图标打开浏览器。若看到其他页面，点工具栏的 **⌂** 回到 **Proxy Settings**。两种代理默认都关闭。
 
-配置文件在电脑上时，先[通过 USB 核对手机身份](#用电脑连接手机)。下面使用默认目录 `session/` 和向导生成的密钥。把文件放在解压目录里，换成手机上还没有的文件名，再把命令里的 `profile.yaml` 替换为这个文件名。传完后在手机的 **Home** 里选择它。
+配置文件在电脑上时，先[通过 USB 核对手机身份](#用电脑连接手机)。把下面的 `profile.yaml` 换成自己的文件路径。向导会把普通文件按原名复制到手机主目录 **Home**。已有同名文件时，请先给电脑上的文件改名。
 
 ```sh
-scp -F /dev/null -i session/es-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o UserKnownHostsFile=session/known_hosts -o GlobalKnownHostsFile=/dev/null \
-  ./profile.yaml user@169.254.77.2:
+python3 walleye/pixel2-linux-wizard.py --lang zh upload ./profile.yaml
 ```
 
-点 **Mihomo** 或 **sing-box** 启用。应用连接时看 **Configured** 显示的配置端口，**Control** 是管理地址。Mihomo 运行时可以点 **Open Zashboard**。点 **Off** 停止代理后，配置仍留在本次试用内存里，重启后清除。请在电脑上保留原始配置文件。
+1. 展开 **Import Config**，从 **Home** 选择文件，或者直接粘贴内容。请选择可信来源的配置，最大 8 MiB。
+2. 核对 **Target core**。YAML 选 **Mihomo**，JSON 选 **sing-box**。选择文件时会按扩展名自动切换，粘贴文字时会保留当前选项。
+3. 点 **Validate and apply** 保存。正在运行的配置更新后，对应服务会重启。网页里的编辑仅保存在本次试用中，**Home** 里的原文件保持不变。请在电脑上也保留修改后的内容。
+4. 点 **Mihomo** 或 **sing-box** 启用。应用使用 **Configured** 显示的端口，**Control** 是管理地址。Mihomo 运行时可以打开 **Zashboard**。点 **⌂** 返回设置页，再点 **Off** 停止代理。
 
 ### 用电脑连接手机
 
-保持 USB 连接。在手机上打开 **控制中心 → Network → SSH fingerprint**。在电脑的解压目录中运行下面的命令。
+保持 USB 连接。在手机上打开 **控制中心 → Network → SSH fingerprint**。在电脑的解压目录中运行下面的命令。向导通过 SSH 连接 `user@169.254.77.2` 的 22 端口，只接受密钥登录。
 
 ```sh
 python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
@@ -360,7 +362,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 
 逐字核对两块屏幕上的 `SHA256:` 指纹。完全相同时才输入 `yes`。向导还会核对这次试用的身份。若指纹意外改变，请停止操作。手机每次启动都会生成新密钥，下一次试用请用新目录重新准备，保留旧记录。
 
-去掉 `--check` 就可以在电脑上使用手机终端。输入 `exit` 返回电脑。自选过 `--work-dir session2` 时，准备、启动、连接和保存都请加上同样的参数。如果使用自备公钥，连接和保存时请加上 `--identity 私钥文件路径`。私钥留在电脑上。
+去掉 `--check` 就可以在电脑上使用手机终端。输入 `exit` 返回电脑。自选过 `--work-dir session2` 时，本次试用的每条命令都请加上同样的参数。如果使用自备公钥，执行 `connect`、`upload` 和 `save` 时请加上 `--identity 私钥文件路径`。私钥留在电脑上。
 
 ### 把试用数据保存到电脑
 
