@@ -22,7 +22,9 @@
 
 To leave before signing in, choose **Exit trial → Restart**. The startup transfer has a 300-second limit. Once the desktop is up there is no scheduled reboot. The screen locks after three minutes and the server stays awake.
 
-**Connection note.** Keep USB connected. A temporary Windows Wi-Fi Direct network sometimes remained visible while connection attempts failed. Use [USB access](wizard/README.md#connect-after-login) to save your work if Wi-Fi is unavailable. Home routers and native Linux USB still need testing. On some boots the modem restarted once and recovered while the phone stayed up.
+**Keep USB connected and save early.** On battery, the phone may shut down at 20% or if voltage drops too low. Shutdown clears trial data. If the cable comes loose, reconnect it and [check the same session](wizard/README.md#connect-after-login).
+
+**Connection note.** A temporary Windows Wi-Fi Direct network sometimes remained visible while connection attempts failed. USB access still works without Wi-Fi. Home routers and native Linux USB still need testing. On some boots the modem restarted once and recovered while the phone stayed up.
 
 ## 中文说明
 
@@ -44,7 +46,9 @@ To leave before signing in, choose **Exit trial → Restart**. The startup trans
 
 还没登录时，点 **Exit trial → Restart** 就能退出。启动阶段的传输时限为 300 秒。进入桌面后没有定时重启，闲置三分钟会自动锁屏。
 
-**建议保持 USB 连接。** 实测中，Windows 临时 Wi-Fi Direct 热点有时能搜到却连不上。此时可以继续[通过 USB 连接和保存](wizard/README.md#用电脑连接手机)。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。部分试用在开机时出现过基带重启，随后自行恢复，手机保持运行。
+**保持 USB 连接，及时保存文件。** 只用电池供电时，电量降到 20% 或电压过低都可能触发关机，试用数据会随之清除。如果数据线松脱，请插好后[重新连接本次试用](wizard/README.md#用电脑连接手机)。
+
+**连接情况。** 实测中，Windows 临时 Wi-Fi Direct 热点有时能搜到却连不上。此时仍可通过 USB 连接和保存。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。部分试用在开机时出现过基带重启，随后自行恢复，手机保持运行。
 
 ## Sources
 

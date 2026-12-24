@@ -172,8 +172,10 @@ def send(args, tr):
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
-        print(tr("Restarting clears the trial. Before you leave, use connect --check and save to keep your work.",
-                 "重启后试用数据会消失。退出前可以用 connect --check 核对身份，再用 save 把文件保存到电脑。"))
+        print(tr("Keep USB connected. On battery, the phone may shut down at 20% or if voltage drops too low.",
+                 "请保持 USB 连接。只用电池供电时，电量降到 20% 或电压过低都可能触发关机。"))
+        print(tr("Shutdown and restart clear trial data. Use connect --check and save to copy your work to the computer.",
+                 "关机或重启会清除试用数据。请用 connect --check 核对身份，再用 save 把文件保存到电脑。"))
 
 
 def main():

@@ -417,6 +417,9 @@ class Panel(Gtk.ApplicationWindow):
                           ("USB Input", "usb"), ("Battery / UPS", "battery")):
             self.row(frame, name, key)
         self.fields["system_w"].set_tooltip_text("Estimate from measured USB input plus signed battery power")
+        if LIVECD:
+            frame.append(label("Save over USB. On battery, 20% charge or low voltage can trigger "
+                               "shutdown and erase trial data.", "caption", True))
         temps = self.card(left, "Temperatures")
         for name, key in (("CPU / TSENS", "cpu_c"), ("Battery", "battery_c"), ("Skin · 0x4f", "skin_c")):
             self.row(temps, name, key)

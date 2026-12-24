@@ -44,6 +44,8 @@ Keep the wizard and the `download/` directory from the same ZIP together. Check 
 
 **Charge first.** The desktop checks for at least 30% battery and a battery temperature of 0 °C to below 42 °C. Allow extra charge for startup. Fastboot's battery check alone cannot confirm these conditions.
 
+**Keep USB connected and [save your work](#save-your-work) early.** After a minute on battery, the phone can stop containers and shut down if charge is at or below 20% or two consecutive readings are below 3.48 V. The minute starts when the phone detects the loss of external power. Shutdown erases trial files and volumes.
+
 Power off the [Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/), then hold **Volume Down + Power** until Fastboot appears. Check for the unlocked device state. Connect just this phone with a trusted data cable. The first transfer is unencrypted. No USB debugging is needed.
 
 To check the hardware revision, run `fastboot getvar hw-revision` or use the path to your Windows `fastboot.exe` in place of `fastboot`. Only MP1 has been tested for Linux touch input. Some early boards power the touchscreen differently.
@@ -174,6 +176,8 @@ Compare the full `SHA256:` fingerprint on both screens. Only type `yes` if they 
 - If you chose `--work-dir session2`, add that option to every command for this trial, including `connect`, `upload` and `save`.
 - If you prepared with `--authorized-key`, include `--identity /path/to/private-key` with `connect`, `upload` and `save`. The private key stays on your computer.
 
+**If the cable comes loose** and the same trial is still running, plug it back in. From the original folder, run `connect --check` with the same options. Once verified, use `connect`, `upload` or `save`. If it cannot connect, [check the USB route](#check-the-usb-route). A temporary NetworkManager profile has automatic connection turned off. If the profile still exists, bring it up again in the original terminal with `sudo nmcli connection up id "$link" ifname "$nic"`. Leave the phone running.
+
 ## Save your work
 
 **Restarting clears the trial.** After [checking the phone](#connect-after-login), run only the commands you need on your computer. Use your own names and a new output file each time. Stop writes first and keep the USB cable connected until the transfer finishes.
@@ -271,6 +275,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
 
 **先充好电，再进入 Fastboot。** 桌面启动时要求电量至少 30%，电池温度不低于 0 ℃ 且低于 42 ℃。请为启动耗电留出余量。Fastboot 的电量检查通过时，桌面的要求仍可能未满足。
 
+**保持 USB 连接，及时[把试用数据保存到电脑](#把试用数据保存到电脑)。** 手机检测到外部供电断开、开始使用电池满一分钟后，如果电量不高于 20%，或连续两次测得电压低于 3.48 V，就可能停止容器并关机。关机后，试用里的文件和数据卷都会消失。请尽早保存，电量降到 20% 时可能已经来不及。
+
 [小屏 Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/) 关机后，同时按住**音量减和电源键**进入 Fastboot。确认显示 `unlocked`。电脑只连接这台手机，使用可信的数据线。首次 USB 传输未经加密。无需开启 Android 的 USB 调试。
 
 用 `fastboot getvar hw-revision` 可以查看硬件版本。Windows 用户请把 `fastboot` 换成自己电脑上的 `fastboot.exe` 路径。Linux 触控目前只在 MP1 上实测过，部分早期主板的触屏供电接法不同。
@@ -365,6 +371,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh connect --check
 逐字核对两块屏幕上的 `SHA256:` 指纹。完全相同时才输入 `yes`。向导还会核对这次试用的身份。若指纹意外改变，请停止操作。手机每次启动都会生成新密钥，下一次试用请用新目录重新准备，保留旧记录。
 
 去掉 `--check` 就可以在电脑上使用手机终端。输入 `exit` 返回电脑。自选过 `--work-dir session2` 时，本次试用的每条命令都请加上同样的参数。如果使用自备公钥，执行 `connect`、`upload` 和 `save` 时请加上 `--identity 私钥文件路径`。私钥留在电脑上。
+
+**数据线松脱时**，如果手机还在本次试用中，请插好线，在原来的解压目录用相同参数运行 `connect --check`。确认身份后可继续使用 `connect`、`upload` 或 `save`。如果连不上，请先[核对 USB 网卡和地址](#check-the-usb-route)。原生 Linux 的临时 NetworkManager 连接关闭了自动连接。如果配置仍在，可以在创建它的终端运行 `sudo nmcli connection up id "$link" ifname "$nic"`。请保持手机运行，无需重新准备或发送系统。
 
 ### 把试用数据保存到电脑
 
