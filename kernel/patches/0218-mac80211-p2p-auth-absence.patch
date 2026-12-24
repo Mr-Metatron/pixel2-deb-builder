@@ -1,0 +1,100 @@
+Subject: [PATCH] wifi: mac80211: honor a repeating P2P absence on auth retries
+
+A Windows Wi-Fi Direct group owner advertised a recurring absence of
+75776 us per 102400 us on its secondary channel. The WCN3990 reported
+NO_ACK three times in less than 20 ms. A station joining the legacy
+WPA2 network can exhaust its entire authentication budget while the
+peer is away.
+
+For an unacknowledged open-system authentication frame, use the latest
+beacon or probe response timestamp and mac80211's existing P2P NoA
+parser. If a single continuous absence schedule puts the peer away
+now, schedule the existing retry at the end of that absence. Restrict
+the interval to the normal authentication timeout. Do not add attempts,
+change ACK reporting or reschedule a final failure.
+
+Based on Linux v6.18.64 net/mac80211/mlme.c and the P2P Notice of
+Absence attribute described in section 4.1.14 of the Wi-Fi P2P spec.
+Remove when mac80211 handles this pre-association timing upstream.
+
+diff --git a/net/mac80211/mlme.c b/net/mac80211/mlme.c
+index 4f42108a..acb0aac7 100644
+--- a/net/mac80211/mlme.c
++++ b/net/mac80211/mlme.c
+@@ -8474,6 +8474,66 @@ void ieee80211_mgd_conn_tx_status(struct ieee80211_sub_if_data *sdata,
+ 	wiphy_work_queue(local->hw.wiphy, &sdata->work);
+ }
+ 
++/*
++ * A concurrent P2P group owner can be off-channel for most of each
++ * beacon interval. Keep the normal attempt budget, but don't spend the
++ * next attempt inside a single repeating Notice of Absence.
++ */
++static unsigned long
++ieee80211_auth_retry_at(struct ieee80211_sub_if_data *sdata)
++{
++	struct ieee80211_mgd_auth_data *auth = sdata->u.mgd.auth_data;
++	struct cfg80211_bss *bss = auth->bss;
++	const struct cfg80211_bss_ies *ies, *beacon;
++	struct ieee80211_p2p_noa_attr attr = {};
++	struct ieee80211_noa_data noa;
++	u32 interval, duration, tsf, delay;
++	u64 rx, now;
++	int len;
++
++	if (auth->algorithm != WLAN_AUTH_OPEN ||
++	    auth->tries >= IEEE80211_AUTH_MAX_TRIES)
++		return jiffies - 1;
++
++	/* cfg80211 prefers probe responses even after a newer beacon.
++	 * Pair the last reception time with the most recent TSF.
++	 */
++	rcu_read_lock();
++	ies = rcu_dereference(bss->ies);
++	beacon = rcu_dereference(bss->beacon_ies);
++	if (beacon && (!ies || beacon->tsf > ies->tsf))
++		ies = beacon;
++	rx = READ_ONCE(bss->ts_boottime);
++	if (!ies || !rx) {
++		rcu_read_unlock();
++		return jiffies - 1;
++	}
++	tsf = ies->tsf;
++	len = cfg80211_get_p2p_attr(ies->data, ies->len,
++				    IEEE80211_P2P_ATTR_ABSENCE_NOTICE,
++				    (u8 *)&attr, sizeof(attr));
++	rcu_read_unlock();
++
++	if (len != offsetof(struct ieee80211_p2p_noa_attr, desc[1]) ||
++	    attr.desc[0].count != U8_MAX)
++		return jiffies - 1;
++
++	interval = le32_to_cpu(attr.desc[0].interval);
++	duration = le32_to_cpu(attr.desc[0].duration);
++	if (!duration || duration >= interval ||
++	    interval > jiffies_to_usecs(IEEE80211_AUTH_TIMEOUT))
++		return jiffies - 1;
++
++	now = ktime_get_boottime_ns();
++	tsf += div_u64(now - rx, NSEC_PER_USEC);
++	if (!ieee80211_parse_p2p_noa(&attr, &noa, tsf) || !noa.absent)
++		return jiffies - 1;
++
++	delay = noa.next_tsf - tsf;
++	sdata_info(sdata, "P2P NoA ends in %u us before auth retry\n", delay);
++	return jiffies + usecs_to_jiffies(delay);
++}
++
+ void ieee80211_sta_work(struct ieee80211_sub_if_data *sdata)
+ {
+ 	struct ieee80211_local *local = sdata->local;
+@@ -8499,7 +8559,8 @@ void ieee80211_sta_work(struct ieee80211_sub_if_data *sdata)
+ 						IEEE80211_AUTH_TIMEOUT_SHORT;
+ 				run_again(sdata, ifmgd->auth_data->timeout);
+ 			} else {
+-				ifmgd->auth_data->timeout = jiffies - 1;
++				ifmgd->auth_data->timeout =
++					ieee80211_auth_retry_at(sdata);
+ 			}
+ 			ifmgd->auth_data->timeout_started = true;
+ 		} else if (ifmgd->assoc_data &&
