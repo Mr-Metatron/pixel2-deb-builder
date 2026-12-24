@@ -10,6 +10,8 @@ Before enrollment, the native builder asks the image's [Python time zone library
 
 The first-login test creates a fresh owner and SSH keys in a disposable tree after compression. It checks PAM and signs in over loopback in an isolated namespace. A separate audit extracts the final system, checks the kernel, USB mode, privacy and package inventory, and compares the owner tools with the archived source.
 
+To compare two builds, use the same commit, kernel input and USB mode. The ARM64 build step prints the verified `SHA256SUMS.txt` before uploading. Compare the filenames and digests in the two logs. The workflow run numbers and the outer GitHub artifact archives are outside this comparison.
+
 ## Android 11 board overlay
 
 The original ES v1.0 archive requires a slot prepared for mainline Linux. Builds with `android_trial` set to `RP1A.201005.004.A1` in the release manifest also include a binding tree for the factory Android 11 bootloader. This is an experimental RAM boot path. A successful build cannot confirm the phone will enter Linux and return to Android.

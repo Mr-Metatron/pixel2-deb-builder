@@ -70,4 +70,6 @@ tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owne
 python3 -B "$ci/release_inputs.py" bundle "$work" --release "$release"
 python3 -B "$ci/verify-release-clean.py" seal "$release" --work "$work" --usb-mode "$USB_MODE"
 python3 -B "$ci/verify-release-clean.py" release "$release"
-(cd "$release" && sha256sum --check --strict SHA256SUMS.txt)
+# Show the existing checksums so maintainers can compare two runs without
+# downloading a second copy of the images and all four source volumes.
+(cd "$release" && sha256sum --check --strict SHA256SUMS.txt && cat SHA256SUMS.txt)
