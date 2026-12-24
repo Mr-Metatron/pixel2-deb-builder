@@ -219,8 +219,14 @@ class Assistant:
             if isinstance(error, json.JSONDecodeError):
                 detail = tr("The release manifest is unreadable. Extract the complete ZIP in a new folder.",
                             "无法读取发行清单。请新建文件夹，重新解压完整发行包。")
-            self.page(self.index, tr("Check this step", "这一步需要处理"), detail)
-            if isinstance(error, installation.NotStarted):
+            heading = (tr("This phone can stay in trial mode", "已保留手机原有系统")
+                       if isinstance(error, installation.StockMismatch) else tr("Check this step", "这一步需要处理"))
+            self.page(self.index, heading, detail)
+            if isinstance(error, installation.StockMismatch):
+                self.content.add(label(tr("Save your trial files before choosing Power → Restart on the phone.",
+                                          "退出前请先保存试用文件，再在手机控制中心选择 Power → Restart。"), "note"))
+                self.navigation(tr("Keep using the trial", "继续试用"), self.window.destroy)
+            elif isinstance(error, installation.NotStarted):
                 self.navigation(tr("Return to phone check", "返回核对手机"), self.desktop)
             elif review_status:
                 self.content.add(label(tr("Keep power connected. Check progress before doing anything else.",

@@ -40,6 +40,10 @@ done
 """
 
 
+class StockMismatch(SystemExit):
+    """The protected slot contains a different system. Only a trial is available."""
+
+
 class NotStarted(SystemExit):
     """No installation payload was accepted. Returning to the safety check is safe."""
 
@@ -88,6 +92,16 @@ def plan_install(args, tr, password):
     result = subprocess.run(request(args, tr, "check", plan), input=password + "\n", text=True,
                             capture_output=True, cwd=args.work_dir, timeout=60)
     if result.returncode:
+        # A mismatch is always fatal. Give the owner the relevant action
+        # separately from qbootctl's diagnostic output on the terminal.
+        for part in plan["stock"]:
+            label = f"{part}_{phone['slot']}"
+            if f"Android {label} does not match the selected image." in result.stderr:
+                print(result.stderr.strip(), file=sys.stderr)
+                raise StockMismatch(tr(
+                    f"The startup files on this phone ({label}) differ from the Google factory image. "
+                    "Installation stopped before erasing any data. You can keep using the trial.",
+                    f"这台手机的启动文件（{label}）与 Google 原厂系统不同。已停止安装，没有清除数据。你可以继续试用。"))
         raise SystemExit(tr("Read-only check failed. Verify the trial password, USB and stock system.",
                             "只读检查未通过。请核对试用密码、USB 连接和原厂系统。") + "\n" + result.stderr.strip())
     info = json.loads(result.stdout)
