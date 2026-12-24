@@ -117,8 +117,9 @@ class PrivacyGateTests(DirectoryTest):
                     self.verify()
                 path.unlink()
 
-    def test_rejects_machine_ids_seeds_and_owner_inputs(self):
+    def test_rejects_build_and_owner_state(self):
         for name in ("etc/machine-id", "var/lib/dbus/machine-id", "var/lib/systemd/random-seed",
+                     "etc/.resolv.conf.systemd-resolved.bak",
                      "var/lib/NetworkManager/secret_key", "etc/walleye/bluetooth-address",
                      "etc/walleye/enroll/password.hash"):
             with self.subTest(name=name):

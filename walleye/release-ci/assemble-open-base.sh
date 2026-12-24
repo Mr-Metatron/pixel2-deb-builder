@@ -59,7 +59,8 @@ systemd-analyze --root="$root" --generators=no --man=no --recursive-errors=no ve
 
 rm -f -- "$root"/etc/ssh/ssh_host_*_key* "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" \
     "$root/var/lib/systemd/random-seed" "$root/var/lib/systemd/credential.secret" \
-    "$root/var/lib/urandom/random-seed" "$root/etc/resolv.conf" "$root/etc/hostname" \
+    "$root/var/lib/urandom/random-seed" "$root/etc/resolv.conf" "$root/etc/.resolv.conf.systemd-resolved.bak" \
+    "$root/etc/hostname" \
     "$root/etc/ssl/private/ssl-cert-snakeoil.key" "$root/etc/ssl/certs/ssl-cert-snakeoil.pem" \
     "$root/etc/localtime" "$root/etc/timezone"
 ln -s ../run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"

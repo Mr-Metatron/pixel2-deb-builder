@@ -43,6 +43,7 @@ KERNEL_SOURCES = {"project/linux-6.18.64.tar.xz", "project/builder.tar.gz", "pro
 CORE_PACKAGES = {KERNEL, "docker.io", "docker-cli", "lxc", "openssh-server", "systemd-sysv", "busybox-static", "python3"}
 UI_PACKAGES = {"sway", "waybar", "foot", "wvkbd", "greetd", "gir1.2-webkit-6.0"}
 PRIVATE_STATE = (
+    "etc/.resolv.conf.systemd-resolved.bak",
     "etc/walleye/enroll", "etc/walleye/bluetooth-address", "etc/walleye/ram-trial-id",
     "var/lib/walleye/identity-ready", "var/lib/systemd/random-seed", "var/lib/urandom/random-seed",
     "var/lib/systemd/credential.secret", "var/lib/NetworkManager/secret_key",
