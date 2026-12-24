@@ -1,8 +1,8 @@
 Package: pixel2-walleye-base
-Version: 1.1-2+esnext5+live1
+Version: 1.1-2+esnext5+live2
 Architecture: arm64
 Maintainer: pixel2-deb-builder <noreply@github.com>
-Depends: pixel2-walleye-kernel (= 6.18.64-1+esnext5.1), qbootctl, diag-router,
+Depends: pixel2-walleye-kernel (= 6.18.64-1+esnext5.2), qbootctl, diag-router,
  tqftpserv (= 1.1.1+walleye1-2), libc6, systemd, udev, kmod, python3, python3-gi,
  gir1.2-qmi-1.0, gir1.2-qrtr-1.0, libdrm-tests, qrtr-tools, rmtfs, util-linux,
  procps, passwd, openssh-server, sudo, docker-ce, docker-ce-cli, containerd.io,
