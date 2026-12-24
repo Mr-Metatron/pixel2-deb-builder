@@ -17,8 +17,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, *, sending=False, android=False, timezone=None, installing=False):
-    """Verify only the files needed to run the console, without downloading sources."""
+def manifest_data(directory, *, android=False, installing=False):
+    """Check the release before asking the owner for settings."""
     manifest = directory / MANIFEST
     if not manifest.is_file() or not (directory / "SHA256SUMS.txt").is_file():
         raise SystemExit(f"Release files missing in {directory}. Keep download/ and walleye/ from the same ZIP together.\n"
@@ -36,14 +36,19 @@ def verify(directory, *, sending=False, android=False, timezone=None, installing
     revision = digest(manifest)
     if f"{revision}  {MANIFEST}" not in sums:
         raise ValueError("Release manifest checksum mismatch. 发行清单与校验文件不匹配。")
+    if installing and data.get("installation") != "userdata-ext4-v1":
+        raise SystemExit("This ZIP supports trials only. 请下载包含永久安装功能的完整 ZIP。")
+    return data, sums, revision
+
+
+def verify(directory, *, sending=False, android=False, timezone=None, installing=False):
+    data, sums, revision = manifest_data(directory, android=android, installing=installing)
     if timezone is not None and timezone not in data["timezones"]:
         raise SystemExit(
             f"Time zone {timezone!r} is unavailable in this image. Use a city such as Asia/Shanghai "
             "or America/Los_Angeles, or omit --timezone for UTC.\n"
             f"手机系统不支持时区 {timezone!r}。中国大陆可用 --timezone Asia/Shanghai，"
             "省略 --timezone 则使用 UTC。")
-    if installing and data.get("installation") != "userdata-ext4-v1":
-        raise SystemExit("This ZIP supports trials only. 请下载包含永久安装功能的完整 ZIP。")
     files = [BOOT, DTBO, SQUASH]
     if installing:
         files.append(INSTALLED_BOOT)

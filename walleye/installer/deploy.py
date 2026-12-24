@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -99,13 +100,27 @@ def phone_target(slot):
     return target
 
 
+def hardware():
+    # Use the identity supplied by the bootloader on this boot. The serial
+    # is returned over authenticated SSH, never placed in the command line.
+    fields = shlex.split(read("/proc/cmdline"))
+
+    def value(key):
+        values = [field.split("=", 1)[1] for field in fields if field.startswith(key + "=")]
+        require(len(values) == 1 and values[0], "Missing bootloader identity. 引导程序没有提供完整设备身份。")
+        return values[0]
+
+    require(value("androidboot.revision") == "MP1" and value("androidboot.verifiedbootstate") == "orange",
+            "Installation needs an unlocked MP1. 永久安装需要已解锁的 MP1 手机。")
+    return value("androidboot.serialno")
+
+
 def preflight(plan):
     require(Path("/run/walleye-livecd").is_file() and read("/run/walleye-livecd") == "1" and
             read("/etc/walleye/ram-trial-id") == str(uuid.UUID(plan["trial"])) and
             read(LIVE / "owner.sha256") == plan["owner"]["sha256"],
             "Different trial or owner files. 手机与机主资料不匹配。")
-    require(not Path("/run/walleye-livecd-stage2-timeout").exists() and
-            not Path("/run/server-deadline").exists(), "A timed trial cannot install. 定时试用不能安装。")
+    serial = hardware()
     require(read("/sys/class/power_supply/pmi8998-charger/online") == "1",
             "Keep USB power connected. 请保持 USB 供电。")
     capacity = int(read("/sys/class/power_supply/bms/capacity"))
@@ -118,12 +133,14 @@ def preflight(plan):
     size = int(output("blockdev", "--getsize64", target.data))
     require(size >= 16 * 1024 * MIB, "Not enough space in userdata. 手机存储空间不足。")
     target.check_stock(plan["stock"])
+    require(not Path("/run/walleye-livecd-stage2-timeout").exists() and
+            not Path("/run/server-deadline").exists(), "A timed trial cannot install. 定时试用不能安装。")
     require(0 < plan["boot"]["bytes"] <= 32 * MIB and 0 < plan["owner"]["bytes"] <= 128 * MIB,
             "Unexpected installation input size")
     for program in ("mke2fs", "e2fsck", "mount", "umount", "cp", "tar", "systemd-inhibit", "systemd-run"):
         require(shutil.which(program), "Missing installer tool: " + program)
     require(os.access(CONFIGURE, os.X_OK), "Missing installed system configuration")
-    return target, dict(slot=target.slot, capacity=capacity, temperature=temperature, bytes=size,
+    return target, dict(slot=target.slot, serial=serial, capacity=capacity, temperature=temperature, bytes=size,
                         boot_id=read("/proc/sys/kernel/random/boot_id"))
 
 
@@ -216,8 +233,7 @@ def install():
     report("done")
 
 
-def receive(name, record):
-    path = STAGE / name
+def receive(path, record):
     with path.open("xb") as dest:
         left = record["bytes"]
         while left:
@@ -226,7 +242,7 @@ def receive(name, record):
             dest.write(block)
             left -= len(block)
     with path.open("rb") as src:
-        check_bytes(src, record, name)
+        check_bytes(src, record, path.name)
 
 
 def launch(plan):
@@ -234,17 +250,19 @@ def launch(plan):
     require(not STATE.exists(), "Check installation status. 请查看本次安装进度。")
     require(shutil.disk_usage(STAGE.parent).free > plan["owner"]["bytes"] + plan["boot"]["bytes"],
             "Restart a clean trial for more free memory. 请重新开始一次干净试用以释放内存。")
-    STAGE.mkdir(mode=0o700)
-    print("READY", flush=True)
-    receive("boot", plan["boot"])
-    receive("owner", plan["owner"])
-    require(not sys.stdin.buffer.read(1), "Unexpected trailing data")
-    with tarfile.open(STAGE / "owner", "r:") as archive:
-        require(archive.extractfile("etc/walleye/ram-trial-id").read().decode().strip() == plan["trial"],
-                "Owner files are from a different session")
-    with (STAGE / "boot").open("rb") as image:
-        require(image.read(8) == b"ANDROID!", "Invalid boot image")
-    (STAGE / "plan.json").write_text(json.dumps(plan), encoding="ascii")
+    with tempfile.TemporaryDirectory(dir=STAGE.parent) as temporary:
+        staging = Path(temporary)
+        print("READY", flush=True)
+        receive(staging / "boot", plan["boot"])
+        receive(staging / "owner", plan["owner"])
+        require(not sys.stdin.buffer.read(1), "Unexpected trailing data")
+        with tarfile.open(staging / "owner", "r:") as archive:
+            require(archive.extractfile("etc/walleye/ram-trial-id").read().decode().strip() == plan["trial"],
+                    "Owner files are from a different session")
+        with (staging / "boot").open("rb") as image:
+            require(image.read(8) == b"ANDROID!", "Invalid boot image")
+        (staging / "plan.json").write_text(json.dumps(plan), encoding="ascii")
+        staging.rename(STAGE)
     STATE.mkdir()
     STATE.chmod(0o755)
     report("ready")

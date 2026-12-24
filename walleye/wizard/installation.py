@@ -25,7 +25,7 @@ PHASES = {
 STATUS = r"""
 set -eu
 file=/run/walleye-install/phase
-test -r "$file" || { echo 'No install in this boot. 本次开机没有安装记录。' >&2; exit 1; }
+test -r "$file" || exit 3
 last=
 while :; do
     state=$(systemctl show walleye-install.service -p ActiveState --value)
@@ -38,6 +38,10 @@ while :; do
     sleep 2
 done
 """
+
+
+class NotStarted(SystemExit):
+    """No installation payload was accepted. Returning to the safety check is safe."""
 
 
 def add_parser(actions, kit):
@@ -87,8 +91,10 @@ def plan_install(args, tr, password):
         raise SystemExit(tr("Read-only check failed. Verify the trial password, USB and stock system.",
                             "只读检查未通过。请核对试用密码、USB 连接和原厂系统。") + "\n" + result.stderr.strip())
     info = json.loads(result.stdout)
-    if info["slot"] != phone["slot"]:
-        raise SystemExit(tr("The active slot changed.", "启动槽已经发生变化。"))
+    if info.pop("serial") != phone["serial"] or info["slot"] != phone["slot"]:
+        raise SystemExit(tr("The phone or slot changed since Fastboot. Start over with one device.",
+                            "当前手机或启动槽与 Fastboot 记录不同，请只连接一台手机重新准备。"))
+    # Pin the write to this exact verified boot, even if the cable is moved.
     plan["boot_id"] = info["boot_id"]
     return plan, info
 
@@ -120,7 +126,7 @@ def apply(args, tr, password, plan, info, answer):
         remote.stdin.flush()
         if not select.select([remote.stdout], [], [], 60)[0] or remote.stdout.readline() != b"READY\n":
             remote.stdin.close()
-            raise SystemExit(tr("The phone did not accept the install. Run the check again.",
+            raise NotStarted(tr("The phone did not accept the install. Run the check again.",
                                 "手机未接受安装请求，请重新检查。"))
         for path in (args.release_dir / release.INSTALLED_BOOT, args.work_dir / release.OVERLAY):
             with path.open("rb") as src:
@@ -140,6 +146,9 @@ def follow(args, tr, notify):
             if phase != "done":
                 notify(tr(*PHASES[phase]))
         code = remote.wait()
+    if code == 3:
+        raise NotStarted(tr("This boot has no install record. Check the phone before trying again.",
+                            "本次开机没有安装记录。请先核对手机状态，再决定是否重新检查。"))
     if code == 255:
         raise SystemExit(tr("USB connection lost. Do not restart. Reconnect and run install --status.",
                             "USB 连接已中断。请勿重启，重新连接后使用 install --status 查看。"))

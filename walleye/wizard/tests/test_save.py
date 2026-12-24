@@ -99,7 +99,16 @@ class SaveTests(unittest.TestCase):
             self.assertIn("stricthostkeychecking " + ("true" if policy == "yes" else "ask"), result)
             self.assertIn("userknownhostsfile " + ("known_hosts" if policy == "yes" else "pending"), result)
             if policy == "ask":
-                hosts.write_text(connection.PHONE.split("@")[1] + " " + (self.work / "host.pub").read_text())
+                # Graphical setup has already shown the complete key to the
+                # owner. OpenSSH must require that exact key before pinning it.
+                pending = self.work / "pending"
+                pending.write_text(connection.PHONE.split("@")[1] + " " + (self.work / "host.pub").read_text())
+                _, pinned = connection.session(args, english, pending=pending)
+                effective = subprocess.check_output(["ssh", "-G", "-T", *pinned, connection.PHONE],
+                                                    cwd=self.work, text=True)
+                self.assertIn("stricthostkeychecking true", effective)
+                self.assertIn("userknownhostsfile pending", effective)
+                pending.replace(hosts)
         self.assertEqual(connection.session(args, english)[1], options)
 
     def test_stage_regular_file_and_clean_up_on_success_or_disconnect(self):

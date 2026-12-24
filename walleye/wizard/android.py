@@ -94,7 +94,7 @@ def check_phone(program, tr, *, record=None):
     print(tr(f"Unlocked Pixel 2. The original slot {slot.upper()} is bootable.",
              f"小屏 Pixel 2 已解锁，原来的 {slot.upper()} 槽可启动。"), flush=True)
     if record is not None:
-        record.update(slot=slot, revision=query("hw-revision"))
+        record.update(slot=slot, revision=query("hw-revision"), serial=phones[0][0])
     return target
 
 
@@ -175,5 +175,7 @@ def start(program, image, host, check_only, tr, *, work=None):
              "正在从内存启动，请保持 USB 连接。"), flush=True)
     subprocess.run([*target, "boot", image], check=True, timeout=45)
     if work:
-        (work / "device.json").write_text(json.dumps(record) + "\n", encoding="ascii")
+        device = work / "device.json"
+        device.write_text(json.dumps(record) + "\n", encoding="ascii")
+        device.chmod(0o600)
     return require_usb(host, tr, windows=windows)

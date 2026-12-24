@@ -215,8 +215,14 @@ class Assistant:
             if error is None:
                 on_success(future.result())
                 return
-            self.page(self.index, tr("Check this step", "这一步需要处理"), str(error))
-            if review_status:
+            detail = str(error)
+            if isinstance(error, json.JSONDecodeError):
+                detail = tr("The release manifest is unreadable. Extract the complete ZIP in a new folder.",
+                            "无法读取发行清单。请新建文件夹，重新解压完整发行包。")
+            self.page(self.index, tr("Check this step", "这一步需要处理"), detail)
+            if isinstance(error, installation.NotStarted):
+                self.navigation(tr("Return to phone check", "返回核对手机"), self.desktop)
+            elif review_status:
                 self.content.add(label(tr("Keep power connected. Check progress before doing anything else.",
                                           "请保持供电，先确认手机上的安装进度。"), "warning"))
                 self.navigation(tr("Check progress", "查看进度"), retry)
@@ -348,13 +354,14 @@ class Assistant:
         if not shutil.which(self.program):
             raise SystemExit(tr("Select the Fastboot executable inside Platform Tools. In WSL use fastboot.exe.",
                                 "请选择 Platform Tools 目录里的 Fastboot 程序。在 WSL 中请选择 Windows 版 fastboot.exe。"))
-        if not (self.release_dir / cli.release.MANIFEST).is_file():
-            raise SystemExit(tr("Extract the full release ZIP with its download folder.", "请完整解压发行包，保留 download 文件夹。"))
+        data, _, _ = cli.release.manifest_data(self.release_dir, android=True, installing=self.installing)
         cli.prepare_tools(self.args, tr)
         if shutil.disk_usage(self.args.work_dir.parent).free < 1024 ** 3:
             raise SystemExit(tr("Allow 1 GiB of free space for preparation.", "请为准备工作预留至少 1 GiB 空间。"))
 
-    def account(self, _=None):
+        return data["timezones"]
+
+    def account(self, timezones):
         tr = self.tr
         self.page(2, tr("Set up your account", "设置登录密码和时区"),
                   tr("Sign in as user on the phone. Use letters, digits, spaces or ASCII symbols on its keyboard.",
@@ -369,8 +376,7 @@ class Assistant:
         timezone = Gtk.Entry(text=self.args.timezone)
         completion = Gtk.EntryCompletion()
         model = Gtk.ListStore(str)
-        release = json.loads((self.release_dir / cli.release.MANIFEST).read_text(encoding="utf-8"))
-        for zone in release["timezones"]:
+        for zone in timezones:
             model.append([zone])
         completion.set_model(model)
         completion.set_text_column(0)
@@ -392,7 +398,7 @@ class Assistant:
                 repeat.grab_focus()
                 return
             self.timezone = timezone.get_text().strip()
-            if self.timezone not in release["timezones"]:
+            if self.timezone not in timezones:
                 warning.set_text(tr("Choose a time zone from the list.", "请从输入提示中选择有效时区。"))
                 timezone.grab_focus()
                 return
@@ -418,10 +424,20 @@ class Assistant:
                                   "2   同时按住音量减和电源键，直到出现 Fastboot 界面。\n\n"
                                   "3   使用 USB 数据线将手机直接连接到电脑。"), "note"))
         self.session_note()
-        self.navigation(tr("Start trial", "启动试用"),
-                        lambda: self.work(tr("Starting the phone · keep USB connected", "正在启动，请保持 USB 连接"),
-                                          lambda: cli.send(self.args, tr, progress=self.progress),
-                                          self.desktop, self.start_page))
+        if (self.args.work_dir / "device.json").is_file():
+            self.content.add(label(tr("If the phone is still waiting for files, fix USB and resume within 300 seconds "
+                                      "of startup. Use Start again only after the phone returns to Fastboot.",
+                                      "手机还在等待文件时，请修复 USB 连接，在启动后 300 秒内继续发送。"
+                                      "如果手机已返回 Fastboot，再选择重新启动试用。"), "warning"))
+            self.actions.add(button(tr("Start again", "重新启动试用"), lambda: self.transfer("start")))
+            self.navigation(tr("Resume USB transfer", "继续发送"), lambda: self.transfer("send"))
+        else:
+            self.navigation(tr("Start trial", "启动试用"), lambda: self.transfer("start"))
+
+    def transfer(self, action):
+        self.args.action = action
+        self.work(self.tr("Starting the phone · keep USB connected", "正在启动，请保持 USB 连接"),
+                  lambda: cli.send(self.args, self.tr, progress=self.progress), self.desktop, self.start_page)
 
     def session_note(self):
         self.content.add(label(self.tr("Private session on this computer", "本次会话保存在电脑上"), "field"))

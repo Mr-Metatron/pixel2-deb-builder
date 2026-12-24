@@ -238,7 +238,7 @@ Wait for **Saved** and open the file on your computer. For an archive, inspect i
 
 **Experimental, MP1 only. Installation destroys Android user data.** Both slots use the same data partition. Switching slots cannot bring back files. Back up the phone to a different device. Keep the complete [Google factory ZIP](https://developers.google.com/android/images#walleye) for recovery. This installation uses unencrypted ext4. Keep the bootloader unlocked. Use a trusted USB cable and stable power. The installer requires at least 50% battery at 0 to below 42 °C.
 
-Choose **Install on phone** in setup. First verify that you can sign in to the trial, type, wake the screen and use Control Center. Compare the entire SSH fingerprint with **Network** on the phone. If it differs, cancel. The wizard checks the active slot's stock boot image, device tree overlay and boot metadata against the original factory ZIP. Modified devices are rejected. Review the displayed slot and capacity. Only after backing up, select the confirmation and type the exact phrase shown. Until you choose **Erase and install**, you can cancel without formatting storage.
+Choose **Install on phone** in setup. First verify that you can sign in to the trial, type, wake the screen and use Control Center. Compare the entire SSH fingerprint with **Network** on the phone. If it differs, cancel. The private session stores the device serial locally. The wizard checks that Fastboot and Debian identify the same MP1, then checks the active slot's stock boot image, device tree overlay and boot metadata against the original factory ZIP. Modified devices are rejected. Review the displayed slot and capacity. Only after backing up, select the confirmation and type the exact phrase shown. Until you choose **Erase and install**, you can cancel without formatting storage.
 
 Prefer the terminal? Start with this package's `prepare`, `start` and `connect --check` commands. Keep the original session and run the read-only check.
 
@@ -250,7 +250,7 @@ To install, change `--check` to `--apply`. Enter the trial password and confirm 
 
 **If interrupted**, keep power connected. The phone handles writing locally after transfer. Reconnect USB and run `/usr/bin/python3 walleye/pixel2-linux-wizard.py install --status` in the original directory. Do not start another installation or reboot during a write. For a failed service, review `sudo journalctl -u walleye-install.service` in the same RAM session. If the transfer failed before a service was created, restart a clean trial. After formatting starts, assume the old data is lost even if the boot image is unchanged.
 
-**After write verification**, choose **Power → Restart** on the phone. Sign in as `user`, create a file and confirm it survives another restart without a computer. Use the new fingerprint shown under **Network** when connecting to the installed system. The trial's saved host key no longer applies. Use `ssh -i session/es-key user@169.254.77.2` over direct USB, comparing the displayed fingerprint before accepting it. Enable **Remember** for Wi-Fi only if you want automatic connections.
+**After write verification**, choose **Power → Restart** on the phone. Sign in as `user`, create a file and confirm it survives another restart without a computer. Use the new fingerprint shown under **Network** when connecting to the installed system. The trial's saved host key no longer applies. Use `ssh -i session/es-key user@169.254.77.2` over direct USB, comparing the displayed fingerprint before accepting it. Choose **Remember and auto-connect** for Wi-Fi only if you want automatic connections. Use **Forget network** to remove a saved network.
 
 **Restoring Android erases the phone again.** If Debian cannot start or you want to return to Android, use Volume Down + Power to enter Fastboot. Follow [Google's factory restoration instructions](https://developers.google.com/android/images#walleye) with the original complete walleye download and current [Platform Tools](https://developer.android.com/tools/releases/platform-tools). Run the original factory script only for intentional restoration. Never relock the bootloader with Debian installed.
 
@@ -463,10 +463,10 @@ docker run --rm -i --pull=never --network=none --read-only --user 0:0 \
 **目前仅适用于 MP1 备用机，仍待完整真机验收。永久安装会清除 Android 用户数据。** 两个启动槽共用用户数据区，切换槽位无法找回文件。请先把照片、文件和应用数据备份到其他设备，保留完整的 [Google 原厂 ZIP](https://developers.google.com/android/images#walleye)。Debian 系统盘未加密。请保持引导程序解锁。安装时电量至少为 50%，电池温度为 0 ℃ 至 42 ℃ 之间（不含 42 ℃），并保持 USB 供电。
 
 1. 选择“安装到手机”。先在内存中试用，确认能登录、打字、亮屏和打开控制中心。
-2. 在手机控制中心打开 **Network**，逐个字符核对 SSH 指纹。不同就取消。向导会将当前槽的启动镜像、设备树覆盖层和启动验证资料与完整原厂包核对。已改装的启动分区无法通过检查。
+2. 在手机控制中心打开 **Network**，逐个字符核对 SSH 指纹。不同就取消。向导将设备序列号保存在电脑上的私有会话目录，核对 Fastboot 和 Debian 识别的是同一台 MP1。还会将当前槽的启动镜像、设备树覆盖层和启动验证资料与完整原厂包核对。已改装的启动分区无法通过检查。
 3. 认真核对屏幕上的槽位和容量。完成备份后，才勾选确认框、输入本次确认文字并选择“清除数据并安装”。在这之前取消，手机存储仍保持原样。
 4. 系统会安装一份干净的 Debian，沿用准备好的固件、密码、时区和 SSH 公钥。试用期间新增的文件请先另行导出。手机检查新文件系统后，最后写入并读回当前槽的启动镜像。另一槽的启动镜像、DTBO、vbmeta、引导程序和基带分区不变。
-5. 显示写入核对完成后，在手机上选择 **Power → Restart**。用 `user` 登录，创建一个文件，不连接电脑再次重启，确认文件仍在。需要自动连接 Wi-Fi 时，勾选记住网络的选项。首次开机会生成新的 SSH 指纹。通过 USB 使用 `ssh -i session/es-key user@169.254.77.2`，先与手机上的新指纹逐项核对。
+5. 显示写入核对完成后，在手机上选择 **Power → Restart**。用 `user` 登录，创建一个文件，不连接电脑再次重启，确认文件仍在。需要自动连接 Wi-Fi 时，勾选 **Remember and auto-connect**。选择 **Forget network** 可移除保存的连接。首次开机会生成新的 SSH 指纹。通过 USB 使用 `ssh -i session/es-key user@169.254.77.2`，先与手机上的新指纹逐项核对。
 
 **命令行。** 用本包依次完成 `prepare`、`start` 和 `connect --check`，再用同一个会话目录运行只读检查。需要安装时，将下面的 `--check` 换成 `--apply`，按提示输入试用密码和本次确认文字。直接回车会取消确认。
 
