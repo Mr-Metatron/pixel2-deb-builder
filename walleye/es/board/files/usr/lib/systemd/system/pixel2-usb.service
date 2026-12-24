@@ -1,12 +1,11 @@
 [Unit]
-Description=Check the USB management connection handed over by the LiveCD receiver
+Description=Check the USB management connection handed over by the initramfs
 Requires=pixel2-health.service sys-kernel-config.mount
 After=pixel2-health.service sys-kernel-config.mount systemd-udev-trigger.service
 
 [Service]
 Type=oneshot
 ExecStartPre=/usr/bin/udevadm wait --initialized=no --timeout=30 /sys/class/udc/a800000.usb
-ExecStart=/usr/bin/grep -Fxq walleye-livecd /sys/kernel/config/usb_gadget/g1/strings/0x409/serialnumber
 ExecStart=/usr/bin/test -d /sys/class/net/usb0
 ExecStart=/usr/bin/pixel2-usb-gadget-mode status
 RemainAfterExit=yes

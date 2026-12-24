@@ -164,6 +164,6 @@ jobs:
           tar -xOzf walleye-livecd-tools.tar.gz walleye/README.md \
             | sed "s|](wizard/|]($docs/wizard/|g" > "$RUNNER_TEMP/release-notes.md"
           printf '\n[Build guide](%s/BUILD.md)\n' "$docs" >> "$RUNNER_TEMP/release-notes.md"
-          gh release create "$tag" --draft "${options[@]}" --title "Pixel 2 · ES v1.0 LiveCD · Android 11 trial" \
+          gh release create "$tag" --draft "${options[@]}" --title "Pixel 2 · Debian ES v1.0 · Try or install · Experimental" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             ./*

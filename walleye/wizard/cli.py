@@ -73,7 +73,7 @@ def read_password(path, tr):
                   file=sys.stderr)
 
 
-def prepare(args, tr):
+def prepare(args, tr, *, password=None):
     work = args.work_dir
     if work.exists() or work.is_symlink():
         raise SystemExit(tr(f"{work} already exists. Pick a new folder, e.g. --work-dir session2, for every step.",
@@ -92,7 +92,7 @@ def prepare(args, tr):
                             f"找不到 Wi-Fi 固件 {args.atheros_firmware.absolute()}。"))
     # Validate supplied credentials before unpacking. Prompt only once firmware is ready.
     key = public_key(args.authorized_key) if args.authorized_key else None
-    if not args.password_file and not sys.stdin.isatty():
+    if password is None and not args.password_file and not sys.stdin.isatty():
         raise SystemExit(tr("Use a terminal or supply --password-file.",
                             "请在终端中输入密码或指定 --password-file。"))
     hashed = password_hash(read_password(args.password_file, tr)) if args.password_file else None
@@ -110,7 +110,7 @@ def prepare(args, tr):
         print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
         stage_firmware(args, root, scratch, tools, tr)
         if hashed is None:
-            hashed = password_hash(read_password(None, tr))
+            hashed = password_hash(read_password(None, tr) if password is None else password)
         if key is None:
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "walleye-livecd",
                             "-f", result / "es-key"], check=True)
@@ -137,13 +137,13 @@ def transfer_check(args, tr):
     """Only send --dry-run is entirely local. start --check still checks Fastboot."""
     if args.action == "start":
         return partial(android.start, args.fastboot, args.release_dir / release.BOOT,
-                       check_only=args.dry_run, tr=tr)
+                       check_only=args.dry_run, tr=tr, work=args.work_dir)
     if args.dry_run:
         return None
     return partial(android.require_usb, tr=tr)
 
 
-def send(args, tr):
+def send(args, tr, *, progress=None):
     starting = args.action == "start"
     if not (args.work_dir / "session.json").is_file() or not (args.work_dir / "known_hosts").is_file():
         raise SystemExit(tr("Run prepare first and use the same --work-dir.",
@@ -168,7 +168,7 @@ def send(args, tr):
         command.append("--dry-run")
 
     sender = runpy.run_path(str(KIT / "livecd/send-livecd-over-usb.py"))
-    sender["main"](command, before_transfer=transfer_check(args, tr), tr=tr)
+    sender["main"](command, before_transfer=transfer_check(args, tr), tr=tr, progress=progress)
     if not args.dry_run:
         print(tr("System handed off. Wait for the login screen and sign in as user.",
                  "系统已交接。请等待登录界面出现，再以 user 身份登录。"))
@@ -180,10 +180,13 @@ def send(args, tr):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Pixel 2 ES LiveCD · Try Debian from RAM and keep your work. 从内存试用 Debian，保存所需文件。")
+        description="Pixel 2 ES · Try Debian from RAM or install on a spare phone. 内存试用或永久安装 Debian。")
     language = os.environ.get("LC_ALL") or os.environ.get("LANG", "")
     parser.add_argument("--lang", choices=["en", "zh"], default="zh" if language.startswith("zh") else "en")
+    from . import installation
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("setup", help="Open the graphical setup assistant · 打开图形设置向导")
+    installation.add_parser(actions, KIT)
     prepare_cmd = actions.add_parser("prepare", help="Prepare locally without a phone · 在电脑上准备，不连接手机")
     start_cmd = actions.add_parser("start", help="Check an unlocked Pixel 2 and boot from RAM · 检查手机并从内存启动")
     send_cmd = actions.add_parser("send", help="Send to the USB receiver · 发送到已启动的 USB 接收器")
@@ -217,11 +220,20 @@ def main():
     for cmd in (send_cmd, start_cmd):
         cmd.add_argument("--wait-seconds", type=int, default=170, help="USB wait time · 等待 USB 的秒数")
     send_cmd.add_argument("--dry-run", action="store_true", help="Check without connecting · 仅检查文件")
-    args = parser.parse_args()
+    args = parser.parse_args(["setup"] if len(sys.argv) == 1 else None)
 
     def tr(en, zh):
         return zh if args.lang == "zh" else en
 
+    if args.action == "setup":
+        from importlib.util import find_spec
+        if not find_spec("gi"):
+            raise SystemExit(tr("Install GTK with sudo apt install python3-gi gir1.2-gtk-3.0 and use /usr/bin/python3.",
+                                "请运行 sudo apt install python3-gi gir1.2-gtk-3.0 安装图形组件，并用 /usr/bin/python3 打开向导。"))
+        from .setup import launch
+        return launch(args.lang)
+    if args.action == "install":
+        return installation.command(args, tr, hidden_input)
     if args.action == "connect":
         return connection.connect(args, tr)
     if args.action == "upload":

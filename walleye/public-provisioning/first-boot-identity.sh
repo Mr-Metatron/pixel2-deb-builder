@@ -61,9 +61,24 @@ test "$(LC_ALL=C.UTF-8 locale charmap)" = UTF-8
 install -d -m 0700 "$state"
 step='creating the owner account'
 # Match the desktop seat and polkit rules in the ES board packages.
-groupadd --gid 10000 "$owner"
-useradd --uid 10000 --gid "$owner" --groups sudo,netdev,video,render,input,plugdev,docker --create-home \
-    --shell /bin/bash -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 "$owner"
+groups=sudo,netdev,video,render,input,plugdev,docker
+# An interrupted first boot can leave the group or the complete account
+# on disk. Never install credentials into a different pre-existing account.
+if [ -f /etc/walleye/installed ] && getent group "$owner" >/dev/null; then
+    test "$(getent group "$owner")" = "$owner:x:10000:"
+else
+    groupadd --gid 10000 "$owner"
+fi
+if [ -f /etc/walleye/installed ] && getent passwd "$owner" >/dev/null; then
+    test "$(getent passwd "$owner")" = "$owner:x:10000:10000::/home/$owner:/bin/bash"
+    expected=$(printf '%s,%s\n' "$owner" "$groups" | tr ',' '\n' | LC_ALL=C sort)
+    test "$(id -Gn "$owner" | tr ' ' '\n' | LC_ALL=C sort)" = "$expected"
+    test "$(stat -c '%u:%g' "/home/$owner")" = 10000:10000
+    test -f "/home/$owner/.config/sway/config"
+else
+    useradd --uid 10000 --gid "$owner" --groups "$groups" --create-home \
+        --shell /bin/bash -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 "$owner"
+fi
 step='installing login credentials'
 { printf '%s:' "$owner"; cat "$enroll/password.hash"; } | chpasswd --encrypted
 install -d -m 0700 -o "$owner" -g "$owner" "/home/$owner/.ssh"

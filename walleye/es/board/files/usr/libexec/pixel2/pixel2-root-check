@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Check LiveCD memory mounts, board identity, boot slot and watchdog ownership."""
+"""Check the boot medium, board identity, boot slot and watchdog ownership."""
 import argparse
 import grp
 import os
@@ -11,6 +11,7 @@ import subprocess
 import time
 
 HEARTBEAT = '/run/pixel2/watchdog-heartbeat'
+INSTALLED = Path('/etc/walleye/installed')
 
 
 def require(condition, message):
@@ -38,6 +39,19 @@ def root_identity():
     require(read('/etc/pixel2-server', 32) == 'walleye'
             and 'google,walleye' in read('/proc/device-tree/compatible').split('\0'), 'Wrong board identity')
     require(read('/proc/1/comm', 32) == 'systemd', 'The Debian service backend requires systemd PID 1')
+    if INSTALLED.is_file():
+        require(read(INSTALLED, 2) in ('a', 'b') and not Path('/run/walleye-livecd').exists()
+                and 'pixel2.boot_mode=production' in read('/proc/cmdline').split(),
+                'Incorrect installed boot identity')
+        # The watchdog starts before udev finishes creating by-partlabel links.
+        device = os.stat('/').st_dev
+        source = Path(f'/sys/dev/block/{os.major(device)}:{os.minor(device)}')
+        require('1da4000.ufshc' in source.resolve().parts
+                and 'PARTNAME=userdata' in read(source / 'uevent').splitlines()
+                and command('/usr/bin/findmnt', '-rn', '-o', 'FSTYPE', '--mountpoint', '/') == 'ext4'
+                and not os.statvfs('/').f_flag & os.ST_RDONLY,
+                'Expected a writable ext4 root on UFS userdata')
+        return
     require(read('/run/walleye-livecd') == '1' and not Path('/etc/pixel2-permanent').exists(),
             'Expected a temporary LiveCD without a permanent boot grant')
     timer = Path('/run/walleye-livecd-stage2-timeout')
@@ -70,9 +84,13 @@ def slot():
     root_identity()
     active = command('/usr/bin/qbootctl', '-a')
     require(active in ('Active slot: _a', 'Active slot: _b'), 'No active boot slot')
+    installed = INSTALLED.is_file()
+    if installed:
+        require(active == 'Active slot: _' + read(INSTALLED, 2), 'Active slot differs from the installation')
     for label in ('boot_a', 'boot_b', 'dtbo_a', 'dtbo_b', 'userdata'):
-        require(command('/usr/sbin/blockdev', '--getro', '/dev/disk/by-partlabel/' + label) == '1',
-                'LiveCD requires read-only ' + label)
+        readonly = '0' if installed and label == 'userdata' else '1'
+        require(command('/usr/sbin/blockdev', '--getro', '/dev/disk/by-partlabel/' + label) == readonly,
+                'Unexpected write protection for ' + label)
     print(active)
 
 
@@ -102,7 +120,7 @@ def health_ready(pid):
 
 def ssh_keys():
     root_identity()
-    # First-boot enrollment creates a fresh host key in the RAM overlay.
+    # First-boot enrollment creates a unique host key for the new system.
     for suffix, mode in (('', 0o600), ('.pub', 0o644)):
         info = Path('/etc/ssh/ssh_host_ed25519_key' + suffix).lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
@@ -112,7 +130,7 @@ def ssh_keys():
 
 def check_graphics_battery(temperature, capacity):
     require(0 <= temperature < 420, 'Battery temperature is outside the graphics startup range')
-    require(30 <= capacity <= 100, 'LiveCD graphics require at least 30% battery')
+    require(30 <= capacity <= 100, 'Graphics require at least 30% battery')
 
 
 def graphics_preflight():
@@ -133,7 +151,7 @@ def graphics_preflight():
         require(re.fullmatch('[0-9]+', value) and 300 <= int(value) <= 604800
                 and int(value) - uptime >= 180, 'Insufficient bounded trial time for graphics')
     account = pwd.getpwuid(10000)
-    require(account.pw_gid == 10000, 'Missing LiveCD owner group')
+    require(account.pw_gid == 10000, 'Missing owner group')
     groups = os.getgrouplist(account.pw_name, account.pw_gid)
     require(all(grp.getgrnam(name).gr_gid in groups for name in ('video', 'render')),
             'user must belong to the video and render groups')

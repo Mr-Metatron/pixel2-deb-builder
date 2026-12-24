@@ -1,5 +1,5 @@
 [Unit]
-Description=Verify the Pixel 2 LiveCD mounts and watchdog ownership
+Description=Verify the Pixel 2 system root and watchdog ownership
 DefaultDependencies=no
 After=systemd-remount-fs.service
 Before=pixel2-health.service sysinit.target

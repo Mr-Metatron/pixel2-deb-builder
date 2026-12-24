@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the walleye two-stage RAM boot, identity DTBO and optional gzip SquashFS."""
+"""Build the walleye RAM boot, installed boot, identity DTBO and optional SquashFS."""
 import argparse
 from contextlib import ExitStack
 import gzip
@@ -16,6 +16,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 BOOT = "walleye-livecd-boot.img"
+INSTALLED_BOOT = "walleye-installed-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 SQUASH = "walleye-livecd-rootfs.squashfs"
 MANIFEST = "livecd-manifest.json"
@@ -24,15 +25,27 @@ APPLETS = (
     "awk cat chmod chroot cp dd grep hexdump ip ln mkdir mktemp mount nc reboot rm rmdir "
     "sh sleep stat switch_root tar timeout tr"
 ).split()
+INSTALLED_APPLETS = (
+    "grep hexdump ip ln mkdir mount readlink sh sleep switch_root sync timeout tr umount"
+).split()
 # Keep the verifier independent of the unverified USB image. These paths come
 # from the same pinned Debian user space that supplies the console.
 MULTIARCH = "lib/aarch64-linux-gnu"
+LIBC = {
+    "lib/ld-linux-aarch64.so.1": f"usr/{MULTIARCH}/ld-linux-aarch64.so.1",
+    f"{MULTIARCH}/libc.so.6": f"usr/{MULTIARCH}/libc.so.6",
+}
 BOOT_FILES = {
+    **LIBC,
     "bin/sha256sum": "usr/bin/sha256sum",
     "bin/touch": "usr/bin/touch",
-    "lib/ld-linux-aarch64.so.1": f"usr/{MULTIARCH}/ld-linux-aarch64.so.1",
     **{f"{MULTIARCH}/{lib}": f"usr/{MULTIARCH}/{lib}"
-       for lib in ("libc.so.6", "libcrypto.so.3", "libz.so.1", "libzstd.so.1")},
+       for lib in ("libcrypto.so.3", "libz.so.1", "libzstd.so.1")},
+}
+INSTALLED_BOOT_FILES = {
+    **LIBC,
+    "sbin/blkid": "usr/sbin/blkid",
+    f"{MULTIARCH}/libblkid.so.1": f"usr/{MULTIARCH}/libblkid.so.1",
 }
 REVISIONS = (0, 1, 2, 3, 4, 0x80)
 BOOTLOADER_RETURN = HERE.parent / "public-provisioning/return-bootloader.S"
@@ -101,7 +114,7 @@ def validate(args):
         raise ValueError("--max-squashfs-mib must be between 1 and 1536")
     for path in (args.kernel_deb, args.kernel_image, args.dtb, args.busybox_deb,
                  args.busybox_bin, args.dtbo_dts, HERE / "livecd-init.sh",
-                 HERE / "livecd-transfer.sh", BOOTLOADER_RETURN):
+                 HERE / "livecd-transfer.sh", HERE / "usb-gadget.sh", BOOTLOADER_RETURN):
         if path is not None:
             require_file(path)
     for package in (args.kernel_deb, args.busybox_deb):
@@ -120,6 +133,10 @@ def validate(args):
         raise ValueError("Supply a Debian system directory separate from --output-dir")
     for path in BOOT_FILES.values():
         check_arm64_binary(root / path)
+    if args.android11:
+        require_file(HERE / "installed-init.sh")
+        for path in INSTALLED_BOOT_FILES.values():
+            check_arm64_binary(root / path)
     mkboot_command(args.mkbootimg)
 
 
@@ -156,35 +173,42 @@ def input_files(args, work):
     return kernel, dtb, busybox
 
 
-def build_ramdisk(work, busybox, debian):
-    root = work / "initramfs"
-    for name in ("bin", "sbin", "lib", "dev", "proc", "sys", "run", "newroot",
-                 "mnt/live-image", "mnt/live-ro", "mnt/live-rw"):
+def build_ramdisk(work, busybox, debian, *, installed):
+    root = work / ("installed-initramfs" if installed else "initramfs")
+    for name in ("bin", "sbin", "lib", "dev", "proc", "sys", "run", "newroot"):
         (root / name).mkdir(parents=True, exist_ok=True)
+    if not installed:
+        for name in ("mnt/live-image", "mnt/live-ro", "mnt/live-rw"):
+            (root / name).mkdir(parents=True)
+        shutil.copyfile(HERE / "livecd-transfer.sh", root / "lib/livecd-transfer.sh")
     shutil.copyfile(busybox, root / "bin/busybox")
-    (root / "bin/busybox").chmod(0o755)
-    for applet in APPLETS:
+    applets = INSTALLED_APPLETS if installed else APPLETS
+    for applet in applets:
         (root / "bin" / applet).symlink_to("busybox")
-    for name, source in BOOT_FILES.items():
+    binaries = INSTALLED_BOOT_FILES if installed else BOOT_FILES
+    for name, source in binaries.items():
         target = root / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(debian / source, target)
-        target.chmod(0o755 if name.startswith("bin/") or name == "lib/ld-linux-aarch64.so.1" else 0o644)
-    shutil.copyfile(HERE / "livecd-init.sh", root / "init")
-    (root / "init").chmod(0o755)
-    shutil.copyfile(HERE / "livecd-transfer.sh", root / "lib/livecd-transfer.sh")
+    shutil.copyfile(HERE / ("installed-init.sh" if installed else "livecd-init.sh"), root / "init")
+    shutil.copyfile(HERE / "usb-gadget.sh", root / "lib/usb-gadget.sh")
     obj = work / "return.o"
     subprocess.run(["aarch64-linux-gnu-as", BOOTLOADER_RETURN, "-o", obj], check=True)
     subprocess.run(["aarch64-linux-gnu-ld", "-s", "--build-id=none", obj, "-o",
                     root / "sbin/return-bootloader"], check=True)
     entries = sorted(root.rglob("*"))
+    # Neither the runner's umask nor its clock belongs in the boot archive.
     for path in [root, *entries]:
+        if not path.is_symlink():
+            executable = (path.is_dir() or path.parent in (root / "bin", root / "sbin") or
+                          path in (root / "init", root / "lib/ld-linux-aarch64.so.1"))
+            path.chmod(0o755 if executable else 0o644)
         os.utime(path, times=(0, 0), follow_symlinks=False)
     names = [".", *(p.relative_to(root).as_posix() for p in entries)]
     archive = subprocess.check_output(["cpio", "--quiet", "--null", "-o", "-H", "newc",
                                        "--reproducible", "--owner=0:0"], cwd=root,
                                       input=("\0".join(names) + "\0").encode())
-    dest = work / "initramfs.cpio.gz"
+    dest = work / (root.name + ".cpio.gz")
     dest.write_bytes(gzip.compress(archive, mtime=0))
     return dest
 
@@ -232,15 +256,43 @@ def build_squashfs(root, dest, budget_mib):
         raise ValueError(f"SquashFS is {dest.stat().st_size} bytes, exceeds {budget_mib} MiB RAM budget")
 
 
-def artifact_names(with_root):
-    return [BOOT, DTBO, *([SQUASH] if with_root else []), MANIFEST]
+def artifact_names(with_root, android11):
+    names = [BOOT, DTBO]
+    if android11:
+        names.append(INSTALLED_BOOT)
+    if with_root:
+        names.append(SQUASH)
+    return [*names, MANIFEST]
+
+
+def build_boot(args, work, combined, busybox, *, installed):
+    output = work / (INSTALLED_BOOT if installed else BOOT)
+    ramdisk = build_ramdisk(work, busybox, args.rootfs_dir or args.boot_root, installed=installed)
+    cmdline = ("rdinit=/init console=tty0 panic=10 reboot=w systemd.mask=sleep.target "
+               "drm_kms_helper.fbdev_emulation=0 msm.dpu_use_virtual_planes=1 "
+               "ath10k_core.force_vht80=1 ath10k_core.ps_inactivity_ms=500 ")
+    if installed:
+        cmdline += "pixel2.boot_mode=production pm8916_wdt.arm_on_probe=1 watchdog.open_timeout=90"
+    else:
+        # Allow the USB transfer plus 90 seconds for the ES health service to take over.
+        cmdline += (f"walleye.live_usb={args.usb_mode} walleye.live_timeout={args.timeout} "
+                    f"pm8916_wdt.arm_on_probe=1 watchdog.open_timeout={args.timeout + 90}")
+        if args.stage2_timeout:
+            cmdline += f" walleye.live_stage2_timeout={args.stage2_timeout}"
+    subprocess.run([*mkboot_command(args.mkbootimg), "--header_version", "0", "--base", "0",
+                    "--pagesize", "4096", "--kernel_offset", "0x8000", "--ramdisk_offset",
+                    "0x01000000", "--tags_offset", "0x100", "--kernel", combined, "--ramdisk",
+                    ramdisk, "--cmdline", cmdline, "--output", output], check=True,
+                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    if output.stat().st_size > 32 * MIB:
+        raise ValueError(f"{output.name} exceeds the walleye 32 MiB limit")
 
 
 def build(args):
     dest = args.output_dir.resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    names = artifact_names(args.rootfs_dir)
-    for name in artifact_names(True):
+    names = artifact_names(args.rootfs_dir, args.android11)
+    for name in artifact_names(True, True):
         if os.path.lexists(dest / name):
             raise FileExistsError(f"Choose a fresh output directory; found {name}")
     with tempfile.TemporaryDirectory(dir=dest) as temp:
@@ -248,7 +300,6 @@ def build(args):
         kernel, dtb, busybox = input_files(args, work)
         if args.android11:
             dtb = android11_dtb(work, dtb)
-        ramdisk = build_ramdisk(work, busybox, args.rootfs_dir or args.boot_root)
         combined = work / "Image.gz-dtb"
         # Reading through gzip to EOF verifies integrity and rejects an
         # already-appended DTB before creating the one-DTB boot payload.
@@ -259,26 +310,14 @@ def build(args):
             for path in (kernel, dtb):
                 with path.open("rb") as stream:
                     shutil.copyfileobj(stream, output)
-        cmdline = (f"rdinit=/init console=tty0 panic=10 reboot=w systemd.mask=sleep.target "
-                   f"drm_kms_helper.fbdev_emulation=0 msm.dpu_use_virtual_planes=1 "
-                   f"ath10k_core.force_vht80=1 ath10k_core.ps_inactivity_ms=500 "
-                   f"walleye.live_usb={args.usb_mode} walleye.live_timeout={args.timeout} "
-                   f"pm8916_wdt.arm_on_probe=1 watchdog.open_timeout={args.timeout + 90}")
-        # Allow the USB transfer plus 90 seconds for the ES health service to take over.
-        # The optional desktop reboot timer is independent of the hardware watchdog.
-        if args.stage2_timeout:
-            cmdline += f" walleye.live_stage2_timeout={args.stage2_timeout}"
-        subprocess.run([*mkboot_command(args.mkbootimg), "--header_version", "0", "--base", "0",
-                        "--pagesize", "4096", "--kernel_offset", "0x8000", "--ramdisk_offset",
-                        "0x01000000", "--tags_offset", "0x100", "--kernel", combined, "--ramdisk",
-                        ramdisk, "--cmdline", cmdline, "--output", work / BOOT], check=True,
-                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-        if (work / BOOT).stat().st_size > 32 * MIB:
-            raise ValueError("Boot image exceeds the walleye 32 MiB limit")
+        build_boot(args, work, combined, busybox, installed=False)
         build_dtbo(work, args.dtbo_dts, dtb, work / DTBO)
         manifest = dict(bootimg_sha256=sha256(work / BOOT), dtbo_sha256=sha256(work / DTBO),
                         squashfs_sha256=None, squashfs_bytes=0, usb_mode=args.usb_mode, compression="gzip",
                         stage2_timeout_seconds=args.stage2_timeout)
+        if args.android11:
+            build_boot(args, work, combined, busybox, installed=True)
+            manifest["installed_bootimg_sha256"] = sha256(work / INSTALLED_BOOT)
         if args.rootfs_dir:
             build_squashfs(args.rootfs_dir, work / SQUASH, args.max_squashfs_mib)
             manifest.update(squashfs_sha256=sha256(work / SQUASH), squashfs_bytes=(work / SQUASH).stat().st_size)
@@ -308,7 +347,7 @@ def main():
     parser.add_argument("--max-squashfs-mib", type=int, default=1024)
     parser.add_argument("--dtbo-dts", type=Path, default=HERE / "walleye-mainline-overlay.dts")
     parser.add_argument("--android11", action="store_true",
-                        help="include the Android 11 walleye DTBO bindings in the RAM boot image")
+                        help="include the Android 11 DTBO bindings and build a separate installed boot image")
     parser.add_argument("--usb-mode", choices=("rndis", "ncm"), default="rndis")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--stage2-timeout", type=int, default=0,
@@ -320,7 +359,7 @@ def main():
     try:
         validate(args)
         if args.dry_run:
-            print(json.dumps(dict(dry_run=True, artifacts=artifact_names(args.rootfs_dir),
+            print(json.dumps(dict(dry_run=True, artifacts=artifact_names(args.rootfs_dir, args.android11),
                                   usb_mode=args.usb_mode, timeout=args.timeout, compression="gzip",
                                   stage2_timeout_seconds=args.stage2_timeout,
                                   max_squashfs_mib=args.max_squashfs_mib), indent=2))

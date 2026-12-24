@@ -1,24 +1,26 @@
-# Pixel 2 ES LiveCD · 电脑端试用向导
+# Pixel 2 Debian ES · 电脑设置向导
 
 [中文说明](#中文说明)
 
 **Experimental Android 11 trial for the 5-inch Pixel 2 (`walleye`).** Check **Settings → About phone → Build number** for `RP1A.201005.004.A1` and make sure Android starts normally. The bootloader must already be unlocked. A complete start from stock Android and return to Android is still awaiting hardware confirmation. Use a spare phone. Pixel 2 XL is unsupported.
 
-**Stop if the bootloader is locked.** [Unlocking erases phone data](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking). The wizard never unlocks the phone, writes a partition image or changes slots. It boots the system from RAM. Restarting discards new files, containers and volumes.
+**Stop if the bootloader is locked.** [Unlocking erases phone data](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking). The trial boots from RAM. Restarting discards trial files, containers and volumes. Only the separate [installation](#install-on-the-phone) step writes internal storage.
+
+**Graphical setup.** After installing the tools and extracting the ZIP below, run `/usr/bin/python3 walleye/pixel2-linux-wizard.py --lang en setup` from that folder. Use a Linux desktop or WSLg. Select the original Google ZIP and the Fastboot executable. The assistant checks the computer and prepares a private session. Choose a password that you will also use after installation. It shows the session folder for later use. On another run the folder may be named `session2` or similar. Use that name with `--work-dir` in the commands below.
 
 ## Prepare on your computer
 
 Use Linux or WSL 2, Python 3.11 or later and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Keep 1 GiB free for preparation after downloading and unzipping the files. On Ubuntu 24.04 or Debian 13, install the host tools once.
 
 ```sh
-sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
+sudo apt install python3 python3-gi gir1.2-gtk-3.0 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
 ```
 
 Work in a **new, empty folder** under your Linux home directory. In WSL 2, keep the extracted files and `session/` under `~/` so SSH key permissions work. From the directory containing the downloaded trial ZIP, run the following. If the destination already exists, choose a new name for it in all three lines.
 
 ```sh
 mkdir -m 700 ~/pixel2-es &&
-unzip -q pixel2-es-v1.0-android-trial.zip -d ~/pixel2-es &&
+unzip -q pixel2-es-v1.0.zip -d ~/pixel2-es &&
 cd ~/pixel2-es
 ```
 
@@ -30,7 +32,7 @@ python3 walleye/pixel2-linux-wizard.py prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
 ```
 
-Check that all five files report `OK`. The wizard checks your local firmware before downloading the Wi-Fi file and asking you to choose a password. Use English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The terminal hides both entries. If they differ, enter your password twice again in the same window.
+Check that all six files report `OK`. The wizard checks your local firmware before downloading the Wi-Fi file and asking you to choose a password. Use English letters, numbers, spaces and ASCII punctuation. Tap `#+=` for symbols. The terminal hides both entries. If they differ, enter your password twice again in the same window.
 
 The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only the public key goes to the phone. For another trial, use a new `--work-dir` throughout.
 
@@ -232,25 +234,47 @@ Mount the new volume by its printed name at the original application path. Read 
 
 Wait for **Saved** and open the file on your computer. For an archive, inspect it with `tar -tf image.tar` or `tar -tf data.tar`. If a step fails, leave the phone running and correct the problem before restarting. When everything you need is safe, choose **Power → Restart → Restart** in Control Center.
 
+## Install on the phone
+
+**Experimental, MP1 only. Installation destroys Android user data.** Both slots use the same data partition. Switching slots cannot bring back files. Back up the phone to a different device. Keep the complete [Google factory ZIP](https://developers.google.com/android/images#walleye) for recovery. This installation uses unencrypted ext4. Keep the bootloader unlocked. Use a trusted USB cable and stable power. The installer requires at least 50% battery at 0 to below 42 °C.
+
+Choose **Install on phone** in setup. First verify that you can sign in to the trial, type, wake the screen and use Control Center. Compare the entire SSH fingerprint with **Network** on the phone. If it differs, cancel. The wizard checks the active slot's stock boot image, device tree overlay and boot metadata against the original factory ZIP. Modified devices are rejected. Review the displayed slot and capacity. Only after backing up, select the confirmation and type the exact phrase shown. Until you choose **Erase and install**, you can cancel without formatting storage.
+
+Prefer the terminal? Start with this package's `prepare`, `start` and `connect --check` commands. Keep the original session and run the read-only check.
+
+```sh
+/usr/bin/python3 walleye/pixel2-linux-wizard.py install --check --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
+```
+
+To install, change `--check` to `--apply`. Enter the trial password and confirm the displayed phrase in the terminal. An empty response cancels. The phone installs the clean Debian system with your prepared firmware, time zone, login and SSH public key. Export any work you created in the trial separately. The installer verifies the new filesystem before writing and reading back the active boot partition. The other boot slot, DTBO, vbmeta, bootloader and radio partitions stay untouched.
+
+**If interrupted**, keep power connected. The phone handles writing locally after transfer. Reconnect USB and run `/usr/bin/python3 walleye/pixel2-linux-wizard.py install --status` in the original directory. Do not start another installation or reboot during a write. For a failed service, review `sudo journalctl -u walleye-install.service` in the same RAM session. If the transfer failed before a service was created, restart a clean trial. After formatting starts, assume the old data is lost even if the boot image is unchanged.
+
+**After write verification**, choose **Power → Restart** on the phone. Sign in as `user`, create a file and confirm it survives another restart without a computer. Use the new fingerprint shown under **Network** when connecting to the installed system. The trial's saved host key no longer applies. Use `ssh -i session/es-key user@169.254.77.2` over direct USB, comparing the displayed fingerprint before accepting it. Enable **Remember** for Wi-Fi only if you want automatic connections.
+
+**Restoring Android erases the phone again.** If Debian cannot start or you want to return to Android, use Volume Down + Power to enter Fastboot. Follow [Google's factory restoration instructions](https://developers.google.com/android/images#walleye) with the original complete walleye download and current [Platform Tools](https://developer.android.com/tools/releases/platform-tools). Run the original factory script only for intentional restoration. Never relock the bootloader with Debian installed.
+
 ## 中文说明
 
 **原厂 Android 的试用功能还在实测。** 仅适用于小屏 Pixel 2（`walleye`）。在「设置 → 关于手机 → 版本号」确认是 Android 11 的 `RP1A.201005.004.A1`，并确认平时能够正常开机。原厂 Android 启动试用、退出后回到 Android 的全过程仍需真机确认。请使用备用机。
 
-**引导程序必须已经解锁。** 如果 Fastboot 显示 `locked`，请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。向导不会解锁、刷写分区或切换启动槽。大屏 Pixel 2 XL 无法使用。
+**引导程序必须已经解锁。** 如果 Fastboot 显示 `locked`，请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。内存试用保留手机分区。只有另行确认[永久安装](#永久安装与恢复)才会改写手机存储。大屏 Pixel 2 XL 无法使用。
+
+**图形向导。** 按下方说明安装工具、解压发行包后，在解压目录运行 `/usr/bin/python3 walleye/pixel2-linux-wizard.py --lang zh setup`。支持 Linux 图形桌面和 WSLg。Windows 用户请选择 Windows 版 `fastboot.exe`。密码同时用于登录和解锁，永久安装后继续使用。向导会显示电脑上的会话目录。再次准备时会新建 `session2` 等目录，使用下方命令时请用 `--work-dir` 指定对应目录。
 
 ### 第一步　准备电脑
 
 使用 Linux 或 WSL 2 和 [Android 平台工具](https://developer.android.com/tools/releases/platform-tools)。下载和解压后，请再预留 1 GiB 空间。在 Ubuntu 24.04 或 Debian 13 中安装依赖，只需要一次。
 
 ```sh
-sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
+sudo apt install python3 python3-gi gir1.2-gtk-3.0 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
 ```
 
 在 Linux 主目录新建空文件夹，避免与其他版本混在一起。WSL 2 也请把解压后的文件和 `session/` 放在 `~/` 下，确保 SSH 私钥权限生效。在下载试用 ZIP 的目录里执行以下命令。如果目标目录已经存在，请把三行里的 `pixel2-es` 都改成同一个新目录名，压缩包的文件名保持原样。
 
 ```sh
 mkdir -m 700 ~/pixel2-es &&
-unzip -q pixel2-es-v1.0-android-trial.zip -d ~/pixel2-es &&
+unzip -q pixel2-es-v1.0.zip -d ~/pixel2-es &&
 cd ~/pixel2-es
 ```
 
@@ -262,7 +286,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
   --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip --timezone Asia/Shanghai
 ```
 
-确认五项校验均通过。向导先检查本地原厂文件，再按需获取 Wi-Fi 固件，最后提示设置密码。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。
+确认六项校验均通过。向导先检查本地原厂文件，再按需获取 Wi-Fi 固件，最后提示设置密码。示例使用中国标准时间。选择其他时区时，请用手机支持的城市名称，省略 `--timezone Asia/Shanghai` 则使用 UTC。
 
 按提示输入两次自己设置的密码。输入时终端不会显示字符。两次不一致时，在原窗口重新输入即可。手机登录和解锁键盘支持英文字母、数字、半角空格和半角符号，点按 `#+=` 可以切换到符号键盘。
 
@@ -432,3 +456,24 @@ docker run --rm -i --pull=never --network=none --read-only --user 0:0 \
 按打印出的新卷名，把它挂到应用原来的位置。启动应用，打开一条熟悉的记录确认内容。
 
 看到“已保存到”后，在电脑上打开文件确认内容。归档可用 `tar -tf image.tar` 或 `tar -tf data.tar` 查看。保存失败时请保持手机运行，确认文件已取回再退出试用。
+
+
+### 永久安装与恢复
+
+**目前仅适用于 MP1 备用机，仍待完整真机验收。永久安装会清除 Android 用户数据。** 两个启动槽共用用户数据区，切换槽位无法找回文件。请先把照片、文件和应用数据备份到其他设备，保留完整的 [Google 原厂 ZIP](https://developers.google.com/android/images#walleye)。Debian 系统盘未加密。请保持引导程序解锁。安装时电量至少为 50%，电池温度为 0 ℃ 至 42 ℃ 之间（不含 42 ℃），并保持 USB 供电。
+
+1. 选择“安装到手机”。先在内存中试用，确认能登录、打字、亮屏和打开控制中心。
+2. 在手机控制中心打开 **Network**，逐个字符核对 SSH 指纹。不同就取消。向导会将当前槽的启动镜像、设备树覆盖层和启动验证资料与完整原厂包核对。已改装的启动分区无法通过检查。
+3. 认真核对屏幕上的槽位和容量。完成备份后，才勾选确认框、输入本次确认文字并选择“清除数据并安装”。在这之前取消，手机存储仍保持原样。
+4. 系统会安装一份干净的 Debian，沿用准备好的固件、密码、时区和 SSH 公钥。试用期间新增的文件请先另行导出。手机检查新文件系统后，最后写入并读回当前槽的启动镜像。另一槽的启动镜像、DTBO、vbmeta、引导程序和基带分区不变。
+5. 显示写入核对完成后，在手机上选择 **Power → Restart**。用 `user` 登录，创建一个文件，不连接电脑再次重启，确认文件仍在。需要自动连接 Wi-Fi 时，勾选记住网络的选项。首次开机会生成新的 SSH 指纹。通过 USB 使用 `ssh -i session/es-key user@169.254.77.2`，先与手机上的新指纹逐项核对。
+
+**命令行。** 用本包依次完成 `prepare`、`start` 和 `connect --check`，再用同一个会话目录运行只读检查。需要安装时，将下面的 `--check` 换成 `--apply`，按提示输入试用密码和本次确认文字。直接回车会取消确认。
+
+```sh
+/usr/bin/python3 walleye/pixel2-linux-wizard.py --lang zh install --check --factory-zip ./walleye-rp1a.201005.004.a1-factory-0c23f6cf.zip
+```
+
+**中断处理。** 文件传完后由手机独立执行写入。连接中断时请保持供电，重新连接后在原目录运行 `/usr/bin/python3 walleye/pixel2-linux-wizard.py --lang zh install --status`。写入中不要重启或再次发起安装。若服务失败，在同一次内存试用中用 `sudo journalctl -u walleye-install.service` 检查具体阶段。如果只在传输时失败且尚未启动安装服务，可从头准备新的内存试用。只要格式化已经开始，即使启动镜像保持原样，也应按原数据已丢失处理。
+
+**恢复 Android 会再次清除数据。** 如果 Debian 无法启动，或确定要恢复原厂系统，请按住音量减和电源键进入 Fastboot，使用完整的 walleye 原厂包和新版 [Platform Tools](https://developer.android.com/tools/releases/platform-tools)，遵循 [Google 原厂恢复说明](https://developers.google.com/android/images#walleye)。只有明确要恢复原厂时才运行原厂包中的恢复脚本。装有 Debian 时切勿重新锁定引导程序。

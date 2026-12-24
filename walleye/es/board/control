@@ -1,5 +1,5 @@
 Package: pixel2-walleye-base
-Version: 1.1-2+esnext5+live3
+Version: 1.1-2+esnext5+live4
 Architecture: arm64
 Maintainer: pixel2-deb-builder <noreply@github.com>
 Depends: pixel2-walleye-kernel (= 6.18.64-1+esnext5.4), qbootctl, diag-router,
@@ -9,4 +9,4 @@ Depends: pixel2-walleye-kernel (= 6.18.64-1+esnext5.4), qbootctl, diag-router,
  systemd-resolved, libnss-resolve, lxc, uidmap, dnsmasq-base, iptables, iproute2,
  network-manager, wpasupplicant, wireless-regdb, iw, nftables, hostapd, bluez,
  modemmanager, zram-tools, polkitd, tzdata
-Description: Pixel 2 hardware, battery and container services for a RAM LiveCD
+Description: Pixel 2 hardware, battery and container services for Debian ES

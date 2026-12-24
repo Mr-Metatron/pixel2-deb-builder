@@ -57,7 +57,7 @@ def check_device_count(count, tr):
                             "让它停留在 Fastboot 界面，再运行 start --check。"))
 
 
-def check_phone(program, tr):
+def check_phone(program, tr, *, record=None):
     """Bind all subsequent commands to the one device seen at entry."""
     devices = subprocess.check_output([program, "devices"], text=True, timeout=10).splitlines()
     phones = [line.split() for line in devices if line.strip()]
@@ -93,6 +93,8 @@ def check_phone(program, tr):
         raise SystemExit(tr("Charge the phone before starting.", "请先给手机充电。"))
     print(tr(f"Unlocked Pixel 2. The original slot {slot.upper()} is bootable.",
              f"小屏 Pixel 2 已解锁，原来的 {slot.upper()} 槽可启动。"), flush=True)
+    if record is not None:
+        record.update(slot=slot, revision=query("hw-revision"))
     return target
 
 
@@ -151,7 +153,7 @@ def require_usb(host, tr, *, windows=None):
                         "确认直连后，在启动起算的 300 秒内用 send 继续。"))
 
 
-def start(program, image, host, check_only, tr):
+def start(program, image, host, check_only, tr, *, work=None):
     if not shutil.which(program):
         raise SystemExit(tr("Fastboot program not found. Use --fastboot with the path to fastboot in Platform Tools. "
                             "In WSL, use the path to Windows fastboot.exe.",
@@ -164,11 +166,14 @@ def start(program, image, host, check_only, tr):
         image = subprocess.check_output(["wslpath", "-w", image.resolve()], text=True).strip()
     else:
         require_ip(tr)
-    target = check_phone(program, tr)
+    record = {}
+    target = check_phone(program, tr, record=record if work and not check_only else None)
     if check_only:
         print(tr("Checks passed. The phone is still in Fastboot.", "检查通过，手机仍停留在 Fastboot。"))
         return
     print(tr("Booting from RAM. Keep the USB cable connected.",
              "正在从内存启动，请保持 USB 连接。"), flush=True)
     subprocess.run([*target, "boot", image], check=True, timeout=45)
+    if work:
+        (work / "device.json").write_text(json.dumps(record) + "\n", encoding="ascii")
     return require_usb(host, tr, windows=windows)

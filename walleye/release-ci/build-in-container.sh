@@ -35,7 +35,7 @@ apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils 
 (cd "$kit" && python3 -B verification/check-public-tree.py --root /kit)
 (cd "$kit" && python3 -B -m unittest discover -s release-ci/tests -p 'test_*.py')
 (cd "$kit" && python3 -B -m unittest discover -s wizard/tests -p 'test_*.py')
-shellcheck /kit/wvkbd/build-deb.sh "$ci"/*.sh "$ci"/board/*.sh "$ci"/diag-router/*.sh "$kit"/es/*/*.sh
+shellcheck /kit/wvkbd/build-deb.sh "$ci"/*.sh "$ci"/board/*.sh "$ci"/diag-router/*.sh "$kit"/es/*/*.sh "$kit"/installed/*.sh
 python3 -B "$ci/release_inputs.py" fetch "$work"
 kernel="$work/debs/$(cd "$ci" && python3 -B -c 'from release_inputs import KERNEL_DEB; print(KERNEL_DEB)')"
 dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > "$work/build-tools.tsv"
@@ -52,7 +52,7 @@ bash "$ci/assemble-open-base.sh" "$work" "$root"
 python3 -B "$kit/livecd/build-livecd-artifacts.py" --output-dir "$work/livecd" \
     --kernel-deb "$kernel" --busybox-bin "$root/usr/bin/busybox" --boot-root "$root" \
     --mkbootimg "$work/project/mkbootimg/mkbootimg.py" --usb-mode "$USB_MODE" --android11
-mv "$work/livecd"/walleye-{livecd-boot,mainline-dtbo}.img "$release/"
+mv "$work/livecd"/walleye-{livecd-boot,installed-boot,mainline-dtbo}.img "$release/"
 dest="$release/walleye-debian13-console-base.squashfs"
 # The ES kernel mounts SquashFS without CONFIG_SQUASHFS_XATTR.
 env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$dest" -comp gzip -no-xattrs -noappend -no-progress \

@@ -77,7 +77,7 @@ def expect(reader, expected):
         raise ValueError(f"Expected {expected.decode()!r}, received {line[:256]!r}")
 
 
-def send_file(conn, part):
+def send_file(conn, part, progress):
     sent = 0
     last_report = time.monotonic()
     while sent < part.size:
@@ -89,17 +89,19 @@ def send_file(conn, part):
         now = time.monotonic()
         if sent == part.size or now - last_report >= 1:
             print(f"{part.name}: {sent}/{part.size} bytes ({100 * sent // part.size}%)", file=sys.stderr)
+            if progress:
+                progress(part.name, sent, part.size)
             last_report = now
 
 
-def upload(args, payloads, tr, clock):
+def upload(args, payloads, tr, clock, progress):
     print(f"Waiting for {args.host}:{args.port}", file=sys.stderr)
     with connect(args.host, args.port, args.wait_seconds) as conn, conn.makefile("rb") as reader:
         conn.settimeout(args.wait_seconds)
         conn.sendall(offer(payloads, clock))
         expect(reader, b"READY")
         for part in payloads:
-            send_file(conn, part)
+            send_file(conn, part, progress)
         conn.shutdown(socket.SHUT_WR)
         expect(reader, b"VERIFYING")
         print(tr("The phone is verifying the files. Keep USB connected.",
@@ -111,7 +113,7 @@ def upload(args, payloads, tr, clock):
     print("OK SWITCH_ROOT")
 
 
-def main(argv=None, *, before_transfer=None, tr=lambda en, zh: en):
+def main(argv=None, *, before_transfer=None, tr=lambda en, zh: en, progress=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--squashfs", type=Path)
     parser.add_argument("--overlay-tar", type=Path)
@@ -142,7 +144,7 @@ def main(argv=None, *, before_transfer=None, tr=lambda en, zh: en):
         if args.dry_run and not before_transfer:
             print(f"Dry run: {args.host}:{args.port}, wait {args.wait_seconds}s, no connection")
         elif not args.dry_run:
-            upload(args, payloads, tr, clock)
+            upload(args, payloads, tr, clock, progress)
 
 
 if __name__ == "__main__":

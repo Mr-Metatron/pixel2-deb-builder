@@ -28,6 +28,8 @@ install -m755 "$kit/public-provisioning/first-boot-identity.sh" "$root/usr/libex
 install -m644 "$kit/public-provisioning/walleye-first-boot.service" "$system/"
 bash "$kit/es/board/configure.sh" "$root"
 sh "$ci/board/install-stage2-recovery.sh" "$root"
+install -Dm755 "$kit/installer/deploy.py" "$root/usr/libexec/walleye/installer/deploy.py"
+install -Dm755 "$kit/installed/configure.sh" "$root/usr/libexec/walleye/installed/configure.sh"
 printf '%s\n' "${USB_MODE:?select rndis or ncm}" > "$root/etc/pixel2/usb-gadget-mode"
 : > "$root/etc/fstab"
 install -d "$root/etc/systemd/system-generators"

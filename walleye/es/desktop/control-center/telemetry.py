@@ -15,8 +15,8 @@ import time
 BIN = "/usr/bin/"
 BMS = "/sys/class/power_supply/bms"
 CHARGER = "/sys/class/power_supply/pmi8998-charger"
-BACKING = "/run/pixel2-backing"
 LIVECD = Path("/run/walleye-livecd").is_file()
+INSTALLED = Path("/etc/walleye/installed").is_file()
 DOCKER = "/var/lib/docker"
 OBSERVED = "/run/pixel2-control-center/observed.json"
 DAEMON_SOCKET = "/run/pixel2-control-center/daemon.sock"
@@ -26,8 +26,7 @@ RADIOS = ("cellular", "hotspot", "bluetooth")
 RADIO_STATES = {"active": True, "inactive": False, "failed": False}
 NETWORKS = ("wlan0", "usb0", "rmnet_ipa0", "ap0")
 CONTAINER_UNITS = ("docker", "lxc", "lxc-net")
-CONTAINER_LABELS = ("Docker", "LXC") if LIVECD else ("Docker :8081", "LXC :8082")
-SERVICE_LABELS = ("SSH :22", *CONTAINER_LABELS, "WebUI :9091", "Proxy")
+SERVICE_LABELS = ("SSH :22", "Docker", "LXC", "WebUI :9091", "Proxy")
 OPTIONAL_SENSOR_ERRORS = {errno.ENOENT, errno.ENODEV, errno.ENODATA, errno.EAGAIN,
                           errno.EIO, errno.EOPNOTSUPP, errno.EACCES, errno.EINVAL}
 
@@ -72,11 +71,10 @@ class DaemonClient:
             net = sample["network"]
             # The daemon probes a fixed port. The proxy service owns the selected address.
             del net["services"]["Proxy :9090"]
-            if LIVECD:
-                # The trial runs the container services without the installed server's web apps.
-                del net["services"]["Docker :8081"], net["services"]["LXC :8082"]
-                units = read_units(Sources, CONTAINER_UNITS) if network_details else {}
-                net["services"].update(container_status(units))
+            # Neither public image ships the maintainer's example web containers.
+            del net["services"]["Docker :8081"], net["services"]["LXC :8082"]
+            units = read_units(Sources, CONTAINER_UNITS) if network_details else {}
+            net["services"].update(container_status(units))
             active = net["core"] in ("mihomo", "sing-box")
             proxy = Sources.proxy() if network_details and active else None
             set_controller(net, proxy)
@@ -203,9 +201,8 @@ def container_status(units):
 
 
 def unit_states(io):
-    containers = CONTAINER_UNITS if LIVECD else ("lxc-net", "pixel2-lxc-usb-publish")
     states = read_units(io, ("pixel2-cellular", "pixel2-bluetooth", "pixel2-health",
-                             "pixel2-ups-guard", *containers))
+                             "pixel2-ups-guard", *CONTAINER_UNITS))
     # systemctl show exits nonzero for a transient unit that has not been created.
     hotspot = io.command(BIN + "systemctl", "show", "-p", "Id,ActiveState", "pixel2-hotspot.service")
     props = dict(line.split("=", 1) for line in (hotspot or "").splitlines() if "=" in line)
@@ -257,13 +254,7 @@ def network(io, board, units):
     proxy = io.proxy()
     core = proxy.get("active_core") if proxy else None
     services = {"SSH :22": io.connects("127.0.0.1", 22), "WebUI :9091": proxy is not None}
-    if LIVECD:
-        services.update(container_status(units))
-    else:
-        # Only the daemon can check the destination of the current LXC forwarding rule.
-        forwarding = units.get("lxc-net") == units.get("pixel2-lxc-usb-publish") == "active"
-        services["Docker :8081"] = io.connects("127.0.0.1", 8081)
-        services["LXC :8082"] = None if forwarding else False
+    services.update(container_status(units))
     usb_state = json.loads(io.read(USB_NET_STATE) or "{}")
     usb = {**board.get("usb", {}), "net_mode": io.read(USB_NET_MODE) or "auto",
            **{key: usb_state.get(key) for key in ("effective_role", "lease_ip", "peer_ip")}}
@@ -356,7 +347,7 @@ class Collector:
                                    and units.get("pixel2-health") == "active" and bool(fresh))
         return {"cpu": usage, "freq": (min(freqs), max(freqs)) if freqs else None, "ram": ram,
                 "zram": (int(zram.split()[0]), size) if zram and size else None,
-                "disks": {p: io.disk(p) for p in (BACKING, "/")},
+                "disks": {"/": io.disk("/")},
                 "uptime": int(float(uptime.split()[0])) if uptime else None, "watchdog": ok}
 
     def sample(self, *, network_details=True):

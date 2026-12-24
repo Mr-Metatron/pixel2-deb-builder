@@ -70,11 +70,12 @@ def session(args, tr, *, pending=None):
         if pending is None:
             raise SystemExit(tr("Run connect --check to verify the phone's host key first.",
                                 "请先运行 connect --check 核对手机的 SSH 主机指纹。"))
-        print(tr("On the phone, open Control Center → Network → SSH fingerprint. "
-                 "Only type yes if the entire SHA256 fingerprint matches.",
-                 "请在手机上打开控制中心 → Network → SSH fingerprint。"
-                 "核对完整的 SHA256 指纹，一致时才输入 yes。"), flush=True)
-        checking = "ask"
+        if not pending.exists() or not pending.stat().st_size:
+            print(tr("On the phone, open Control Center → Network → SSH fingerprint. "
+                     "Only type yes if the entire SHA256 fingerprint matches.",
+                     "请在手机上打开控制中心 → Network → SSH fingerprint。"
+                     "核对完整的 SHA256 指纹，一致时才输入 yes。"), flush=True)
+            checking = "ask"
         hosts = pending
     key = args.identity or work / "es-key"
     if not key.is_file():

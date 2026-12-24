@@ -45,8 +45,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, Pango
 
-from actions import TILES, USB_NET_MODES, command, keyboards, perform, reconnect_keyboard
-from telemetry import BACKING, DOCKER, LIVECD, SERVICE_LABELS, Collector, Disk, execute
+from actions import TILES, command, keyboards, perform, reconnect_keyboard
+from telemetry import DOCKER, INSTALLED, LIVECD, SERVICE_LABELS, Collector, Disk, execute
 
 MISSING = "—"
 ICONS = {"network": "", "power": "", "cellular": "", "hotspot": "",
@@ -110,7 +110,7 @@ class Panel(Gtk.ApplicationWindow):
         self.revision = self.timer = self.brightness_timer = 0
         self.brightness_running = False
         self.brightness_target = self.popover = self.data = None
-        self.fields, self.sections, self.tiles, self.segments, self.indicators, self.bars = {}, [], {}, {}, {}, {}
+        self.fields, self.sections, self.tiles, self.indicators, self.bars = {}, [], {}, {}, {}
         self.summaries = {}
         self.wifi_list = self.joining = self.network_client = None
         self.wifi_cancel = self.wifi_notice = self.wifi_action = None
@@ -348,10 +348,8 @@ class Panel(Gtk.ApplicationWindow):
         usb.append(self.field("usb-details"))
         if LIVECD:
             usb.append(label("USB settings are read-only during a live session.", "caption", True))
-            self.fingerprint = button("SSH fingerprint", self.show_fingerprint)
-            usb.append(self.fingerprint)
-        else:
-            self.usb_controls(usb)
+        self.fingerprint = button("SSH fingerprint", self.show_fingerprint)
+        usb.append(self.fingerprint)
         for key, name in (("cell", "4G Cellular   ·   rmnet_ipa0"), ("ap", "5 GHz Hotspot   ·   ap0")):
             self.card(right, name).append(self.field(key + "-details"))
         services = self.card(right, "Services")
@@ -393,19 +391,6 @@ class Panel(Gtk.ApplicationWindow):
 
         self.submit(self.reader, read, show)
 
-    def usb_controls(self, usb):
-        for action, options in (("usb", {"rndis": "Win (RNDIS)", "ncm": "Mac (NCM)"}), ("usb_net", USB_NET_MODES)):
-            bar = box(False, 4)
-            bar.set_homogeneous(True)
-            for mode, text in options.items():
-                item = button(text, lambda a=action, m=mode: self.action(a, m))
-                item.add_css_class("segment")
-                item.set_size_request(44, 44)
-                item.set_sensitive(False)
-                self.segments[mode] = item
-                bar.append(item)
-            usb.append(bar)
-
     def make_power(self):
         left, right = self.columns("power")
         frame = self.card(left, "Power & Charging")
@@ -430,7 +415,7 @@ class Panel(Gtk.ApplicationWindow):
             frame.append(label("Temporary storage in RAM", "caption"))
             mounts = {"/": "System + LXC", DOCKER: "Docker"}
         else:
-            mounts = {mount: "UFS  " + mount for mount in (BACKING, "/")}
+            mounts = {"/": "Internal storage"}
         for mount, name in mounts.items():
             self.row(frame, name, mount)
             bar = Gtk.ProgressBar()
@@ -492,14 +477,7 @@ class Panel(Gtk.ApplicationWindow):
             wifi_address += f" (+{len(ipv6) - 1})"
         usb = net["usb"]
         active = (usb.get("active_mode") or MISSING).upper() if usb.get("bound_udc") else MISSING
-        saved = (usb.get("persisted_mode") or MISSING).upper()
-        mode = usb.get("net_mode")
-        role = USB_NET_MODES.get(mode, MISSING)
-        if mode == "auto" and usb.get("effective_role") in ("direct", "uplink"):
-            role += " → " + USB_NET_MODES[usb["effective_role"]]
-        usb_mode = f"{active}   ·   {role}"
-        if not LIVECD and usb.get("persisted_mode") and saved != active:
-            usb_mode += f"   ·   Saved {saved}"
+        usb_mode = f"{active}   ·   Direct USB"
         primary = next((name for name, link in interfaces.items()
                         if net["primary"] in link["v4"] or net["primary"] in link["v6"]), None)
         primary_link = {"wlan0": "Wi-Fi", "usb0": f"usb0 · {active}",
@@ -574,8 +552,6 @@ class Panel(Gtk.ApplicationWindow):
             elif key == "bluetooth" and state:
                 values[key] += " · Hold for keyboards"
             toggle_class(tile, "selected", state is True)
-        for option, item in self.segments.items():
-            toggle_class(item, "selected", option == mode if option in USB_NET_MODES else option.upper() == active)
         for name, online in net["services"].items():
             indicator = self.indicators[name]
             toggle_class(indicator, "online", online is True)
@@ -606,10 +582,6 @@ class Panel(Gtk.ApplicationWindow):
     def enable_controls(self):
         for key, item in self.tiles.items():
             item.set_sensitive(not self.busy and self.tile_state(key) is not None)
-        daemon = self.collector.daemon
-        usb_net_available = daemon is not None and daemon.available()
-        for mode, item in self.segments.items():
-            item.set_sensitive(not self.busy and self.data is not None and (mode not in USB_NET_MODES or usb_net_available))
         self.scale.set_sensitive(self.data is not None and self.data["brightness"] is not None)
 
     def switch(self, key):
@@ -739,6 +711,9 @@ class Panel(Gtk.ApplicationWindow):
         self.password.set_size_request(-1, 44)
         self.password.connect("activate", self.password_entered)
         form.append(self.password)
+        self.remember_wifi = Gtk.CheckButton(label="Remember and auto-connect")
+        self.remember_wifi.set_size_request(-1, 44)
+        form.append(self.remember_wifi)
         self.manual_ip = Gtk.CheckButton(label="Manual IPv4")
         self.manual_ip.set_size_request(-1, 44)
         form.append(self.manual_ip)
@@ -771,6 +746,8 @@ class Panel(Gtk.ApplicationWindow):
         viewport.get_vadjustment().connect("notify::upper", self.focus_manual_address)
         self.join_button = button("Connect", self.join_wifi)
         form.append(self.join_button)
+        self.forget_button = button("Forget network…", self.confirm_forget)
+        form.append(self.forget_button)
         self.resize_sheet()
 
     def focus_manual_address(self, *_):
@@ -833,7 +810,8 @@ class Panel(Gtk.ApplicationWindow):
                 state = "Connected" if network.connected else "Saved" if network.profile else network.security
                 if state == "Other":
                     state = "Unsupported"
-                row.append(label(f"{state}  ·  {network.strength}%", "caption"))
+                detail = f"{state}  ·  {network.strength}%" if network.path else "Saved · Out of range"
+                row.append(label(detail, "caption"))
                 item.set_sensitive(state != "Unsupported")
                 item.set_child(row)
                 self.wifi_list.append(item)
@@ -841,6 +819,7 @@ class Panel(Gtk.ApplicationWindow):
 
     def choose_wifi(self, network):
         self.joining = network
+        self.forgetting = False
         self.join_name.set_label(network.name)
         needs_password = not network.connected and not network.profile and network.security != "Open"
         if network.connected:
@@ -849,15 +828,22 @@ class Panel(Gtk.ApplicationWindow):
             hint = "Use the saved connection."
         elif network.security == "Open":
             hint = "Open network. Traffic is not encrypted by Wi-Fi."
+        elif INSTALLED:
+            hint = f"{network.security} Personal · Remember to reconnect at startup, even before login."
         else:
             hint = f"{network.security} Personal · Disconnecting forgets this password."
         self.join_hint.set_label(hint)
         self.join_button.set_label("Disconnect" if network.connected else "Connect")
+        self.remember_wifi.set_active(False)
+        self.remember_wifi.set_visible(INSTALLED and not network.connected and not network.profile)
+        self.forget_button.set_visible(INSTALLED and bool(network.profile))
         self.manual_ip.set_visible(not network.connected and not network.profile)
         self.password.set_visible(needs_password)
         self.password.set_sensitive(False)
         self.join_button.set_sensitive(not needs_password)
         self.show_page("join", title="Disconnect?" if network.connected else "Join Wi-Fi")
+        if not network.path:
+            self.confirm_forget()
         if needs_password:
             self.private_keyboard = True
 
@@ -871,6 +857,13 @@ class Panel(Gtk.ApplicationWindow):
                 self.password.grab_focus()
                 self.join_button.set_sensitive(True)
             self.submit(self.writer, lambda: execute("/usr/bin/pixel2-osk-toggle", "--privacy"), ready)
+
+    def confirm_forget(self):
+        self.forgetting = True
+        self.forget_button.set_visible(False)
+        self.title_label.set_label("Forget network?")
+        self.join_hint.set_label("Remove the saved settings and password from this phone. Go back to keep them.")
+        self.join_button.set_label("Disconnect and forget" if self.joining.connected else "Forget")
 
     def finish_password(self):
         if self.joining is not None:
@@ -909,12 +902,15 @@ class Panel(Gtk.ApplicationWindow):
                 self.join_hint.set_label(message)
                 self.stack.get_visible_child().get_vadjustment().set_value(0)
                 return
+        remember = self.remember_wifi.get_active()
+        forget = self.forgetting
         self.show_page("wifi", title="Wi-Fi")
-        self.wifi_action = "Disconnecting…" if network.connected else "Connecting…"
+        connecting = not (network.connected or forget)
+        self.wifi_action = "Forgetting…" if forget else "Connecting…" if connecting else "Disconnecting…"
         self.wifi_list.set_sensitive(False)
-        cancel = self.wifi_cancel = None if network.connected else Gio.Cancellable()
-        self.scan_button.set_label("Refresh" if network.connected else "Cancel")
-        self.scan_button.set_sensitive(not network.connected)
+        cancel = self.wifi_cancel = Gio.Cancellable() if connecting else None
+        self.scan_button.set_label("Cancel" if connecting else "Refresh")
+        self.scan_button.set_sensitive(connecting)
         self.wifi_status.set_label(self.wifi_action)
         if self.data:
             self.update_sample(self.data)
@@ -933,14 +929,20 @@ class Panel(Gtk.ApplicationWindow):
             elif isinstance(future.exception(), LookupError):
                 self.wifi_notice = "Network changed. Tap Refresh and choose it again."
             elif future.exception():
-                if network.connected:
+                if forget:
+                    self.wifi_notice = "Could not remove the saved connection."
+                elif network.connected:
                     self.wifi_notice = "Could not disconnect. Check the current network."
+                elif remember:
+                    self.wifi_notice = "Could not connect or save. Check the network status and password."
                 elif network.security in ("WPA2", "WPA3") and not network.profile:
                     self.wifi_notice = "Could not connect. Check the network and password."
                 else:
                     self.wifi_notice = "Could not connect. Check that the network is available."
             elif future.result() is False:
                 self.wifi_notice = "Connection cancelled."
+            elif forget:
+                self.wifi_notice = "Network forgotten."
             if not self.get_visible():
                 return
             if self.stack.get_visible_child_name() != "wifi":
@@ -951,7 +953,11 @@ class Panel(Gtk.ApplicationWindow):
             else:
                 self.show_page("network")
                 self.refresh()
-        self.submit(self.wireless, lambda: wifi.run(wifi.set_connection, network, secret, cancel, manual), joined)
+        def change():
+            if forget:
+                return wifi.run(wifi.forget, network)
+            return wifi.run(wifi.set_connection, network, secret, cancel, manual, remember)
+        self.submit(self.wireless, change, joined)
 
     def keyboard_hold(self, gesture, x, y):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)

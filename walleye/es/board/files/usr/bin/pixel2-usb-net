@@ -1,17 +1,17 @@
 #!/usr/bin/python3
-"""Inspect the USB address inherited from the LiveCD receiver."""
+"""Inspect the USB address inherited from the initramfs."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 if sys.argv[1:] not in (['status'], ['status', '--json']):
-    raise SystemExit('USB network settings are read-only on the LiveCD.')
+    raise SystemExit('USB network settings are read-only.')
 
 interface, = json.loads(subprocess.check_output(['ip', '-j', '-4', 'address', 'show', 'dev', 'usb0']))
 address, = interface['addr_info']
 if address['local'] != '169.254.77.2' or address['prefixlen'] != 16:
-    raise SystemExit('The LiveCD USB management address was lost')
+    raise SystemExit('The USB management address was lost')
 print(json.dumps({'net_mode': 'direct', 'effective_role': 'direct',
                   'carrier': Path('/sys/class/net/usb0/carrier').read_text().strip() == '1',
                   'static_ip': address['local'], 'lease_ip': None, 'peer_ip': None}))

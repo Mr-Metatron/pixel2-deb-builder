@@ -11,6 +11,7 @@ import gi
 gi.require_version("NM", "1.0")
 from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib, NM
+from telemetry import INSTALLED
 
 
 Security = getattr(NM, "80211ApSecurityFlags")
@@ -20,10 +21,10 @@ Flags = getattr(NM, "80211ApFlags")
 @dataclass(frozen=True)
 class Network:
     name: str
-    path: str
+    path: str | None
     identity: bytes
     security: str
-    strength: int
+    strength: int | None
     profile: str | None
     connected: bool
 
@@ -98,8 +99,10 @@ def security_of(ap):
 def available(client, device):
     profiles = [c for c in client.get_connections()
                 if c.get_connection_type() == NM.SETTING_WIRELESS_SETTING_NAME
+                and c.get_setting_wireless().props.mode in (None, "infrastructure")
                 and not c.get_flags() & NM.SettingsConnectionFlags.VOLATILE]
     current = device.get_active_access_point() if device.get_state() == NM.DeviceState.ACTIVATED else None
+    active = device.get_active_connection() if current else None
     networks = {}
     for ap in device.get_access_points():
         name = ap.get_ssid()
@@ -112,13 +115,22 @@ def available(client, device):
         previous = networks.get(key)
         if previous and (previous.connected or (ap != current and previous.strength >= ap.get_strength())):
             continue
-        saved = next((c.get_uuid() for c in profiles if ap.connection_valid(c)), None)
+        saved = next((c.get_uuid() for c in profiles if ap.connection_valid(c)
+                      and (ap != current or c.get_uuid() == active.get_uuid())), None)
         networks[key] = Network(NM.utils_ssid_to_utf8(raw), ap.get_path(), raw, mode,
                                 ap.get_strength(), saved, ap == current)
-    return sorted(networks.values(), key=lambda n: (not n.connected, not n.profile, -n.strength, n.name))
+    result = sorted(networks.values(), key=lambda n: (not n.connected, not n.profile, -n.strength, n.name))
+    if INSTALLED:
+        # Owners must be able to forget a network even after leaving its range.
+        visible = {n.profile for n in result}
+        for saved in profiles:
+            if saved.get_uuid() not in visible and not saved.get_unsaved():
+                raw = saved.get_setting_wireless().get_ssid().get_data()
+                result.append(Network(saved.get_id(), None, raw, "Saved", None, saved.get_uuid(), False))
+    return result
 
 
-def new_profile(network, password, manual=None):
+def new_profile(network, password, manual=None, remember=False):
     connection = NM.SimpleConnection.new()
     settings = NM.SettingConnection.new()
     settings.props.type = NM.SETTING_WIRELESS_SETTING_NAME
@@ -126,7 +138,8 @@ def new_profile(network, password, manual=None):
     settings.props.uuid = NM.utils_uuid_generate()
     settings.props.autoconnect = False
     settings.props.auth_retries = 1
-    settings.add_permission("user", GLib.get_user_name(), None)
+    if not remember:
+        settings.add_permission("user", GLib.get_user_name(), None)
     connection.add_setting(settings)
     wireless = NM.SettingWireless.new()
     wireless.props.ssid = GLib.Bytes.new(network.identity)
@@ -190,7 +203,20 @@ async def disconnect(client, active):
         raise RuntimeError("Wi-Fi did not disconnect.")
 
 
-async def set_connection(client, device, network, password, cancel, manual=None):
+async def forget(client, device, network):
+    saved = client.get_connection_by_uuid(network.profile)
+    if (not INSTALLED or not saved or not saved.get_setting_wireless()
+            or saved.get_setting_wireless().get_ssid().get_data() != network.identity):
+        raise LookupError("The saved network changed.")
+    active = device.get_active_connection()
+    if active and active.get_uuid() == network.profile:
+        await disconnect(client, active)
+    await saved.delete_async(None)
+
+
+async def set_connection(client, device, network, password, cancel, manual=None, remember=False):
+    if remember and not INSTALLED:
+        raise ValueError("Saving networks requires an installed system.")
     ap = device.get_access_point_by_path(network.path)
     if (not ap or not ap.get_ssid() or ap.get_ssid().get_data() != network.identity
             or security_of(ap) != network.security):
@@ -208,7 +234,7 @@ async def set_connection(client, device, network, password, cancel, manual=None)
             raise LookupError("The saved network changed. Refresh the Wi-Fi list.")
         active = await client.activate_connection_async(saved, device, network.path, None)
     else:
-        profile = new_profile(network, password, manual)
+        profile = new_profile(network, password, manual, remember)
         options = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "volatile")})
         result = asyncio.get_running_loop().create_future()
         client.add_and_activate_connection2(profile, device, network.path, options, None,
@@ -235,6 +261,12 @@ async def set_connection(client, device, network, password, cancel, manual=None)
                 raise JoinError("Could not use that address. Check the address and prefix.")
             raise JoinError("Wi-Fi joined, but no IP address was assigned. Check DHCP or use Manual IPv4.")
         raise RuntimeError("Wi-Fi connection failed.")
+    if remember and not network.profile and not cancel.is_cancelled():
+        # Authenticate in memory first. Only a successful join is eligible
+        # for persistent storage and automatic connection before login.
+        saved = active.get_connection()
+        saved.get_setting_connection().props.autoconnect = True
+        await saved.commit_changes_async(True, None)
     return True
 
 

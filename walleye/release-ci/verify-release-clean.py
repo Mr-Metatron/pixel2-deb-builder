@@ -27,6 +27,7 @@ PROFILES = ("console",)
 ARCHIVED_PROFILES = ("core", "console")
 TOOLS = "walleye-livecd-tools.tar.gz"
 BOOT = "walleye-livecd-boot.img"
+INSTALLED_BOOT = "walleye-installed-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 # The six entries point at the same identity-only overlay from the kit's DTS.
 DTBO_SHA256 = "06bd84c5a42ea60036a86f755c775119a4de2b09870a44f5c2186e57ce08b417"
@@ -414,7 +415,7 @@ def verify_root(root, profile):
 
 
 def payload_name(name):
-    return name in (BOOT, DTBO, TOOLS, *SQUASH.values()) or re.fullmatch(r"walleye-sources-[0-9]{2,}\.tar", name)
+    return name in (BOOT, INSTALLED_BOOT, DTBO, TOOLS, *SQUASH.values()) or re.fullmatch(r"walleye-sources-[0-9]{2,}\.tar", name)
 
 
 def records(directory, names):
@@ -435,9 +436,13 @@ def write_metadata(directory, manifest):
     (directory / SUMS).write_text(checksum_text({**manifest["assets"], **records(directory, [MANIFEST])}))
 
 
-def release_names(schema, bundles):
+def release_names(schema, bundles, installation=None):
     if schema == 2:
-        return {BOOT, DTBO, TOOLS, SQUASH["console"], *bundles}
+        names = {BOOT, DTBO, TOOLS, SQUASH["console"], *bundles}
+        if installation is not None:
+            require(installation == "userdata-ext4-v1", "Unknown installation method")
+            names.add(INSTALLED_BOOT)
+        return names
     require(schema == 1, "Unknown release schema")
     return {BOOT, DTBO, *SQUASH.values(), *bundles}
 
@@ -445,6 +450,8 @@ def release_names(schema, bundles):
 def bundle_entries(directory, manifest):
     """Keep the runnable download independent of the much larger source volumes."""
     files = {name: manifest["assets"][name] for name in (BOOT, DTBO, SQUASH["console"], TOOLS)}
+    if "installation" in manifest:
+        files[INSTALLED_BOOT] = manifest["assets"][INSTALLED_BOOT]
     files.update(records(directory, [MANIFEST]))
     for name, record in files.items():
         yield "download/" + name, directory / name, record["sha256"]
@@ -459,6 +466,8 @@ def bundle_entries(directory, manifest):
 
 
 def bundle_name(manifest):
+    if "installation" in manifest:
+        return "pixel2-es-v1.0.zip"
     if "android_trial" in manifest:
         return "pixel2-es-v1.0-android-trial.zip"
     return "pixel2-es-v1.0-livecd.zip"
@@ -498,7 +507,7 @@ def verify_bundle(directory, manifest):
 def seal(directory, work, usb_mode):
     names = {p.name for p in directory.iterdir()}
     bundles = read_json(work / "source-bundles.json")
-    require(bundles and names == release_names(2, bundles) and all(map(payload_name, names)),
+    require(bundles and names == release_names(2, bundles, "userdata-ext4-v1") and all(map(payload_name, names)),
             "Unexpected or missing release files before sealing")
     profiles = {p: read_json(work / (p + ".json")) for p in PROFILES}
     for p, doc in profiles.items():
@@ -516,6 +525,7 @@ def seal(directory, work, usb_mode):
     require({"UTC", "Asia/Shanghai"} <= set(timezones), "Missing documented trial time zones")
     manifest = dict(schema=2, board="walleye", kernel_version=REVISION, usb_mode=usb_mode,
                     android_trial="RP1A.201005.004.A1", livecd_protocol=3, timezones=timezones,
+                    installation="userdata-ext4-v1",
                     architecture="arm64", compression="gzip", build_image=console["build_image"],
                     source_date_epoch=int(os.environ["SOURCE_DATE_EPOCH"]), debian_snapshot=console["debian_snapshot"],
                     upstreams=console["upstreams"], profiles=profiles, assets=assets, source_bundles=bundles,
@@ -528,7 +538,7 @@ def verify_checksums(directory):
     for path in directory.iterdir():
         require(path.is_file() and not path.is_symlink(), "Unexpected release entry: " + path.name)
     manifest = read_json(directory / MANIFEST)
-    names = release_names(manifest["schema"], manifest["source_bundles"])
+    names = release_names(manifest["schema"], manifest["source_bundles"], manifest.get("installation"))
     require(manifest["source_bundles"] and all(map(payload_name, names)) and set(manifest["assets"]) == names,
             "Unexpected release asset list")
     extra = {bundle_name(manifest)} if manifest["schema"] == 2 else set()
@@ -598,15 +608,21 @@ def verify_sources(directory, manifest):
     require(seen == expected.keys(), "Missing corresponding source files")
 
 
-def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, protocol):
+def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, protocol, dual=False):
     require(0 < boot.stat().st_size <= 32 << 20, "Boot image exceeds board limit")
     folder = tmp / "android"
     cmdline = subprocess.check_output(["unpack_bootimg", "--boot_img", boot, "--out", folder,
                                       "--format", "mkbootimg"], text=True)
     fields = shlex.split(cmdline)
     args = fields[fields.index("--cmdline") + 1].split()
-    require("walleye.live_usb=" + usb_mode in args and "rdinit=/init" in args, "Wrong LiveCD command line")
-    if schema == 2:
+    installed = boot.name == INSTALLED_BOOT
+    if installed:
+        require({"rdinit=/init", "pixel2.boot_mode=production", "pm8916_wdt.arm_on_probe=1",
+                 "watchdog.open_timeout=90"} <= set(args) and not any(a.startswith("walleye.live_") for a in args),
+                "Wrong installed command line")
+    else:
+        require("walleye.live_usb=" + usb_mode in args and "rdinit=/init" in args, "Wrong LiveCD command line")
+    if schema == 2 and not installed:
         require({"pm8916_wdt.arm_on_probe=1", "watchdog.open_timeout=390", "walleye.live_timeout=300"} <=
                 set(args), "ES boot requires early protection and the complete USB transfer window")
     require(all(value == "walleye.live_stage2_timeout=0" for value in args
@@ -626,7 +642,16 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, pr
             "mnt/live-image", "mnt/live-ro", "mnt/live-rw"}
     applets = set(builder["APPLETS"])
     binaries = {"bin/busybox": "usr/bin/busybox"}
-    if protocol in (2, 3):
+    if dual:
+        top.add("lib/usb-gadget.sh")
+    if installed:
+        top.remove("lib/livecd-transfer.sh")
+        dirs = {d for d in dirs if not d.startswith("mnt")}
+        dirs.add("lib/aarch64-linux-gnu")
+        applets = set(builder["INSTALLED_APPLETS"])
+        binaries.update(builder["INSTALLED_BOOT_FILES"])
+        top.update(binaries)
+    elif protocol in (2, 3):
         dirs.add("lib/aarch64-linux-gnu")
         binaries.update(builder["BOOT_FILES"])
         if protocol == 2:
@@ -637,6 +662,12 @@ def verify_boot(boot, root, image, dtb, tmp, usb_mode, schema, android_trial, pr
         applets.add("sha256sum")
     require(len(names) == len(set(names)) and set(names) == dirs | top | {"bin/" + a for a in applets},
             "Unexpected LiveCD initramfs contents")
+    if dual:
+        scripts = {"init": "installed-init.sh" if installed else "livecd-init.sh",
+                   "lib/usb-gadget.sh": "usb-gadget.sh"}
+        for name, script in scripts.items():
+            data = subprocess.check_output([*command, "-i", "--to-stdout", name], input=archive)
+            require(data == (Path(builder["HERE"]) / script).read_bytes(), "Unexpected boot script: " + name)
     for name, source in binaries.items():
         data = subprocess.check_output([*command, "-i", "--to-stdout", name], input=archive)
         require(data == rooted(root, source).read_bytes(), "Initramfs does not match Debian: " + name)
@@ -671,8 +702,17 @@ def verify_release(directory):
                     "Embedded and external source manifests differ")
             require(doc["schema"] == manifest["schema"], "Release and inventory schemas differ")
             if profile == profiles[0]:
-                verify_boot(directory / BOOT, root, image, dtb, tmp, manifest["usb_mode"], manifest["schema"],
-                            manifest.get("android_trial"), manifest.get("livecd_protocol", 1))
+                dual = "installation" in manifest
+                if dual:
+                    for name in ("installed/configure.sh", "installer/deploy.py"):
+                        path = "usr/libexec/walleye/" + name
+                        require(rooted(root, path).read_bytes() == (Path(__file__).resolve().parents[1] / name).read_bytes(),
+                                "Missing or incorrect installation helper: " + name)
+                for name in ([BOOT, INSTALLED_BOOT] if dual else [BOOT]):
+                    boot_work = tmp / name
+                    boot_work.mkdir()
+                    verify_boot(directory / name, root, image, dtb, boot_work, manifest["usb_mode"], manifest["schema"],
+                                manifest.get("android_trial"), manifest.get("livecd_protocol", 1), dual)
                 kernel_pair = sha256(image), sha256(dtb)
             else:
                 require((sha256(image), sha256(dtb)) == kernel_pair, "Console kernel differs from boot image")

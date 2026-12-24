@@ -1,4 +1,4 @@
-# Build the ES LiveCD
+# Build the Debian ES trial and installer
 
 The manual **Build Pixel 2 ES LiveCD** workflow runs on a native ARM64 runner. Its default output is a workflow artifact. Selecting `publish_release` or pushing a `walleye-v*` tag also creates a draft. A maintainer publishes separately.
 
@@ -21,6 +21,12 @@ The original ES v1.0 archive requires a slot prepared for mainline Linux. Builds
 The [binding source](livecd/walleye-android11.dts) uses the paths from the [MSM8998 v2.1 base](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm/boot/dts/qcom/msm8998-v2.1-soc.dts) named by the two [walleye board overlays](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm64/boot/dts/htc/) in the [Android board table](https://android.googlesource.com/kernel/msm/+/52750b8f2138c6e15cdd6c54ac8d2929ee696b95/arch/arm64/boot/dts/dtboimg.cfg). The 138 labels form the union of the external references for board ID 444, revisions 0, 1, 2, 3, 4 and 0x80. The DTS is covered by [GPL-2.0-only](livecd/COPYING).
 
 `build-livecd-artifacts.py --android11` applies these bindings under the disabled `/android-bootloader` node of the RAM image. The bootloader can apply its normal overlay there, leaving the mainline nodes, memory reservations and device references in place. The release audit repeats this step from the kernel package's DTB and compares the complete kernel payload. The on-device DTBO partitions stay intact. No Google factory images are needed for this build.
+
+## Installed system
+
+A manifest with `installation` set to `userdata-ext4-v1` includes a separate `walleye-installed-boot.img`. Both boot images carry the same kernel and Android 11-compatible DTB. The installed initramfs selects the internal UFS userdata partition, checks its label and installed marker read-only and then mounts ext4. The host wizard and phone-local writer use the same verified SquashFS as the trial. No owner archive, Google image or private key belongs in a public build.
+
+The build verifies both ramdisks and their packaged ARM64 binaries. This does not exercise a physical first install or restore. See the [owner guide](wizard/README.md#install-on-the-phone) for the hardware boundary.
 
 ## USB transfer and offline clock
 

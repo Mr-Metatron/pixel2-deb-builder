@@ -45,58 +45,6 @@ parse_cmdline() {
     esac
 }
 
-setup_usb() {
-    gadget=/sys/kernel/config/usb_gadget/g1
-    mkdir "$gadget"
-    cd "$gadget"
-    printf '0x1d6b\n' > idVendor
-    printf '0x0104\n' > idProduct
-    printf '0x0200\n' > bcdUSB
-    printf '0x0100\n' > bcdDevice
-    printf '0xef\n' > bDeviceClass
-    printf '2\n' > bDeviceSubClass
-    printf '1\n' > bDeviceProtocol
-    mkdir strings/0x409 configs/c.1 configs/c.1/strings/0x409
-    printf 'walleye-livecd\n' > strings/0x409/serialnumber
-    printf 'Walleye Linux\n' > strings/0x409/manufacturer
-    printf 'Walleye RAM LiveCD\n' > strings/0x409/product
-    printf '%s Ethernet and ACM console\n' "$1" > configs/c.1/strings/0x409/configuration
-    printf '250\n' > configs/c.1/MaxPower
-    net=functions/$1.usb0
-    mkdir "$net" functions/acm.usb0
-    # Both first octets are locally administered and unicast. Different
-    # prefixes keep the two ends distinct even before the random bytes.
-    dev_suffix=$(hexdump -n 5 -e '5/1 ":%02x"' /dev/urandom)
-    host_suffix=$(hexdump -n 5 -e '5/1 ":%02x"' /dev/urandom)
-    printf '02%s\n' "$dev_suffix" > "$net/dev_addr"
-    printf '06%s\n' "$host_suffix" > "$net/host_addr"
-    if [ "$1" = rndis ]; then
-        printf 'RNDIS\n' > "$net/os_desc/interface.rndis/compatible_id"
-        printf '5162001\n' > "$net/os_desc/interface.rndis/sub_compatible_id"
-        printf '0xcd\n' > os_desc/b_vendor_code
-        printf 'MSFT100\n' > os_desc/qw_sign
-        printf '1\n' > os_desc/use
-    fi
-    # The composite interface Windows uses for RNDIS must be first.
-    ln -s "$gadget/$net" configs/c.1/
-    ln -s "$gadget/functions/acm.usb0" configs/c.1/
-    if [ "$1" = rndis ]; then
-        ln -s "$gadget/configs/c.1" os_desc/c.1
-    fi
-    while :; do
-        set -- /sys/class/udc/*
-        if [ -d "$1" ]; then break; fi
-        sleep 1
-    done
-    [ "$#" -eq 1 ] || { status 'ambiguous USB device controller'; exit 1; }
-    printf '%s\n' "${1##*/}" > UDC
-    read -r interface < "$net/ifname"
-    ip link set dev lo up
-    ip link set dev "$interface" up
-    ip addr add 169.254.77.2/16 dev "$interface"
-    cd /
-}
-
 listen() {
     mount -t sysfs sysfs /sys
     mount -t devtmpfs devtmpfs /dev
@@ -105,7 +53,9 @@ listen() {
     mkdir /run/livecd
     mount -t configfs configfs /sys/kernel/config
     tr '\000' '\n' < /proc/device-tree/compatible | grep -Fxq google,walleye || { status 'wrong board'; exit 1; }
-    setup_usb "$1"
+    # shellcheck disable=SC1091
+    . /lib/usb-gadget.sh
+    setup_usb "$1" walleye-livecd 'Walleye RAM LiveCD'
     # ttyGS0 is a userspace ACM port on this kernel. Mirror kernel and init
     # diagnostics there without blocking startup on a serial reader.
     cat /dev/kmsg > /dev/ttyGS0 &
@@ -138,6 +88,9 @@ activate_root() {
         # Bound the archive reader's own working memory as well as its output.
         # shellcheck disable=SC3045
         (ulimit -v 65536; exec chroot /newroot "$tool" tar -xf -) < /mnt/live-image/overlay.tar
+        # livecd-transfer.sh verified this digest before activating the root.
+        # shellcheck disable=SC2154
+        printf '%s\n' "$overlay_sha256" > /run/livecd/owner.sha256
         rm /mnt/live-image/overlay.tar
     fi
     phase 'checking /sbin/init'

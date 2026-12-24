@@ -5,6 +5,7 @@ import json
 import tarfile
 
 BOOT = "walleye-livecd-boot.img"
+INSTALLED_BOOT = "walleye-installed-boot.img"
 DTBO = "walleye-mainline-dtbo.img"
 SQUASH = "walleye-debian13-console-base.squashfs"
 OVERLAY = "owner-overlay.tar"
@@ -16,7 +17,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, *, sending=False, android=False, timezone=None):
+def verify(directory, *, sending=False, android=False, timezone=None, installing=False):
     """Verify only the files needed to run the console, without downloading sources."""
     manifest = directory / MANIFEST
     if not manifest.is_file() or not (directory / "SHA256SUMS.txt").is_file():
@@ -41,7 +42,12 @@ def verify(directory, *, sending=False, android=False, timezone=None):
             "or America/Los_Angeles, or omit --timezone for UTC.\n"
             f"手机系统不支持时区 {timezone!r}。中国大陆可用 --timezone Asia/Shanghai，"
             "省略 --timezone 则使用 UTC。")
-    for name in (BOOT, DTBO, SQUASH):
+    if installing and data.get("installation") != "userdata-ext4-v1":
+        raise SystemExit("This ZIP supports trials only. 请下载包含永久安装功能的完整 ZIP。")
+    files = [BOOT, DTBO, SQUASH]
+    if installing:
+        files.append(INSTALLED_BOOT)
+    for name in files:
         path = directory / name
         record = data["assets"][name]
         if (not path.is_file() or not record["bytes"] or path.stat().st_size != record["bytes"]
