@@ -16,11 +16,11 @@ import zipfile
 SNAPSHOT = "https://snapshot.debian.org/archive/debian/20261129T000000Z"
 IMAGE = "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
 BUILDER = "https://github.com/Mr-Metatron/pixel2-deb-builder"
-REVISION = "e5bc1ab8f1adac01ba1b07ab809ee44e9ea07dc0"
+REVISION = "21f38d4954837970d46177765d96a445eb18e2da"
 AOSP = "https://android.googlesource.com/platform/system/tools/mkbootimg"
 MKBOOTIMG = "d2bb0af5ba6d3198a3e99529c97eda1be0b5a093"
 SECURITY = SNAPSHOT.replace("/archive/debian/", "/archive/debian-security/")
-KERNEL = "6.18.64-1+esnext5.2"
+KERNEL = "6.18.64-1+esnext5.4"
 KERNEL_DEB = f"pixel2-walleye-kernel_{KERNEL}_arm64.deb"
 KERNEL_INPUT = json.loads(Path(__file__).with_name("kernel-input.json").read_text())
 CI = Path(__file__).resolve().parent
@@ -79,7 +79,7 @@ def fetch(work):
             download(url, path, sha, gitiles=gitiles)
         files["project/" + name] = dict(url=url, sha256=sha)
     get("builder.tar.gz", f"{BUILDER}/archive/{REVISION}.tar.gz",
-        "ffda2abab811c40d2071c6019bf3bdae30b71505b6123f8dfe8484b3032f09b4")
+        "1183e19b189e6bcee1282e38be2c8dd86270e6be7eda76f90c1f6f3b7fc8953d")
     for name, (url, sha) in KERNEL_SOURCES.items():
         get(name, url, sha)
     # The runner downloads the package before entering the credential-free container.
