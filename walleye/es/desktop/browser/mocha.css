@@ -1,4 +1,9 @@
 window.browser { background: #1e1e2e; color: #cdd6f4; }
+.browser button.reload-page {
+  min-height: 44px; padding: 0 16px; border: none; border-radius: 12px;
+  background: #b4befe; color: #181825; font-weight: bold;
+}
+.browser button.reload-page:active { background: #89b4fa; }
 .file-actions { background: #181825; padding: 6px 10px; font-weight: bold; }
 .file-actions button {
   min-width: 76px; min-height: 44px; padding: 0 6px; border: none;

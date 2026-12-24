@@ -32,9 +32,6 @@ class Window(Gtk.ApplicationWindow):
         settings = WebKit.Settings(enable_javascript=True, enable_smooth_scrolling=True,
                                    hardware_acceleration_policy=WebKit.HardwareAccelerationPolicy.ALWAYS)
         self.view = WebKit.WebView(settings=settings)
-        background = Gdk.RGBA()
-        background.parse("#1e1e2e")
-        self.view.set_background_color(background)
         self.view.set_vexpand(True)
 
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -65,11 +62,20 @@ class Window(Gtk.ApplicationWindow):
         self.progress = Gtk.ProgressBar(valign=Gtk.Align.END, can_target=False)
         overlay.add_overlay(self.progress)
         page.append(self.view)
+        self.recover = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, vexpand=True,
+                               halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, visible=False)
+        self.recover.append(Gtk.Label(label="This page stopped working."))
+        reload_page = Gtk.Button(label="Reload page")
+        reload_page.add_css_class("reload-page")
+        reload_page.connect("clicked", lambda _: self.view.reload())
+        self.recover.append(reload_page)
+        page.append(self.recover)
 
         self.view.connect("notify::uri", self.update_uri)
         self.view.connect("notify::title", lambda view, _: self.set_title(view.get_title() or "Pixel 2 Browser"))
         self.view.connect("notify::is-loading", self.update_loading)
         self.view.connect("notify::estimated-load-progress", self.update_loading)
+        self.view.connect("web-process-terminated", self.page_stopped)
         self.view.connect("close", self.close_browser)
         self.view.connect("run-file-chooser", self.choose_file)
         self.view.get_back_forward_list().connect("changed", self.update_history)
@@ -150,6 +156,12 @@ class Window(Gtk.ApplicationWindow):
             subprocess.run(["swaymsg", "-q", "exec pixel2-tmux-session --show"], check=True)
         self.close()
 
+    def page_stopped(self, view, _reason):
+        if self.file_request is not None:
+            self.finish_selection()
+        view.set_visible(False)
+        self.recover.set_visible(True)
+
     def open(self, uri):
         if self.file_request is not None:
             self.finish_selection()
@@ -173,6 +185,10 @@ class Window(Gtk.ApplicationWindow):
 
     def update_uri(self, view, *_):
         uri = view.get_uri() or ""
+        # Unstyled HTML assumes dark text on WebKit's white canvas.
+        background = Gdk.RGBA()
+        background.parse("#1e1e2e" if uri == HOME else "#ffffff")
+        view.set_background_color(background)
         if self.address_focus.contains_focus():
             return
         if urlsplit(uri).hostname in ("127.0.0.1", "::1", "localhost"):
@@ -192,6 +208,9 @@ class Window(Gtk.ApplicationWindow):
 
     def update_loading(self, *_):
         loading = self.view.is_loading()
+        if loading and self.recover.get_visible():
+            self.recover.set_visible(False)
+            self.view.set_visible(True)
         self.reload.set_label("■" if loading else "↻")
         name = "Stop" if loading else "Reload"
         self.reload.set_tooltip_text(name)
@@ -217,13 +236,17 @@ class Browser(Gtk.Application):
         if len(args) > 1:
             line.printerr_literal("Usage: pixel2-browser [URL]\n")
             return 2
+        window = self.get_active_window()
+        if window is not None and not args:
+            window.present()
+            return 0
         home = home_uri(line.getenv("PIXEL2_BROWSER_URL"))
         try:
             uri = address_uri(args[0]) if args else home
         except ValueError as error:
             line.printerr_literal(str(error) + "\n")
             return 2
-        window = self.get_active_window() or Window(self)
+        window = window or Window(self)
         window.home_uri = home
         window.present()
         window.open(uri)

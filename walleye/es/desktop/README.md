@@ -20,7 +20,9 @@ Waybar sends actions to the panel that Sway starts at login. The window stays hi
 
 The Wi-Fi page loads libnm on demand. Close the panel to let a connection finish or tap **Cancel** to stop it. A refresh within ten seconds of a scan reports the time of that scan. The phone's password keyboard disables key previews. New connections belong to the logged-in user and NetworkManager removes their volatile profiles on disconnect. The USB card can show the trial's SSH host fingerprint for pairing with the computer.
 
-The globe opens the single-window browser. Switching workspaces keeps the current page. **■** stops a load and **×** requests [a normal page close](https://api.pygobject.gnome.org/WebKit-6.0/class-WebView.html#gi.repository.WebKit.WebView.try_close) before returning to the terminal. The native GTK file list opens inside the browser. Its **Cancel** and **Open** buttons stay visible at the normal portrait scale.
+The globe opens the single-window browser. Launching it again without a URL keeps the current page. **■** stops a load and **×** requests [a normal page close](https://api.pygobject.gnome.org/WebKit-6.0/class-WebView.html#gi.repository.WebKit.WebView.try_close) before returning to the terminal. The native GTK file list opens inside the browser. Its **Cancel** and **Open** buttons stay visible at the normal portrait scale.
+
+The local settings page has a dark background. Plain HTML pages use [WebKit's default white background](https://api.pygobject.gnome.org/WebKit-6.0/class-WebView.html#gi.repository.WebKit.WebView.set_background_color) so unstyled text stays readable. If the web process stops while the window remains open, **Reload page** lets the user decide when to try again.
 
 ## Sources and licenses
 

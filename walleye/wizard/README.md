@@ -85,6 +85,7 @@ If no login or restart control responds, hold Power until the phone restarts. Ch
 ### Typing on the desktop
 
 - Tap the keyboard at the top left or press **Volume Up** to show or hide the keyboard.
+- Tap the globe to open the browser or return to your page. **⌂** opens local settings. If the page stops working and **Reload page** appears, tap it to try again. Unsaved form input may be lost.
 - For a local web service, tap the address bar and type the private IP address and port. The browser adds `http://`. To type a colon, tap **#+= → ⇧ → :** and then **ABC** to go back to letters.
 - In the terminal, tap **CTRL** then **C** to interrupt a command. The pipe key `|` is next to **ALT**. Tap the terminal icon after `exit` to get a new prompt.
 - For long commands or Chinese input, [connect from your computer](#connect-after-login). The on-screen keyboard has no Chinese input method.
@@ -328,6 +329,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 - 点左上角键盘图标或按音量加，可以显示或隐藏键盘。
 - 点地球图标打开浏览器。访问内网网页时，在地址栏输入内网 IP 和端口即可，浏览器会补上 `http://`。输入冒号时依次点 **#+= → ⇧ → :**，再点 **ABC** 返回字母键盘。
 - 点顶栏终端图标可以切回命令行并保留网页。浏览器右端的 **×** 用于关闭浏览器，加载中的 **■** 用于停止载入网页。
+- 再点地球图标可以回到刚才的网页，点 **⌂** 打开本机设置。如果网页停止工作，出现 **Reload page** 时可以点按重新加载。尚未提交的表单内容可能会丢失。
 - 想中止命令时，先点 **CTRL**，再点 **C**。管道符 `|` 在 **ALT** 旁边。输入 `exit` 后，再点终端图标就能回到命令提示符。
 - 屏幕键盘没有中文输入法。输入中文或较长的命令时，可以[用电脑连接手机](#用电脑连接手机)。
 
