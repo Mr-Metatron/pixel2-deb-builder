@@ -4,6 +4,8 @@
 
 **For the 5-inch Google Pixel 2 (`walleye`) with an already unlocked bootloader.** This Android 11 trial targets build `RP1A.201005.004.A1`. Booting directly from stock Android and returning to it still needs hardware confirmation. Use a spare phone with a known working system. The Pixel 2 XL is unsupported.
 
+**Touchscreen compatibility.** Linux touch input has been tested on an MP1 phone. Some earlier boards use a different touch power supply. In Fastboot, check your board with `fastboot getvar hw-revision`. Other revisions still need a hardware test.
+
 **If your bootloader is locked, stop here. [Unlocking erases your data](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking).** The wizard uses a temporary RAM boot. It leaves the slot selection and partition images in place. Keep the reference DTBO file on the computer.
 
 ## Try it
@@ -20,11 +22,13 @@
 
 To leave before signing in, choose **Exit trial → Restart**. The startup transfer has a 300-second limit. Once the desktop is up there is no scheduled reboot. The screen locks after three minutes and the server stays awake.
 
-**Connection note.** Keep USB connected. A temporary Windows Wi-Fi Direct network sometimes remained visible while reconnection failed. Use [USB access](wizard/README.md#connect-after-login) to save your work if Wi-Fi is unavailable. Home routers and native Linux USB still need testing. An earlier trial saw the modem restart once without rebooting the phone.
+**Connection note.** Keep USB connected. A temporary Windows Wi-Fi Direct network sometimes remained visible while connection attempts failed. Use [USB access](wizard/README.md#connect-after-login) to save your work if Wi-Fi is unavailable. Home routers and native Linux USB still need testing. On some boots the modem restarted once and recovered while the phone stayed up.
 
 ## 中文说明
 
 **这是原厂 Android 11 的首次试用候选包。** 适用于已经解锁、能够正常启动的小屏 Pixel 2（`walleye`），版本号为 `RP1A.201005.004.A1`。从原厂 Android 进入试用、退出后返回 Android 仍需真机确认。请使用备用机。大屏 Pixel 2 XL 不适用。
+
+**触屏兼容性。** 目前只在 MP1 上实测过 Linux 触控。部分早期主板的触屏供电接法不同。手机进入 Fastboot 后，可在电脑上用 `fastboot getvar hw-revision` 查看硬件版本。
 
 **引导程序未解锁时请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。** 向导从内存启动，不会解锁、刷写分区或切换启动槽。随包的 DTBO 文件留在电脑上即可。
 
@@ -40,7 +44,7 @@ To leave before signing in, choose **Exit trial → Restart**. The startup trans
 
 还没登录时，点 **Exit trial → Restart** 就能退出。启动阶段的传输时限为 300 秒。进入桌面后没有定时重启，闲置三分钟会自动锁屏。
 
-**建议保持 USB 连接。** 实测中，Windows 临时 Wi-Fi Direct 热点有时仍能搜到，却无法重新连上。此时可以继续[通过 USB 连接和保存](wizard/README.md#用电脑连接手机)。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。早期试用中，基带曾自行重启一次，手机仍正常运行。
+**建议保持 USB 连接。** 实测中，Windows 临时 Wi-Fi Direct 热点有时能搜到却连不上。此时可以继续[通过 USB 连接和保存](wizard/README.md#用电脑连接手机)。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。部分试用在开机时出现过基带重启，随后自行恢复，手机保持运行。
 
 ## Sources
 

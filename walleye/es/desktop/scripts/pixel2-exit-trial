@@ -45,7 +45,7 @@ Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style, Gtk.
 loop = GLib.MainLoop()
 prompt = Gtk.AlertDialog(
     message="Exit this trial?",
-    detail="Restarting returns to the original system. SSH sessions will end. Files and containers in RAM will be lost.",
+    detail="Save your work first. Restarting ends SSH sessions and clears all files and containers in RAM.",
     buttons=["Cancel", "Restart"],
     cancel_button=0, default_button=0,
 )

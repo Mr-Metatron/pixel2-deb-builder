@@ -874,8 +874,12 @@ class Panel(Gtk.ApplicationWindow):
             elif isinstance(future.exception(), LookupError):
                 self.wifi_notice = "Network changed. Tap Refresh and choose it again."
             elif future.exception():
-                self.wifi_notice = ("Could not disconnect. Check the current network." if network.connected else
-                                    "Could not connect. Check that the network is available and try again.")
+                if network.connected:
+                    self.wifi_notice = "Could not disconnect. Check the current network."
+                elif network.security in ("WPA2", "WPA3") and not network.profile:
+                    self.wifi_notice = "Could not connect. Check the network and password."
+                else:
+                    self.wifi_notice = "Could not connect. Check that the network is available."
             elif future.result() is False:
                 self.wifi_notice = "Connection cancelled."
             if not self.get_visible():

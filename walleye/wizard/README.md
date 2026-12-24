@@ -46,6 +46,8 @@ Keep the wizard and the `download/` directory from the same ZIP together. Check 
 
 Power off the [Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/), then hold **Volume Down + Power** until Fastboot appears. Check for the unlocked device state. Connect just this phone with a trusted data cable. The first transfer is unencrypted. No USB debugging is needed.
 
+To check the hardware revision, run `fastboot getvar hw-revision` or use the path to your Windows `fastboot.exe` in place of `fastboot`. Only MP1 has been tested for Linux touch input. Some early boards power the touchscreen differently.
+
 Run **one** of the commands below. On Linux, put `fastboot` on your PATH. With Windows managing the USB connection, use the second command in WSL 2 and replace the example with your own path to `fastboot.exe`.
 
 ```sh
@@ -64,13 +66,15 @@ If Windows does not detect the phone in Fastboot, check Device Manager for **And
 
 After both file counters reach 100%, wait for the phone to verify them and prepare Debian. The wizard reports both steps. Leave the cable connected until the login screen appears.
 
-At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. The globe on the top bar opens the browser. Tap the terminal icon to switch back while keeping your page open. To close the browser, tap **×** at the right end of its toolbar. Use **Power → Restart → Restart** in Control Center after [saving your work](#save-your-work). The bootloader will start the original slot. If the USB stage times out after 300 seconds, the phone returns to Fastboot. Select **Start** to boot the original system. Leave the slot and partitions unchanged.
+At `OK SWITCH_ROOT`, wait for the login page. Sign in as `user` with the password you chose. The globe on the top bar opens the browser. Tap the terminal icon to switch back while keeping your page open. To close the browser, tap **×** at the right end of its toolbar.
+
+After [saving your work](#save-your-work), choose **Power → Restart → Restart** in Control Center. Check that your original system starts and you can still open your files. If the first USB stage exceeds 300 seconds, the phone requests Fastboot. If you see that screen, choose **Start**. Leave the slot and partitions unchanged.
 
 **To leave before signing in**, tap **Exit trial → Restart** on the login screen. **Cancel** keeps the trial running. If you forgot the password, start the next trial with a new directory, for example `--work-dir session2` on both `prepare` and `start`. If you have already signed in and the screen is locked, save your work from a paired computer before restarting.
 
 If you see **Could not restart**, finish any transfers and close other sessions before trying again. You can also sign in, save your work and use **Control Center → Power → Restart**.
 
-**If the screen stays dark after handoff**, short-press Power once. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit.
+**If the screen stays dark after handoff**, allow time for the desktop to start. A short press of Power wakes a blanked login screen. If you have already verified this session's SSH identity, inspect `systemctl status pixel2-graphics` and use `sudo systemctl reboot` to exit.
 
 If account setup completed, the cable also provides a USB serial console. In a serial terminal, select the port that appeared for this trial (Windows Device Manager lists it under **Ports**). Use 115200 baud, 8 data bits, no parity, one stop bit and no flow control. Press Enter. At `walleye-server login:` enter `user`, then your trial password. Use `sudo systemctl reboot` to restart, or type `exit` and wait for the login prompt before closing the terminal. Closing the serial window alone can leave you signed in.
 
@@ -266,6 +270,8 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
 
 [小屏 Pixel 2](https://lineageos.github.io/lineage_wiki/devices/walleye/) 关机后，同时按住**音量减和电源键**进入 Fastboot。确认显示 `unlocked`。电脑只连接这台手机，使用可信的数据线。首次 USB 传输未经加密。无需开启 Android 的 USB 调试。
 
+用 `fastboot getvar hw-revision` 可以查看硬件版本。Windows 用户请把 `fastboot` 换成自己电脑上的 `fastboot.exe` 路径。Linux 触控目前只在 MP1 上实测过，部分早期主板的触屏供电接法不同。
+
 下面两条命令**只选一条**。Linux 的 `fastboot` 已经加入搜索路径时，运行第一条。
 
 ```sh
@@ -302,7 +308,7 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 如果看到 **Could not restart**，请先等文件传完，退出其他登录会话再试。也可以登录桌面，保存文件后从控制中心选择 **Power → Restart**。
 
-**交接后一直黑屏时**，先短按一次电源键。已经核实本次 SSH 身份的电脑可以运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。
+**交接后一直黑屏时**，先给桌面留一点启动时间。如果登录页已经运行并自动熄屏，短按一次电源键就能唤醒。已经核实本次 SSH 身份的电脑可以运行 `systemctl status pixel2-graphics` 检查桌面，再用 `sudo systemctl reboot` 退出。
 
 如果手机已经建好账户，还可以通过同一根 USB 线登录串口。Windows 用户在设备管理器的「端口」下找到本次试用新出现的 COM 端口。在串口终端选择这个端口，设置为 115200 波特、8 位数据、无校验、1 位停止位、无流控。按回车，看到 `walleye-server login:` 后输入 `user`，再输入试用密码。运行 `sudo systemctl reboot` 重启。只想退出串口时，请输入 `exit`，等登录提示再次出现再关闭窗口。直接关闭窗口可能保留登录状态。
 
@@ -326,7 +332,9 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 试用 Wi-Fi 时建议保持 USB 连接。实测中，Windows 临时热点有时仍能搜到，却无法重新连上。如果连接超时，可以继续[通过 USB 保存文件](#把试用数据保存到电脑)。家用路由器仍待实测。
 
-**重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**，手机会按原来的启动槽开机。如果最初的 USB 传输在 300 秒内未完成，手机会回到 Fastboot，选择 **Start** 返回原系统。
+**重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**。确认原系统正常开机、原有文件可以打开。
+
+如果最初的 USB 传输与校验在 300 秒内未完成，手机会尝试进入 Fastboot。看到该界面时选择 **Start**，保持原来的启动槽。
 
 ### 本机代理设置
 
