@@ -320,6 +320,8 @@ def validate_es_package(name, item, files, inputs, kit_url):
         filename = f'{name}_{item["version"]}_{item["architecture"]}.deb'
         sources = {"project/kit.tar.gz"}
         sources.update("project/" + n for n in INPUTS["KIT_SOURCES"].get(name, {}))
+        if name == "diag-router":
+            require(filename == "diag-router_0.4.0+git.23c12c1-3_arm64.deb", "Unexpected DIAG router version or architecture")
         if name == "wvkbd":
             require(filename == "wvkbd_0.21-4_arm64.deb", "Unexpected keyboard version or architecture")
     path = "project/debs/" + filename

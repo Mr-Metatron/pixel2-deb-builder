@@ -170,17 +170,17 @@ build_qbootctl() {
 }
 
 build_diag_router() {
-  local commit="23c12c167e93215853af4e59c021551767f6fec8"
-  local ver="0.4.0+git.${commit:0:7}-2"
-  local dir="$WORK/diag"
-  local pkg="$WORK/pkg-diag-router"
-  clone_pinned "https://github.com/linux-msm/diag.git" "$commit" "$dir"
-  install_source_copyright "$pkg" diag-router "https://github.com/linux-msm/diag/tree/$commit" "$dir"
-  make -C "$dir" -j"$(nproc)" prefix=/usr
-  make -C "$dir" prefix=/usr DESTDIR="$pkg" install
-  pack_deb "diag-router" "$ver" "arm64" "$pkg" "libc6, libudev1, libqrtr1" "" \
-    "Qualcomm DIAG router daemon and utilities" \
-    "https://github.com/linux-msm/diag@${commit}"
+  local ci="$SRC/walleye/release-ci"
+  local url sha version
+  url=$(jq -er '."diag-router"["diag-router.tar.gz"].url' "$ci/package-inputs.json")
+  sha=$(jq -er '."diag-router"["diag-router.tar.gz"].sha256' "$ci/package-inputs.json")
+  curl -fsSL "$url" -o "$WORK/diag-router.tar.gz"
+  printf '%s  %s\n' "$sha" "$WORK/diag-router.tar.gz" | sha256sum --check --strict
+  bash "$ci/diag-router/build-deb.sh" "$WORK/diag-router.tar.gz" "$OUT"
+  local files=("$OUT"/diag-router_*_arm64.deb)
+  [[ ${#files[@]} == 1 ]]
+  version=$(dpkg-deb -f "${files[0]}" Version)
+  record_pkg diag-router "$version" arm64 "${files[0]}" "$url+feature-mask.patch"
 }
 
 build_tqftpserv() {

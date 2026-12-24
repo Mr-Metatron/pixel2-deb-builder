@@ -29,19 +29,20 @@ apt-get update --error-on=any
 apt-get install -y --no-install-recommends ca-certificates tzdata curl binutils cpio gpg acl \
     python3-apt python3-yaml mmdebstrap squashfs-tools mkbootimg device-tree-compiler shellcheck e2fsprogs \
     bubblewrap systemd libpam-modules-bin openssl openssh-client gcc libc6-dev unzip kmod \
-    make patch pkg-config libwayland-bin libwayland-dev libxkbcommon-dev libpango1.0-dev scdoc
+    make patch pkg-config libudev-dev libqrtr-dev licensecheck libwayland-bin libwayland-dev libxkbcommon-dev libpango1.0-dev scdoc
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import SNAPSHOT; print(SNAPSHOT)') == "$snapshot" ]]
 [[ $(cd "$ci" && python3 -B -c 'from release_inputs import IMAGE; print(IMAGE)') == "$BUILD_IMAGE" ]]
 (cd "$kit" && python3 -B verification/check-public-tree.py --root /kit)
 (cd "$kit" && python3 -B -m unittest discover -s release-ci/tests -p 'test_*.py')
 (cd "$kit" && python3 -B -m unittest discover -s wizard/tests -p 'test_*.py')
-shellcheck /kit/wvkbd/build-deb.sh "$ci"/*.sh "$ci"/board/*.sh "$kit"/es/*/*.sh
+shellcheck /kit/wvkbd/build-deb.sh "$ci"/*.sh "$ci"/board/*.sh "$ci"/diag-router/*.sh "$kit"/es/*/*.sh
 python3 -B "$ci/release_inputs.py" fetch "$work"
 kernel="$work/debs/$(cd "$ci" && python3 -B -c 'from release_inputs import KERNEL_DEB; print(KERNEL_DEB)')"
 dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > "$work/build-tools.tsv"
 
 bash "$kit/es/board/build.sh" "$work/debs"
 bash "$kit/es/desktop/build.sh" "$work/debs"
+bash "$ci/diag-router/build-deb.sh" "$work/project/diag-router.tar.gz" "$work/debs"
 bash /kit/wvkbd/build-deb.sh "$work/project/wvkbd.tar.gz" "$work/debs"
 python3 -B "$kit/es/proxy/build-deb.py" --output-dir "$work/debs"
 bash "$kit/es/proxy/build-zashboard.sh" "$work/project" "$work/debs"

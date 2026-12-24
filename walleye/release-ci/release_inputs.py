@@ -27,7 +27,8 @@ CI = Path(__file__).resolve().parent
 EXTERNAL = json.loads((CI / "package-inputs.json").read_text())
 PACKAGES = EXTERNAL["packages"]
 GO_INPUTS = json.loads((CI / "go-inputs.json").read_text())
-KIT_SOURCES = {"zashboard-static": EXTERNAL["zashboard"], "wvkbd": EXTERNAL["wvkbd"]}
+KIT_SOURCES = {"zashboard-static": EXTERNAL["zashboard"], "wvkbd": EXTERNAL["wvkbd"],
+               "diag-router": EXTERNAL["diag-router"]}
 KIT_PACKAGES = {"pixel2-walleye-base", "pixel2-embedded-ui", "pixel2-control-center-ui",
                 "pixel2-proxy-stack", *KIT_SOURCES}
 UPSTREAM_SOURCES = [*KIT_SOURCES.values(), *(item["sources"] for item in PACKAGES.values())]

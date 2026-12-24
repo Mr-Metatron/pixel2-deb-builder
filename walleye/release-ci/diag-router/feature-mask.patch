@@ -1,0 +1,20 @@
+Subject: [PATCH] diag-router: send only the initialized feature mask
+
+The original structure had a flexible array and needed two extra bytes.
+linux-msm/diag commit 9c2295cca51d replaced that array with an inline
+32-bit mask. The old allocation size still transmits two uninitialized
+bytes and includes them in the advertised payload length. Match the
+16-byte control message used by the wahoo driver in diag_masks.c.
+Remove this patch once the source already uses the fixed structure size.
+
+--- a/router/diag_cntl.c
++++ b/router/diag_cntl.c
+@@ -499,7 +499,7 @@
+ static void diag_cntl_send_feature_mask(struct peripheral *peripheral, uint32_t mask)
+ {
+ 	struct diag_cntl_cmd_feature *pkt;
+-	size_t len = sizeof(*pkt) + 2;
++	size_t len = sizeof(*pkt);
+ 
+ 	if (peripheral->cntl_fd == -1) {
+ 		warn("Peripheral %s has no control channel. Skipping!\n", peripheral->name);

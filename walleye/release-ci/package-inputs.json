@@ -1,4 +1,10 @@
 {
+  "diag-router": {
+    "diag-router.tar.gz": {
+      "sha256": "eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35",
+      "url": "https://github.com/linux-msm/diag/archive/23c12c167e93215853af4e59c021551767f6fec8.tar.gz"
+    }
+  },
   "packages": {
     "containerd.io": {
       "file": "containerd.io_2.4.2-4~debian.13~trixie_arm64.deb",
@@ -19,18 +25,6 @@
         }
       },
       "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/containerd.io_2.4.2-4~debian.13~trixie_arm64.deb"
-    },
-    "diag-router": {
-      "file": "diag-router_0.4.0+git.23c12c1-2_arm64.deb",
-      "origin": "builder",
-      "sha256": "3b5996559282534549eaee0b9cb873d4e2eece5b14d1b853a307d13245a8c789",
-      "sources": {
-        "diag-router.tar.gz": {
-          "sha256": "eb2b9cbc692aefe67272ace1ff78d0c448b514f3785248b1a81655aa5f3c9a35",
-          "url": "https://github.com/linux-msm/diag/archive/23c12c167e93215853af4e59c021551767f6fec8.tar.gz"
-        }
-      },
-      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/diag-router_0.4.0+git.23c12c1-2_arm64.deb"
     },
     "docker-buildx-plugin": {
       "file": "docker-buildx-plugin_0.39.1-1~debian.13~trixie_arm64.deb",
