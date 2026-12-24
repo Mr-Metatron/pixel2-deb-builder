@@ -72,6 +72,13 @@ sed -i -E "s/^([^:]+:[^:]*:)[0-9]+:/\\1$epoch_day:/" "$root/etc/shadow"
 find "$root/var/cache/apt" "$root/var/lib/apt/lists" "$root/var/log" -type f -delete
 setfacl -bk "$root/var/log/journal"
 find "$root/usr" -type f -name '*.pyc' -delete
+# First-login clients share Python and GObject bindings on a read-only image.
+# Match mksquashfs -all-time so Python accepts the bytecode after packaging.
+modules=(/usr/lib/python3.13 /usr/lib/python3/dist-packages/gi)
+for path in "${modules[@]}"; do
+    find "$root$path" -type f -name '*.py' -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+done
+chroot "$root" /usr/bin/python3 -IB -m compileall -q --invalidation-mode timestamp "${modules[@]}"
 find "$root/var/cache/fontconfig" -type f -delete
 rm "$root/etc/apt/apt.conf.d/99mmdebstrap"
 touch -d "@$SOURCE_DATE_EPOCH" "$root/usr/lib/clock-epoch"
