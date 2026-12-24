@@ -98,7 +98,7 @@ Most routers assign an address automatically. If your network requires a fixed a
 
 To leave a network, select the **Connected** row and tap **Disconnect**. This ends Wi-Fi connections, including any remote shell using that link. USB stays available. New personal Wi-Fi connections use a [volatile NetworkManager profile](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html). Disconnecting removes that profile, including the password and any manual address. **Open** indicates a network without Wi-Fi encryption. Networks that need enterprise credentials require a profile set up outside this panel.
 
-Keep USB connected when trying Wi-Fi. A temporary Windows hotspot sometimes stayed in the list even when the phone could no longer rejoin. You can [save files over USB](#save-your-work) if a connection times out. Home routers still need testing.
+If you see **No reply from the network**, check that the hotspot or router is still available and tap **Refresh**. A Windows Wi-Fi Direct hotspot can stay visible when it is not responding. If the phone joins but gets no address, check whether the router assigns addresses automatically. Keep USB connected so you can [save files](#save-your-work) even when Wi-Fi is unavailable.
 
 ### Local proxy settings
 
@@ -339,13 +339,15 @@ python3 walleye/pixel2-linux-wizard.py --lang zh start --fastboot /mnt/c/platfor
 
 在控制中心打开 **Network**。**Docker** 旁的绿点表示 Docker 服务正在运行。**LXC** 旁的绿点表示 LXC 启动服务和网桥服务都已启用。查看应用时，请使用它自己的地址和端口。
 
-**首次连接 Wi-Fi。** 点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。等待时可以点 **Cancel** 取消。中途关闭面板后，重新打开 Wi-Fi 就能查看结果。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
+### 首次连接 Wi-Fi
+
+点按右上角的控制中心，依次选择 **Network → Wi-Fi**。找不到网络时点按 **Refresh**。确认名称和加密方式，在手机上输入 Wi-Fi 密码，点按 **Connect**。等待时可以点 **Cancel** 取消。中途关闭面板后，重新打开 Wi-Fi 就能查看结果。连接成功后会回到网络详情页，那里可以查看网络名称和分配到的地址。电脑仍可通过 USB 连接手机。
 
 多数路由器会自动分配地址。如果网络需要固定地址，请在连接前勾选 **Manual IPv4**，填写为这台手机分配的地址和前缀长度。按需填写网关和 DNS 服务器。网关留空时，手机只通过这个网络访问局域网。请勿使用其他设备的地址。
 
 点按标有 **Connected** 的网络，再选择 **Disconnect** 即可断开。通过这个网络连接的远程终端也会断开，USB 仍可使用。控制中心为新加入的个人网络创建临时配置，断开后会删除密码和手动填写的地址。标为 **Open** 的网络没有 Wi-Fi 加密。需要企业认证的网络，请先在控制中心以外配置。
 
-试用 Wi-Fi 时建议保持 USB 连接。实测中，Windows 临时热点有时仍能搜到，却无法重新连上。如果连接超时，可以继续[通过 USB 保存文件](#把试用数据保存到电脑)。家用路由器仍待实测。
+看到 **No reply from the network** 时，请先确认热点或路由器仍在工作，再点按 **Refresh**。Windows 临时热点有时仍会出现在列表里，却没有回应。如果已连上 Wi-Fi 但没拿到地址，请检查路由器是否会自动分配地址。建议保持 USB 连接，方便随时[把文件保存到电脑](#把试用数据保存到电脑)。
 
 **重启会清除试用期间的文件、容器和数据卷。** 请先按下方步骤保存需要的内容。退出时，在控制中心选择 **Power → Restart → Restart**。确认原系统正常开机、原有文件可以打开。
 

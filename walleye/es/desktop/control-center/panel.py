@@ -926,7 +926,7 @@ class Panel(Gtk.ApplicationWindow):
             self.wifi_list.set_sensitive(True)
             self.scan_button.set_label("Refresh")
             self.scan_button.set_sensitive(True)
-            if isinstance(future.exception(), wifi.AddressError):
+            if isinstance(future.exception(), wifi.JoinError):
                 self.wifi_notice = str(future.exception())
             elif isinstance(future.exception(), TimeoutError):
                 self.wifi_notice = "Wi-Fi timed out. Check the network and try again."

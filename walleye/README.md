@@ -24,7 +24,7 @@ To leave before signing in, choose **Exit trial → Restart**. The startup trans
 
 **Keep USB connected and save early.** On battery, the phone may shut down at 20% or if voltage drops too low. Shutdown clears trial data. If the cable comes loose, reconnect it and [check the same session](wizard/README.md#connect-after-login).
 
-**Connection note.** A temporary Windows Wi-Fi Direct network sometimes remained visible while connection attempts failed. USB access still works without Wi-Fi. Home routers and native Linux USB still need testing. On some boots the modem restarted once and recovered while the phone stayed up.
+**Connections.** Most Wi-Fi networks assign an address automatically. For a fixed address, use [Manual IPv4](wizard/README.md#first-wi-fi-connection). Testing on one MP1 phone covered a local WPA2 network with a fixed address and a temporary Windows Wi-Fi Direct hotspot with automatic addressing. If a hotspot stops replying, USB access still works. Native Linux USB needs separate testing. Earlier trials sometimes saw the modem restart once during startup and recover while the phone stayed up.
 
 ## 中文说明
 
@@ -48,7 +48,7 @@ To leave before signing in, choose **Exit trial → Restart**. The startup trans
 
 **保持 USB 连接，及时保存文件。** 只用电池供电时，电量降到 20% 或电压过低都可能触发关机，试用数据会随之清除。如果数据线松脱，请插好后[重新连接本次试用](wizard/README.md#用电脑连接手机)。
 
-**连接情况。** 实测中，Windows 临时 Wi-Fi Direct 热点有时能搜到却连不上。此时仍可通过 USB 连接和保存。家用路由器和原生 Linux 电脑的 USB 连接仍待实测。部分试用在开机时出现过基带重启，随后自行恢复，手机保持运行。
+**连接情况。** Wi-Fi 默认自动获取地址。需要固定地址时，请使用 [Manual IPv4](wizard/README.md#首次连接-wi-fi)。已在一台 MP1 手机上试过固定地址的 WPA2 局域网和自动分配地址的 Windows 临时热点。热点没有回应时，仍可通过 USB 连接和保存。原生 Linux 电脑的 USB 连接还需单独实测。早期试用中，部分启动出现过一次基带重启，随后自行恢复，手机保持运行。
 
 ## Sources
 

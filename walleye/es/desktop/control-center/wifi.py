@@ -28,8 +28,8 @@ class Network:
     connected: bool
 
 
-class AddressError(RuntimeError):
-    """The link came up, but NetworkManager could not configure an address."""
+class JoinError(RuntimeError):
+    """An actionable connection failure safe to display in the panel."""
 
 
 @dataclass(frozen=True)
@@ -226,12 +226,14 @@ async def set_connection(client, device, network, password, cancel, manual=None)
     if state is None:
         return False
     if state != NM.ActiveConnectionState.ACTIVATED:
+        reason = device.get_state_reason()
+        if reason == NM.DeviceStateReason.SSID_NOT_FOUND:
+            raise JoinError("No reply from the network. Check the hotspot or router, then tap Refresh.")
         if (active.get_state_reason() == NM.ActiveConnectionStateReason.IP_CONFIG_INVALID or
-                device.get_state_reason() in (NM.DeviceStateReason.IP_CONFIG_UNAVAILABLE,
-                                              NM.DeviceStateReason.DHCP_FAILED)):
+                reason in (NM.DeviceStateReason.IP_CONFIG_UNAVAILABLE, NM.DeviceStateReason.DHCP_FAILED)):
             if manual:
-                raise AddressError("Could not use that address. Check the address and prefix.")
-            raise AddressError("Wi-Fi joined, but no IP address was assigned. Check DHCP or use Manual IPv4.")
+                raise JoinError("Could not use that address. Check the address and prefix.")
+            raise JoinError("Wi-Fi joined, but no IP address was assigned. Check DHCP or use Manual IPv4.")
         raise RuntimeError("Wi-Fi connection failed.")
     return True
 
