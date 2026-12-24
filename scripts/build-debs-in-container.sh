@@ -37,7 +37,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   build-essential ccache ca-certificates curl dpkg-dev file gettext git gzip \
   libcairo2-dev libgtk-3-dev libjson-c-dev liblzma-dev libnl-genl-3-dev libnl-route-3-dev \
-  libpango1.0-dev libqrtr-dev libsystemd-dev licensecheck \
+  jq libpango1.0-dev libqrtr-dev libsystemd-dev licensecheck \
   libudev-dev libwayland-bin libwayland-dev libwebkit2gtk-4.1-dev libxkbcommon-dev \
   libxml2-dev libzstd-dev linux-libc-dev meson ninja-build patch pkg-config \
   python3 scdoc systemd-dev unzip wayland-protocols xz-utils
@@ -248,37 +248,17 @@ build_badwolf() {
 }
 
 build_wvkbd() {
-  local tag="v0.21"
-  local ver="0.21-3"
-  local url="https://github.com/jjsullivan5196/wvkbd/archive/refs/tags/${tag}.tar.gz"
-  local dir="$WORK/wvkbd"
-  local pkg="$WORK/pkg-wvkbd"
-  mkdir -p "$dir"
+  local pins="$SRC/walleye/release-ci/package-inputs.json"
+  local url sha version
+  url=$(jq -er '.wvkbd["wvkbd.tar.gz"].url' "$pins")
+  sha=$(jq -er '.wvkbd["wvkbd.tar.gz"].sha256' "$pins")
   curl -fsSL "$url" -o "$WORK/wvkbd.tar.gz"
-  tar -xzf "$WORK/wvkbd.tar.gz" -C "$dir" --strip-components=1
-  install -m 0644 "$SRC"/wvkbd/{config.pixel2.h,layout.pixel2.h,login-keys.h} "$dir/"
-  # The desktop Latin keymap uses standard US shifted punctuation.
-  cp "$dir/keymap.deskintl.h" "$dir/keymap.pixel2.h"
-  patch -d "$dir" -p1 < "$SRC/patches/wvkbd-pixel2.patch"
-  make -C "$dir" -j"$(nproc)" LAYOUT=mobintl PREFIX=/usr
-  make -C "$dir" LAYOUT=mobintl PREFIX=/usr DESTDIR="$pkg" install
-  make -C "$dir" LAYOUT=pixel2 build-pixel2/config.h
-  make -C "$dir" -j"$(nproc)" LAYOUT=pixel2 PREFIX=/usr DESTDIR="$pkg" install
-
-  local pixel2="$pkg/usr/bin/wvkbd-pixel2"
-  test "$("$pixel2" -l login,login_special --list-layers)" = $'login\nlogin_special'
-  test "$("$pixel2" -l full,special --list-layers)" = $'full\nspecial'
-  test "$("$pixel2" -l full,special --layers full,special \
-    --landscape-layers full,special -H 250 -L 150 --hidden --no-popup \
-    --bg 000000 --fg 222222 --fg-sp 333333 --press 444444 --press-sp 555555 \
-    --text ffffff --text-sp eeeeee --list-layers)" = $'full\nspecial'
-  install -Dm 0644 "$dir/COPYING" "$pkg/usr/share/doc/wvkbd/copyright"
-  install -m 0644 "$dir/LICENSE" "$dir/COPYING_WESTON" "$pkg/usr/share/doc/wvkbd/"
-  pack_deb "wvkbd" "$ver" "arm64" "$pkg" \
-    "libc6, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libwayland-client0, libxkbcommon0" \
-    $'Provides: wvkbd\nReplaces: wvkbd' \
-    "Wayland on-screen keyboard with mobintl, terminal and login layouts" \
-    "$url+pixel2-layout+wvkbd-pixel2.patch"
+  printf '%s  %s\n' "$sha" "$WORK/wvkbd.tar.gz" | sha256sum --check --strict
+  bash "$SRC/wvkbd/build-deb.sh" "$WORK/wvkbd.tar.gz" "$OUT"
+  local files=("$OUT"/wvkbd_*_arm64.deb)
+  [[ ${#files[@]} == 1 ]]
+  version=$(dpkg-deb -f "${files[0]}" Version)
+  record_pkg wvkbd "$version" arm64 "${files[0]}" "$url+pixel2-layout+wvkbd-pixel2.patch"
 }
 
 build_gtklock_virtkb_module() {

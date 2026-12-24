@@ -81,3 +81,31 @@
  void kbd_init(struct kbd *kb, struct layout *layouts,
                char *layer_names_list, char *landscape_layer_names_list);
  void kbd_init_layout(struct layout *l, uint32_t width, uint32_t height);
+--- a/keyboard.c
++++ b/keyboard.c
+@@ -326,8 +326,13 @@
+                                             WL_KEYBOARD_KEY_STATE_RELEASED);
+             }
+         }
+
++        /* Symbol keys can press modifiers that are not latched in kb->mods. */
++        uint32_t forced = kb->last_press->code_mod & ~kb->mods;
++        if (forced)
++            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, forced, WL_KEYBOARD_KEY_STATE_RELEASED);
++
+         if (unlatch_shift) {
+             if (kb->debug) fprintf(stderr, "unlatch shift");
+             kb->mods ^= Shift;
+             zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
+@@ -348,9 +353,10 @@
+             kb->mods ^= AltGr;
+             zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, AltGr, WL_KEYBOARD_KEY_STATE_RELEASED);
+         }
+
+-        if (unlatch_shift||unlatch_ctrl||unlatch_alt||unlatch_super||unlatch_altgr||unlatch_tab) {
++        if (forced || unlatch_shift || unlatch_ctrl || unlatch_alt ||
++            unlatch_super || unlatch_altgr || unlatch_tab) {
+             zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
+         }
+
+         if (kb->compose >= 2) {

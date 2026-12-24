@@ -319,8 +319,9 @@ def validate_es_package(name, item, files, inputs, kit_url):
                 and item["binary_url"] == kit_url, "Unexpected locally built package: " + name)
         filename = f'{name}_{item["version"]}_{item["architecture"]}.deb'
         sources = {"project/kit.tar.gz"}
-        if name == "zashboard-static":
-            sources.update("project/" + n for n in INPUTS["EXTERNAL"]["zashboard"])
+        sources.update("project/" + n for n in INPUTS["KIT_SOURCES"].get(name, {}))
+        if name == "wvkbd":
+            require(filename == "wvkbd_0.21-4_arm64.deb", "Unexpected keyboard version or architecture")
     path = "project/debs/" + filename
     require(set(item["sources"]) == sources and path in files and files[path] == {
         "url": item["binary_url"], "sha256": item["sha256"]}, "Wrong package record: " + name)
@@ -349,8 +350,8 @@ def validate_inventory(doc, profile):
         require(packages.keys() == expected, "ES inventory differs from the selected software")
         kit = doc["upstreams"]["kit"]
         kit_url = kit["url"] + "/tree/" + kit["commit"]
-        for item in [*INPUTS["PACKAGES"].values(), {"sources": INPUTS["EXTERNAL"]["zashboard"]}]:
-            for filename, record in item["sources"].items():
+        for sources in INPUTS["UPSTREAM_SOURCES"]:
+            for filename, record in sources.items():
                 require(doc["source_files"]["project/" + filename] == record, "Unexpected source: " + filename)
         for modules in INPUTS["GO_INPUTS"].values():
             for filename, record in modules.items():

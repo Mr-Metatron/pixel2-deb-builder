@@ -7,7 +7,7 @@ import re
 import sys
 
 TEXT_TYPES = {".py", ".sh", ".S", ".dts", ".yml", ".md", ".json", ".config", ".service"}
-TEXT_TYPES.update({".c", ".conf", ".css", ".env", ".html", ".ini", ".js", ".jsonc", ".link",
+TEXT_TYPES.update({".c", ".h", ".patch", ".conf", ".css", ".env", ".html", ".ini", ".js", ".jsonc", ".link",
                    ".rules", ".timer", ".toml", ".txt", ".ui", ".yaml"})
 TEXT_NAMES = {"LICENSE", "COPYING", "config", "control", "copyright", "environments",
               "postinst", "postrm", "preinst", "prerm"}

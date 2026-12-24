@@ -77,7 +77,7 @@ jobs:
           [[ $(git rev-parse "$GITHUB_SHA^{commit}") == "$commit" ]]
           mkdir -p "$RUNNER_TEMP"/walleye/{kit,work,release}
           git archive --format=tar "$commit" -- \
-            .github/workflows/build-public-release.yml walleye \
+            .github/workflows/build-public-release.yml walleye wvkbd patches/wvkbd-pixel2.patch \
             | gzip -n > "$RUNNER_TEMP/walleye/work/kit.tar.gz"
           tar -xzf "$RUNNER_TEMP/walleye/work/kit.tar.gz" -C "$RUNNER_TEMP/walleye/kit"
           printf 'KIT_COMMIT=%s\nSOURCE_DATE_EPOCH=%s\n' "$commit" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"

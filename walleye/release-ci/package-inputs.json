@@ -198,18 +198,12 @@
         }
       },
       "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/tqftpserv_1.1.1+walleye1-2_arm64.deb"
-    },
-    "wvkbd": {
-      "file": "wvkbd_0.21-3_arm64.deb",
-      "origin": "builder",
-      "sha256": "96705b7d9a2660c67582eef4676d9945d7e6599c2ad9b655c85617ae99c0da7b",
-      "sources": {
-        "wvkbd.tar.gz": {
-          "sha256": "2b8cc2201ca9f334f322a3d675f9290b9b18bed8d7a12bdd5f9766cc9a21ad05",
-          "url": "https://github.com/jjsullivan5196/wvkbd/archive/f7e9ea3a7565decd0d120861c1cb36a7b6836244.tar.gz"
-        }
-      },
-      "url": "https://mr-metatron.github.io/pixel2-deb-builder/pool/main/wvkbd_0.21-3_arm64.deb"
+    }
+  },
+  "wvkbd": {
+    "wvkbd.tar.gz": {
+      "sha256": "2b8cc2201ca9f334f322a3d675f9290b9b18bed8d7a12bdd5f9766cc9a21ad05",
+      "url": "https://github.com/jjsullivan5196/wvkbd/archive/f7e9ea3a7565decd0d120861c1cb36a7b6836244.tar.gz"
     }
   },
   "zashboard": {

@@ -27,8 +27,10 @@ CI = Path(__file__).resolve().parent
 EXTERNAL = json.loads((CI / "package-inputs.json").read_text())
 PACKAGES = EXTERNAL["packages"]
 GO_INPUTS = json.loads((CI / "go-inputs.json").read_text())
+KIT_SOURCES = {"zashboard-static": EXTERNAL["zashboard"], "wvkbd": EXTERNAL["wvkbd"]}
 KIT_PACKAGES = {"pixel2-walleye-base", "pixel2-embedded-ui", "pixel2-control-center-ui",
-                "pixel2-proxy-stack", "zashboard-static"}
+                "pixel2-proxy-stack", *KIT_SOURCES}
+UPSTREAM_SOURCES = [*KIT_SOURCES.values(), *(item["sources"] for item in PACKAGES.values())]
 DEBIAN = dict(line.split("=", 1) for line in (CI / "debian-packages.txt").read_text().splitlines())
 KERNEL_SOURCES = {
     "linux-6.18.64.tar.xz": ("https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.64.tar.xz",
@@ -87,12 +89,13 @@ def fetch(work):
     kernel_url = f"https://api.github.com/repos/Mr-Metatron/pixel2-deb-builder/releases/assets/{KERNEL_INPUT['asset_id']}"
     files["project/debs/" + KERNEL_DEB] = dict(url=kernel_url, sha256=KERNEL_INPUT["sha256"])
     (work / "debs" / KERNEL_DEB).hardlink_to(kernel)
-    sources = dict(EXTERNAL["zashboard"])
+    sources = {}
     for item in PACKAGES.values():
         filename = item["file"]
         get("debs/" + filename, item["url"], item["sha256"])
         (work / "debs" / filename).hardlink_to(project / "debs" / filename)
-        for name, source in item["sources"].items():
+    for records in UPSTREAM_SOURCES:
+        for name, source in records.items():
             if sources.setdefault(name, source) != source:
                 raise ValueError("Conflicting download records: " + name)
     for name, record in sources.items():
@@ -167,8 +170,7 @@ def inventory(work, root, profile):
                 filename = f"{name}_{version}_{arch}.deb"
                 origin = "release-kit"
                 sources = ["project/kit.tar.gz"]
-                if name == "zashboard-static":
-                    sources += ["project/" + n for n in EXTERNAL["zashboard"]]
+                sources += ["project/" + n for n in KIT_SOURCES.get(name, {})]
             elif name in PACKAGES:
                 item = PACKAGES[name]
                 filename = item["file"]
