@@ -129,7 +129,7 @@
       "sha256": "fd0f92898337f65fb6a54cfac7fa507d3b2844724245af9bd9688981fefff930"
     }
   ],
-  "deb_version": "6.18.64-1+esnext5.2",
+  "deb_version": "6.18.64-1+esnext5.3",
   "gfx_regulator": {
     "path": "configs/candidates/msm8998-gfx-vdd.c",
     "sha256": "48bb9bc94e57544e4d5dfa7f7880e2df38d47fb4be8d457f5617ffd8a62086cb"
@@ -232,7 +232,7 @@
     },
     {
       "path": "patches/0217-ath10k-wcn3990-key-completion.patch",
-      "sha256": "5dac0043058d7037c73cba646ff5984ff9bfced3438303f38270c88a8abe7fa6",
+      "sha256": "88325e230c15f278b1c6ad1435612cd2be97f8a8ce578b0a329863918a415b7f",
       "stage": "kernel"
     },
     {

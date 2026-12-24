@@ -7,7 +7,9 @@ for an HTT security indication adds a timeout on every disconnect.
 Use the WMI completion for WCN3990. Match the serialized operation to
 its virtual device, peer and slot, and propagate a firmware failure.
 Continue processing HTT indications for receive state. Leave the
-completion path of other hardware unchanged. Log authentication frame
+completion path of other hardware unchanged. On a failed disable,
+release the matching peer reference since mac80211 retires the key
+even when the device reports an error. Log authentication frame
 completion codes under the existing WMI debug mask, without payloads.
 
 Related upstream proposal by Tomas Paukrt (v3, 2026-12-23):
@@ -53,7 +55,7 @@ index afe448de..ead9f502 100644
  	}
  	case HTT_T2H_MSG_TYPE_RX_FRAG_IND: {
 diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
-index d7fdd2c6..910976b9 100644
+index d7fdd2c6..1a358f0b 100644
 --- a/drivers/net/wireless/ath/ath10k/mac.c
 +++ b/drivers/net/wireless/ath/ath10k/mac.c
 @@ -320,20 +320,37 @@ static int ath10k_install_key(struct ath10k_vif *arvif,
@@ -102,6 +104,22 @@ index d7fdd2c6..910976b9 100644
  }
  
  static int ath10k_install_peer_wep_keys(struct ath10k_vif *arvif,
+@@ -6745,6 +6762,15 @@ static int ath10k_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
+ 					  ar->wmi.peer_param->authorize, 1);
+ 
+ exit:
++	/* mac80211 frees the disabled key even if the firmware failed. */
++	if (ret && cmd == DISABLE_KEY && ar->hw_rev == ATH10K_HW_WCN3990) {
++		spin_lock_bh(&ar->data_lock);
++		peer = ath10k_peer_find(ar, arvif->vdev_id, peer_addr);
++		if (peer && peer->keys[key->keyidx] == key)
++			peer->keys[key->keyidx] = NULL;
++		spin_unlock_bh(&ar->data_lock);
++	}
++
+ 	mutex_unlock(&ar->conf_mutex);
+ 	return ret;
+ }
 diff --git a/drivers/net/wireless/ath/ath10k/wmi-tlv.c b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
 index ba1294c8..3dafebb2 100644
 --- a/drivers/net/wireless/ath/ath10k/wmi-tlv.c
