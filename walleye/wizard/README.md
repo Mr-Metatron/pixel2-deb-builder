@@ -8,10 +8,10 @@
 
 ## Prepare on your computer
 
-Use Linux or WSL 2, Python 3.11 or later and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). On Ubuntu 24.04 or Debian 13, install the host tools once.
+Use Linux or WSL 2, Python 3.11 or later and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Keep 1 GiB free for preparation after downloading and unzipping the files. On Ubuntu 24.04 or Debian 13, install the host tools once.
 
 ```sh
-sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools
+sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
 ```
 
 Work in a **new, empty folder** under your Linux home directory. In WSL 2, keep the extracted files and `session/` under `~/` so SSH key permissions work. From the directory containing the downloaded trial ZIP, run the following. If the destination already exists, choose a new name for it in all three lines.
@@ -35,7 +35,7 @@ Check that all five files report `OK`. The wizard checks your local firmware bef
 The wizard generates an SSH key pair in `session/`. Keep this folder private on your computer. Only the public key goes to the phone. For another trial, use a new `--work-dir` throughout.
 
 - Already extracted the Google download? Replace `--factory-zip` and its path with `--factory-dir ./walleye-rp1a.201005.004.a1`. Leave the image ZIP inside intact.
-- For offline preparation, use `--atheros-firmware` with the [local file](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
+- For offline preparation, use `--atheros-firmware` with a [local `firmware-5.bin` or `firmware-5.bin.zst`](../byof-firmware-extractor/README.md) in place of `--fetch-wifi`. With `--firmware-dir` the complete tree already supplies Wi-Fi firmware.
 - Use `--authorized-key ./es-key.pub` to supply your own key, `--timezone Asia/Shanghai` for local time or `--password-file` for a private single-line file with mode 600. The default time zone is UTC. Choose a city name such as `America/Los_Angeles` in place of an older alias like `US/Pacific`. `prepare` and `send --dry-run` work without a phone.
 
 ## Start from Android
@@ -233,10 +233,10 @@ Wait for **Saved** and open the file on your computer. For an archive, inspect i
 
 ### 第一步　准备电脑
 
-使用 Linux 或 WSL 2 和 [Android 平台工具](https://developer.android.com/tools/releases/platform-tools)。在 Ubuntu 24.04 或 Debian 13 中安装依赖，只需要一次。
+使用 Linux 或 WSL 2 和 [Android 平台工具](https://developer.android.com/tools/releases/platform-tools)。下载和解压后，请再预留 1 GiB 空间。在 Ubuntu 24.04 或 Debian 13 中安装依赖，只需要一次。
 
 ```sh
-sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools
+sudo apt install python3 unzip openssl openssh-client iproute2 android-sdk-libsparse-utils e2fsprogs mtools curl zstd
 ```
 
 在 Linux 主目录新建空文件夹，避免与其他版本混在一起。WSL 2 也请把解压后的文件和 `session/` 放在 `~/` 下，确保 SSH 私钥权限生效。在下载试用 ZIP 的目录里执行以下命令。如果目标目录已经存在，请把三行里的 `pixel2-es` 都改成同一个新目录名，压缩包的文件名保持原样。
@@ -261,7 +261,9 @@ python3 walleye/pixel2-linux-wizard.py --lang zh prepare --fetch-wifi \
 
 向导会生成本次 SSH 密钥。请将私人目录 `session/` 留在自己的电脑上。只想检查发送文件时，可以运行 `python3 walleye/pixel2-linux-wizard.py send --dry-run`。
 
-原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。没有网络时，可用 `--atheros-firmware` 指定[已经备好的 Wi-Fi 固件](../byof-firmware-extractor/README.md)代替 `--fetch-wifi`。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
+原厂包已经解压过时，把 `--factory-zip` 和后面的路径一起替换成 `--factory-dir ./walleye-rp1a.201005.004.a1`，里面的 ZIP 保持原样。再次准备时，为两步指定同一个新目录，例如 `--work-dir session2`。
+
+**Wi-Fi 固件下载失败时**，可提前[准备本地固件](../byof-firmware-extractor/README.md#中文)。把 `--fetch-wifi` 换成 `--atheros-firmware ./firmware-5.bin`。Ubuntu 上已有的 `firmware-5.bin.zst` 也可以直接指定。
 
 ### 第二步　从手机内存启动
 

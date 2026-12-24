@@ -79,6 +79,9 @@ def prepare(args, tr):
         raise SystemExit(tr(f"{work} already exists. Pick a new folder, e.g. --work-dir session2, for every step.",
                             f"{work} 已存在。请在本次命令和后续步骤中指定新目录，例如 --work-dir session2。"))
     tools = prepare_tools(args, tr)
+    if args.factory_zip and args.factory_zip.is_dir():
+        raise SystemExit(tr("For an extracted Google factory image, use --factory-dir instead of --factory-zip.",
+                            "选中的是已解压的原厂目录，请把 --factory-zip 改成 --factory-dir。"))
     if args.factory_zip and not args.factory_zip.is_file():
         raise SystemExit(tr(f"Cannot find the Google factory ZIP at {args.factory_zip.absolute()}. "
                             "Set --factory-zip to the path of the original download.",
@@ -105,7 +108,7 @@ def prepare(args, tr):
             raise SystemExit(tr("Use --work-dir under your Linux home folder to keep SSH keys private.",
                                 "这里无法限制 SSH 私钥的访问权限，请使用 Linux 主目录下的新目录，例如 --work-dir ~/pixel2-session。"))
         print(tr("Checking the owner's firmware…", "正在核对机主提供的固件…"), flush=True)
-        stage_firmware(args, root, scratch, tools)
+        stage_firmware(args, root, scratch, tools, tr)
         if hashed is None:
             hashed = password_hash(read_password(None, tr))
         if key is None:
@@ -199,7 +202,7 @@ def main():
     sources.add_argument("--firmware-dir", type=Path, help="Complete ES firmware tree with usr/ · 已备齐的固件树")
     prepare_cmd.add_argument("--modem-dir", type=Path, help="Extracted modem root · 已解包的 modem 根目录")
     wifi = prepare_cmd.add_mutually_exclusive_group()
-    wifi.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin")
+    wifi.add_argument("--atheros-firmware", type=Path, help="WCN3990 hw1.0 firmware-5.bin or firmware-5.bin.zst")
     wifi.add_argument("--fetch-wifi", action="store_true",
                       help="Fetch firmware-5.bin from linux-firmware · 从上游下载 Wi-Fi 固件")
     prepare_cmd.add_argument("--authorized-key", type=Path, help="Use an existing SSH public key · 使用已有 SSH 公钥")

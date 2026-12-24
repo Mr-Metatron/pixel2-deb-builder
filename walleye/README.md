@@ -10,7 +10,7 @@
 
 ## Try it
 
-**Download just `pixel2-es-v1.0-android-trial.zip` for the trial.** Use Linux or Windows with WSL 2, Python 3.11 or later, and Fastboot. Allow about 3 GiB of temporary space in addition to the downloads and extracted files. Check the five files using `download/SHA256SUMS.txt` inside the ZIP. The separate images, checksums and source volumes are for verification and rebuilding.
+**Download just `pixel2-es-v1.0-android-trial.zip` for the trial.** Use Linux or Windows with WSL 2, Python 3.11 or later, and Fastboot. Allow 1 GiB of temporary space in addition to the downloads and extracted files. Check the five files using `download/SHA256SUMS.txt` inside the ZIP. The separate images, checksums and source volumes are for verification and rebuilding.
 
 **Charge before starting.** The desktop needs at least 30% battery and a battery temperature of 0 °C to below 42 °C. Leave a margin for startup. Fastboot can accept the boot image before these desktop conditions are met. The USB tests used Windows networking with WSL 2.
 
@@ -32,7 +32,7 @@ To leave before signing in, choose **Exit trial → Restart**. The startup trans
 
 **引导程序未解锁时请停止。[解锁会清空手机数据](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking)。** 向导从内存启动，不会解锁、刷写分区或切换启动槽。随包的 DTBO 文件留在电脑上即可。
 
-**试用只需下载一个附件 `pixel2-es-v1.0-android-trial.zip`。** 电脑需使用 Linux 或 Windows + WSL 2，准备 Python 3.11 或更高版本及 Fastboot。除了下载和解压的文件，另预留约 3 GiB 临时空间。用 ZIP 内的 `download/SHA256SUMS.txt` 核对五个文件。其他附件供复核和重建使用。
+**试用只需下载一个附件 `pixel2-es-v1.0-android-trial.zip`。** 电脑需使用 Linux 或 Windows + WSL 2，准备 Python 3.11 或更高版本及 Fastboot。除了下载和解压的文件，另预留 1 GiB 临时空间。用 ZIP 内的 `download/SHA256SUMS.txt` 核对五个文件。其他附件供复核和重建使用。
 
 **先给手机充好电。** 桌面启动时需至少 30% 电量，电池温度不低于 0 ℃ 且低于 42 ℃。请为开机耗电留出余量。Fastboot 允许启动时，桌面仍可能因电量或温度不合适而无法显示。实测环境是 Windows 管理 USB 网络、WSL 2 运行向导。
 

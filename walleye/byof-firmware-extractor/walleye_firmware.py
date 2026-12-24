@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Prepare an owner's local firmware for the Debian 13 Pixel 2 server."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -9,7 +10,6 @@ import posixpath
 import shlex
 import shutil
 import subprocess
-from urllib.request import urlopen
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +25,7 @@ def load_catalog():
 def run_reader(argv, description):
     p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "LC_ALL": "C"})
     if p.returncode:
-        raise ValueError(f"{description}. {p.stderr.decode(errors='replace').strip()}")
+        raise SystemExit(f"{description}\n{p.stderr.decode(errors='replace').strip()}")
     return p.stdout
 
 
@@ -58,6 +58,9 @@ def select_member(archive, names):
 
 def copy_member(archive, member, dest):
     # The output name is assigned by this tool, never by the ZIP member.
+    if shutil.disk_usage(dest.parent).free < member.file_size:
+        raise SystemExit("Not enough space for the factory images. Allow 1 GiB in the session folder.\n"
+                         "原厂镜像解压空间不足，请在试用目录所在的磁盘上预留 1 GiB。")
     with archive.open(member) as source, dest.open("xb") as output:
         shutil.copyfileobj(source, output, 1 << 20)
 
@@ -69,7 +72,9 @@ def raw_image(image, tools):
         return image
     raw = image.with_suffix(".raw")
     run_reader([tools["simg2img"], image, raw],
-               "Cannot convert Android sparse image " + image.name)
+               "Cannot expand vendor.img. Check the file and available disk space.\n"
+               "无法展开 vendor.img，请检查原厂文件和剩余空间。")
+    image.unlink()
     return raw
 
 
@@ -98,10 +103,15 @@ def factory_inner_name(catalog):
 
 
 def required_tools(args):
-    """The supported factory ZIP ships a sparse vendor image. Unpacked files need no tools."""
+    """Select only tools needed for the owner's chosen inputs."""
+    packages = {}
+    if args.fetch_wifi:
+        packages["curl"] = "curl"
+    if args.atheros_firmware and args.atheros_firmware.suffix == ".zst":
+        packages["zstd"] = "zstd"
     if not (args.factory_zip or args.factory_dir):
-        return {}
-    packages = {"debugfs": "e2fsprogs", "mtype": "mtools"}
+        return packages
+    packages.update(debugfs="e2fsprogs", mtype="mtools")
     if args.factory_dir:
         inner = args.factory_dir / factory_inner_name(load_catalog())
         if inner.is_file():
@@ -112,6 +122,7 @@ def required_tools(args):
     return packages
 
 
+@contextmanager
 def factory_images(args, catalog, work):
     """Open the same Android 11 inputs from the original ZIP or its extracted folder."""
     inner_name = factory_inner_name(catalog)
@@ -122,27 +133,26 @@ def factory_images(args, catalog, work):
         if not images.is_file() or not radio.is_file():
             raise SystemExit(f"Select the folder containing {inner_name} and {radio_name}. "
                              "请选择包含这两个文件的原厂镜像目录。")
-        return images, radio
+        yield images, radio
+        return
 
     with args.factory_zip.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != catalog["factory_sha256"]:
             raise SystemExit(f"Check the Google ZIP for walleye {catalog['build']} and let the download finish.\n"
                              f"请确认选中了小屏 Pixel 2（walleye）的 {catalog['build']} 原厂 ZIP，且文件已下载完整。")
-    images = work / "images.zip"
     radio = work / "radio.img"
     with ZipFile(args.factory_zip) as outer:
-        copy_member(outer, select_member(outer, {inner_name}), images)
         copy_member(outer, select_member(outer, {radio_name}), radio)
-    return images, radio
+        # The factory ZIP stores the inner image ZIP uncompressed. Only the
+        # vendor image and radio need local files for the filesystem tools.
+        with outer.open(select_member(outer, {inner_name})) as images:
+            yield images, radio
 
 
 def factory_reader(args, catalog, work, tools):
-    inner, radio = factory_images(args, catalog, work)
     vendor = work / "vendor.img"
-    with ZipFile(inner) as images:
+    with factory_images(args, catalog, work) as (inner, radio), ZipFile(inner) as images:
         copy_member(images, select_member(images, {"vendor.img"}), vendor)
-    if args.factory_zip:
-        inner.unlink()
     vendor = raw_image(vendor, tools)
     with radio.open("rb") as f:
         if f.read(8) != b"BOOTLDR!":
@@ -162,7 +172,7 @@ def factory_reader(args, catalog, work, tools):
 
 def stage_file(root, entry, data):
     if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
-        raise ValueError(f"Firmware content differs from the ES catalog for {entry['target']}")
+        raise SystemExit(f"Firmware does not match. 固件与清单不符，请检查来源和版本。 {entry['target']}")
     path = root / entry["target"]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as stream:
@@ -170,7 +180,7 @@ def stage_file(root, entry, data):
     path.chmod(0o444 if entry["target"].startswith("usr/share/pixel2/modem-mcfg/") else 0o644)
 
 
-def stage_firmware(args, root, scratch, tools):
+def stage_firmware(args, root, scratch, tools, tr):
     """Copy only catalog entries. Preserve the MCFG subtree used by tqftpserv."""
     catalog = load_catalog()
     if args.firmware_dir:
@@ -180,6 +190,16 @@ def stage_firmware(args, root, scratch, tools):
                 raise ValueError(f"Firmware points outside the selected tree. Check {item['target']}")
             stage_file(root, item, path.read_bytes())
         return
+
+    if args.atheros_firmware:
+        path = args.atheros_firmware
+        if path.suffix == ".zst":
+            wifi = run_reader([tools["zstd"], "-dc", "--", path],
+                              tr("Cannot decompress the selected Wi-Fi firmware.",
+                                 "无法解压所选 Wi-Fi 固件。"))
+        else:
+            wifi = path.read_bytes()
+        stage_file(root, catalog["atheros"], wifi)
 
     if args.factory_zip or args.factory_dir:
         read = factory_reader(args, catalog, scratch, tools)
@@ -193,8 +213,11 @@ def stage_firmware(args, root, scratch, tools):
         stage_file(root, item, read(item["partition"], item["source"]))
 
     if args.fetch_wifi:
-        with urlopen(WIFI_URL, timeout=30) as response:
-            wifi = base64.b64decode(response.read(), validate=True)
-    else:
-        wifi = args.atheros_firmware.read_bytes()
-    stage_file(root, catalog["atheros"], wifi)
+        print(tr("Downloading the WCN3990 Wi-Fi firmware…", "正在下载 WCN3990 的 Wi-Fi 固件…"), flush=True)
+        encoded = run_reader([tools["curl"], "-q", "--fail", "--silent", "--show-error", "--location",
+                              "--proto", "=https", "--max-time", "30", WIFI_URL],
+                             tr("Wi-Fi download failed. Check your connection or replace --fetch-wifi with "
+                                "--atheros-firmware /path/to/firmware-5.bin.",
+                                "Wi-Fi 固件下载失败。请检查网络，或将 --fetch-wifi 换成 "
+                                "--atheros-firmware 本地固件路径。"))
+        stage_file(root, catalog["atheros"], base64.b64decode(encoded, validate=True))

@@ -19,6 +19,9 @@ def digest(path):
 def verify(directory, *, sending=False, android=False, timezone=None):
     """Verify only the files needed to run the console, without downloading sources."""
     manifest = directory / MANIFEST
+    if not manifest.is_file() or not (directory / "SHA256SUMS.txt").is_file():
+        raise SystemExit(f"Release files missing in {directory}. Keep download/ and walleye/ from the same ZIP together.\n"
+                         "缺少发行文件。请完整解压同一份试用 ZIP，保持 download/ 与 walleye/ 并列。")
     data = json.loads(manifest.read_text(encoding="utf-8"))
     if (data["schema"] != 2 or data["board"] != "walleye" or data["architecture"] != "arm64"
             or data["usb_mode"] not in ("ncm", "rndis") or set(data["profiles"]) != {"console"}):
